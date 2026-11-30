@@ -60,7 +60,7 @@
 
 > **V2-3-2 证据（会话 55，2026-11-30）**：新增 `executeSlash`（help/clear/model/unknown 四类结果，全部纯文本、不产生 LLM 调用）、`createSlashModelController`（`/model` 切换时用 `createClient` 重建 `LlmClient`、更新 `currentModel`、回调 `onModelChanged`；空名/超长/工厂抛错均返回可读失败且状态不变）与 `createSlashContext`；`index.ts` 接入模型控制器（`persistMessages` 用 `modelController.currentModel` 落盘会话 model；`launchTui` 注入 `slash` 执行器，App 消费归 V2-3-3）；`tests/ui-commands.test.ts` 21→35 例（执行器 8 / 控制器 5 / main 集成 1）；A 级 `typecheck` 0 / `npm test` 435（434 pass + 1 skip）/ `build` 0；B 级 1 条待用户（`/model` 切换后真实问一句）。详见 HANDOFF §7 会话 55。
 
-> **V2-3-3 证据（会话 56，2026-11-30）**：`src/ui/App.tsx` 接入 slash 执行器——`handleSubmit` 先用 `routeSubmit` 路由（空输入忽略；slash 命中执行器、只写历史区不进 `runTurn`；生成中一律拒绝并提示 Esc 中断；普通文本照旧排队）；`applySlashOutcome` 处理 message/clear（clear 清空消息、排队与错误态）；`src/ui/start-tui.tsx` 透传 `slash`；`src/ui/commands.ts` 新增纯函数 `routeSubmit` 与 `BUSY_SLASH_MESSAGE`；`tests/ui-commands.test.ts` 35→40 例（路由/忙碌拒绝/生成中文本放行）；A 级 `typecheck` 0 / `npm test` 440（439 pass + 1 skip）/ `build` 0；B 级 4 条待用户（`/help` `/clear` `/model` 本地生效不发给模型、生成中拒绝、中文 IME 输入 `/`、未知命令提示）。详见 HANDOFF §7 会话 56。
+> **V2-3-3 证据（会话 56，2026-11-30）**：`src/ui/App.tsx` 接入 slash 执行器——`handleSubmit` 先用 `routeSubmit` 路由（空输入忽略；slash 命中执行器、只写历史区不进 `runTurn`；生成中一律拒绝并提示 Esc 中断；普通文本照旧排队）；`applySlashOutcome` 处理 message/clear（clear 清空消息、排队与错误态）；`src/ui/start-tui.tsx` 透传 `slash`；`src/ui/commands.ts` 新增纯函数 `routeSubmit` 与 `BUSY_SLASH_MESSAGE`；`tests/ui-commands.test.ts` 35→40 例（路由/忙碌拒绝/生成中文本放行）；A 级 `typecheck` 0 / `npm test` 440（439 pass + 1 skip）/ `build` 0；B 级 4 条已由用户 2026-11-30 实机通过（`/help` `/clear` `/model` 本地生效不发给模型、生成中拒绝、中文 IME 输入 `/` 正常、未知命令提示）；slash 候选补全见计划外 V2-3-3b。详见 HANDOFF §7 会话 56。
 
 ## V2-4 · MCP 工具接入（4–5 天）
 
@@ -89,6 +89,7 @@
 | ID | 任务 | 说明 |
 |---|---|---|
 | HF-* | 热修 | 只对已发布/已合并内容做最小修复；必须补测试并在 HANDOFF §7 记录；不夹带新功能 |
+| V2-3-3b | slash 候选补全（计划外，用户要求） | 输入 `/` 或命令前缀时在输入框上方列出候选；↑↓ 选择、Tab/Enter 补全、已输全命令名时 Enter 直接执行、Esc 关闭；纯逻辑 `getSlashSuggestions`/`applySlashSuggestion`/`isExactSlashSuggestion` 在 `src/ui/commands.ts`，交互在 `src/ui/InputBox.tsx`；2026-11-30 实现并合并，详见 HANDOFF §7 会话 57 |
 
 ## 更新规则
 

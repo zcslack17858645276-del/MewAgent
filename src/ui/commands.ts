@@ -272,3 +272,68 @@ export function createSlashContext(
     clearSession,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 计划外任务 V2-3-3b：输入框 slash 候选补全（纯逻辑，不依赖 Ink / React）。
+// 交互（↑↓ 选择、Tab/Enter 补全、Esc 关闭）在 InputBox.tsx；
+// 这里只放"输入 -> 候选列表"和"补全后文本"的确定性规则，便于单测。
+// ---------------------------------------------------------------------------
+
+/** 输入框候选的一条命令：name 用于匹配，usage/description 用于展示。 */
+export interface SlashSuggestion {
+  readonly name: SlashCommandName;
+  readonly usage: string;
+  readonly description: string;
+}
+
+/** 候选列表（顺序与 /help 一致）。 */
+export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
+  { name: "help", usage: "/help", description: "显示帮助与快捷键" },
+  { name: "clear", usage: "/clear", description: "清空上下文并开启新会话（旧会话文件保留）" },
+  { name: "model", usage: "/model [name]", description: "查看当前模型；带名称则切换" },
+];
+
+/**
+ * 根据当前输入给出候选。
+ *
+ * 规则：
+ * - 只认行首第一个字符为 ASCII `/` 的输入（与 parseSlash 一致，前导空白不算）；
+ * - 命令名部分出现空白后不再给候选（说明用户已开始输参数，如 `/model deepseek`）；
+ * - 多行输入（粘贴）不给候选，避免把正文里的 `/` 当成命令；
+ * - 前缀大小写不敏感；已经输全命令名时仍返回该项（Enter 直接执行，Tab 可补全）。
+ */
+export function getSlashSuggestions(input: string): readonly SlashSuggestion[] {
+  if (!input.startsWith("/") || input.includes("\n")) {
+    return [];
+  }
+
+  const token = input.slice(1);
+  if (/\s/.test(token)) {
+    return [];
+  }
+
+  const prefix = token.toLowerCase();
+  return SLASH_SUGGESTIONS.filter((suggestion) => suggestion.name.startsWith(prefix));
+}
+
+/**
+ * 把候选补全为输入文本：help/clear 补成 `/name`；model 补成 `/model `（留一个空格方便继续输模型名）。
+ */
+export function applySlashSuggestion(suggestion: SlashSuggestion): {
+  readonly value: string;
+  readonly cursorOffset: number;
+} {
+  const value = `/${suggestion.name}${suggestion.name === "model" ? " " : ""}`;
+  return { value, cursorOffset: value.length };
+}
+
+/**
+ * 当前输入是否已把该命令名完整输入（用于决定 Enter 是"执行"还是"补全"）。
+ * 大小写不敏感；`/model` 与 `/model ` 都算完整（参数部分为空白时）。
+ */
+export function isExactSlashSuggestion(input: string, suggestion: SlashSuggestion): boolean {
+  if (!input.startsWith("/") || input.includes("\n")) {
+    return false;
+  }
+  return input.slice(1).trim().toLowerCase() === suggestion.name;
+}

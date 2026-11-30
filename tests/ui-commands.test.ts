@@ -12,10 +12,14 @@ import {
   createSlashContext,
   createSlashModelController,
   executeSlash,
+  applySlashSuggestion,
+  getSlashSuggestions,
+  isExactSlashSuggestion,
   parseSlash,
   routeSubmit,
   SLASH_COMMAND_NAMES,
   SLASH_HELP_TEXT,
+  SLASH_SUGGESTIONS,
 } from "../src/ui/commands.js";
 import type { SlashContext, SlashModelController } from "../src/ui/commands.js";
 import type { StartTuiOptions } from "../src/ui/start-tui.js";
@@ -510,5 +514,59 @@ describe("main 集成：slash 路由", () => {
     } finally {
       removeTempDir(workspace);
     }
+  });
+});
+
+describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
+  it("getSlashSuggestions：仅行首 / 且尚未开始输参数时给候选", () => {
+    assert.deepEqual(getSlashSuggestions(""), []);
+    assert.deepEqual(getSlashSuggestions("你好"), []);
+    assert.deepEqual(getSlashSuggestions(" /h"), []);
+    assert.deepEqual(getSlashSuggestions("/model deepseek"), []);
+    assert.deepEqual(getSlashSuggestions("/unknown"), []);
+    assert.deepEqual(getSlashSuggestions("/help\nx"), []);
+    assert.deepEqual(
+      getSlashSuggestions("/").map((suggestion) => suggestion.name),
+      ["help", "clear", "model"],
+    );
+    assert.deepEqual(
+      getSlashSuggestions("/h").map((suggestion) => suggestion.name),
+      ["help"],
+    );
+    assert.deepEqual(
+      getSlashSuggestions("/HE").map((suggestion) => suggestion.name),
+      ["help"],
+    );
+    assert.deepEqual(
+      getSlashSuggestions("/c").map((suggestion) => suggestion.name),
+      ["clear"],
+    );
+    assert.deepEqual(
+      getSlashSuggestions("/m").map((suggestion) => suggestion.name),
+      ["model"],
+    );
+  });
+
+  it("applySlashSuggestion：help/clear 不带空格，model 补一个空格", () => {
+    const help = SLASH_SUGGESTIONS.find((suggestion) => suggestion.name === "help");
+    const clear = SLASH_SUGGESTIONS.find((suggestion) => suggestion.name === "clear");
+    const model = SLASH_SUGGESTIONS.find((suggestion) => suggestion.name === "model");
+    assert.ok(help !== undefined && clear !== undefined && model !== undefined);
+
+    assert.deepEqual(applySlashSuggestion(help), { value: "/help", cursorOffset: 5 });
+    assert.deepEqual(applySlashSuggestion(clear), { value: "/clear", cursorOffset: 6 });
+    assert.deepEqual(applySlashSuggestion(model), { value: "/model ", cursorOffset: 7 });
+  });
+
+  it("isExactSlashSuggestion：已把命令名输全才返回 true（Enter 直接执行）", () => {
+    const help = SLASH_SUGGESTIONS.find((suggestion) => suggestion.name === "help");
+    assert.ok(help !== undefined);
+
+    assert.equal(isExactSlashSuggestion("/help", help), true);
+    assert.equal(isExactSlashSuggestion("/HELP", help), true);
+    assert.equal(isExactSlashSuggestion("/help ", help), true);
+    assert.equal(isExactSlashSuggestion("/h", help), false);
+    assert.equal(isExactSlashSuggestion("/help me", help), false);
+    assert.equal(isExactSlashSuggestion(" /help", help), false);
   });
 });
