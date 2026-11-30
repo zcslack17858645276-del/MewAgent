@@ -28,6 +28,7 @@ import {
   usage,
 } from "./config.js";
 import type { AppConfig, UserConfig } from "./config.js";
+import { createCompressor } from "./context/compress.js";
 import type { CompressResult } from "./context/compress.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./context/tokens.js";
 import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFailure } from "./errors.js";
@@ -188,10 +189,17 @@ function createCompressionReporter(
     return undefined;
   }
   return (info) => {
-    if (info.droppedTurns === 0 && !info.truncated) {
+    // V2-1-3：摘要策略即使丢了 0 轮也要报告（说明摘要真的发生了）；纯 drop 只在有损失时报告。
+    if (info.strategy === "drop" && info.droppedTurns === 0 && !info.truncated) {
       return;
     }
     const note = info.truncated ? "（截断最新轮）" : "";
+    if (info.strategy === "summary") {
+      writeError(
+        `[压缩] 摘要策略：丢弃 ${info.droppedTurns} 轮，摘要 ${info.summarizedTurns} 轮（${info.summaryChars} 字符），tokens ${info.beforeTokens} → ${info.afterTokens}${note}\n`,
+      );
+      return;
+    }
     writeError(
       `[压缩] 丢弃 ${info.droppedTurns} 轮，tokens ${info.beforeTokens} → ${info.afterTokens}${note}\n`,
     );
@@ -230,6 +238,11 @@ async function runRealHeadless(
         }
       : undefined,
   });
+  // V2-1-3：headless 也走滚动摘要（进程内只有一轮，仍复用同一个压缩器语义）。
+  const compress = createCompressor(
+    client,
+    debug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {},
+  );
 
   const tools = createDefaultRegistry();
   const systemPrompt = buildSystemPrompt({
@@ -255,6 +268,7 @@ async function runRealHeadless(
     systemPrompt,
     gate: permissions.gate,
     contextTokens,
+    compress,
     onCompress,
     emit: (event) => {
       if (event.type === "assistant_text") {
@@ -445,6 +459,12 @@ export async function main(
           apiKey: config.apiKey,
           model: config.model,
         });
+    // V2-1-3：压缩器在进程内只建一次，闭包里的 previousSummary 才能在多轮间滚动合并。
+    const tuiDebug = readDebugEnabled(env);
+    const compress = createCompressor(
+      client,
+      tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {},
+    );
     // S2-7：TUI 不再直接调 LLM，而是注入"跑一轮 Agent Loop"的函数；
     // UI 只消费 AgentEvent（assistant_text / tool_start / tool_end / turn_end）。
     const tools = createDefaultRegistry();
@@ -471,6 +491,7 @@ export async function main(
         emit,
         gate: permissions.gate,
         contextTokens: readContextTokens(env),
+        compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
       });
     // S3-3：启动时恢复上次会话（`--new` 跳过）；损坏时按新会话启动并提示原因。

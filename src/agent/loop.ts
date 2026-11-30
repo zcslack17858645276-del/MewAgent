@@ -27,7 +27,7 @@ import type {
 } from "../types.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { compressMessages } from "../context/compress.js";
-import type { CompressResult } from "../context/compress.js";
+import type { CompressFn, CompressResult } from "../context/compress.js";
 import { withSystemPrompt } from "./prompt.js";
 
 /** 默认最大步数（§4：单 Agent startLoop maxSteps=30）。 */
@@ -61,6 +61,16 @@ export interface AgentLoopOptions {
   readonly contextTokens?: number;
   /** 每次压缩后的统计回调（调试/提示用）；未设置则不回调。 */
   readonly onCompress?: (info: CompressResult) => void;
+  /**
+   * 可注入的异步压缩函数（V2-1-3）；仅当 `contextTokens` 设置时调用，优先于内置同步规则压缩。
+   *
+   * 语义（与 v0.1 规则压缩的差异只在这里）：
+   * - 压缩函数会被 `await`，期间 `signal` 透传；压缩发出/返回后 signal 已中断则以
+   *   `turn_end(aborted)` 收敛，不再请求 LLM；
+   * - 压缩抛非中断错误时**不阻断对话**：回退 `compressMessages` 规则压缩并继续本轮；
+   * - 未注入时行为与 v0.1 完全一致（同步规则压缩）。
+   */
+  readonly compress?: CompressFn;
 }
 
 /** `runAgent` 的返回值：消息历史 + 结束原因，便于调用方持久化/展示。 */
@@ -161,6 +171,19 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
   const toolCtx: ToolRunContext = { workspace: options.workspace };
   let toolCallCount = 0;
 
+  /** 中断收敛：不抛错，以 turn_end(aborted) 返回已产生的历史（V2-1-3 压缩中断也走这里）。 */
+  const finishAborted = (steps: number): AgentLoopResult => {
+    emit({ type: "turn_end", reason: "aborted" });
+    return {
+      messages,
+      stopReason: "aborted",
+      finishReason: "aborted",
+      steps,
+      toolCallCount,
+      durationMs: Date.now() - startedAt,
+    };
+  };
+
   for (let step = 1; step <= maxSteps; step += 1) {
     if (isAborted(options.signal)) {
       emit({ type: "turn_end", reason: "aborted" });
@@ -176,9 +199,28 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
 
     // S3-4：请求前按轮压缩（§3 架构流 L238）。只把压缩副本发给模型，
     // `messages` 保持完整历史——返回给调用方后用于会话持久化/UI 展示。
+    // V2-1-3：可注入异步压缩（摘要策略）；失败回退规则压缩，中断收敛为 aborted。
     let requestMessages: Message[] = messages;
     if (options.contextTokens !== undefined) {
-      const compressed = compressMessages(messages, { contextTokens: options.contextTokens });
+      const contextTokens = options.contextTokens;
+      let compressed: CompressResult;
+      if (options.compress === undefined) {
+        compressed = compressMessages(messages, { contextTokens });
+      } else {
+        try {
+          compressed = await options.compress(messages, contextTokens, options.signal);
+        } catch (error) {
+          if (isAbortError(error) || isAborted(options.signal)) {
+            return finishAborted(step - 1);
+          }
+          // 摘要失败/超时不能阻断整轮：回退 v0.1 规则压缩继续请求。
+          compressed = compressMessages(messages, { contextTokens });
+        }
+      }
+      // 压缩期间按了 Esc：即使压缩函数忽略 signal 而正常返回，也不再发请求。
+      if (isAborted(options.signal)) {
+        return finishAborted(step - 1);
+      }
       requestMessages = compressed.messages;
       options.onCompress?.(compressed);
     }
