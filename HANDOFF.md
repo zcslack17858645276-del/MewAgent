@@ -819,7 +819,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：`src/ui/commands.ts` 新增纯逻辑 `SlashSuggestion`/`SLASH_SUGGESTIONS`/`getSlashSuggestions`（仅行首 `/` 且还没开始输参数时按前缀过滤；多行粘贴与未知前缀返回空）、`applySlashSuggestion`（help/clear 补成 `/name`，model 补成 `/model `）、`isExactSlashSuggestion`（命令名已输全时 Enter 直接执行）；`src/ui/InputBox.tsx` 在输入框上方渲染候选列表并接管 ↑↓ 选择、Tab/Enter 补全、Esc 只关闭候选（不清空输入），并复用既有 `onChange(value, cursorOffset)` 保持光标位置。`tests/ui-commands.test.ts` 40→43 例。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/ui-commands.test.ts` 43/43 pass；`npm test` **443（442 pass + 1 skip + 0 fail）**；`npm run build` exit 0。未改 `src/types.ts`。
-- **产出/提交**：分支 `v2/V2-3-3b-slash-suggest`；分支提交 `TBD`；PR #17 待创建。
+- **产出/提交**：分支 `v2/V2-3-3b-slash-suggest`；分支提交 `cd00c85`；PR #17 待创建。
 - **当前可运行状态**：TUI 输入 `/` 即出现三条候选，按前缀过滤；↑↓ 选择、Tab/Enter 补全到输入框，再 Enter 发送；命令名已输全时 Enter 直接执行；无候选时行为与之前一致。
 - **遗留问题/坑**：候选只在 TUI 输入框生效；headless/`--print` 无补全（命令本身不受影响）；候选固定三条内置命令，不参与 MCP 工具调用；输入法组合期间的按键仍由终端处理，候选列表在输入法上屏后刷新。
 - **下次第一步**：V2-3-4（阶段验收 + tag `v0.2-s3`）。
