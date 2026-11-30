@@ -695,7 +695,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：从 main@50e2f0f 建分支 `v2/V2-1-1-summarize`。新增 `src/context/summarize.ts`：滚动摘要（旧轮 + 上一版摘要 → 目标/约束/决策/文件/待办五小节，缺节自动补「（暂无）」，别名归一「已做决定/涉及文件/未完成项」）；`SUMMARY_MAX_CHARS=2000`（超限截断 + `…（摘要已截断）`）、`SUMMARY_TIMEOUT_MS=15000`、单条消息 2000 字符 / 转录 8000 字符输入上限；失败分类 `timeout | error | empty`（超时用 Promise.race 兜底，客户端不响应 signal 也不悬挂）；外部 AbortSignal 中断抛 AbortError（不按摘要失败回退）。新增 `tests/context-summarize.test.ts` 15 例；同步 `docs/v0.2/tasks.md` V2-1-1 置 `done` + 证据行；本文件 L5 状态行更新。
 - **验证（A 级）**：`node --import tsx --test tests/context-summarize.test.ts` 15/15 pass（覆盖正常/空摘要/超长截断/抛错/超时/外部中断/无旧轮/别名归一）；`npm run typecheck` 0 错；`npm test` 345（344 pass + 1 skip + 0 fail）；`npm run build` exit 0。B 级：无（V2-1-1 仅 P0 A / P1 A 文档测试项）。未改契约 `src/types.ts`、未改 `compress.ts`/`loop.ts`。
-- **产出/提交**：分支 `v2/V2-1-1-summarize`；提交 `TBD`。
+- **产出/提交**：分支 `v2/V2-1-1-summarize`；提交 `3d9b4d5`。
 - **当前可运行状态**：v0.1.0 基线 + v0.2 摘要器模块，`compress.ts`/`loop.ts` 尚未接摘要，`npm test` 345（344 pass + 1 skip）。
 - **遗留问题/坑**：TS 会对 `options.signal?.aborted === true` 做只读窄化（把异步中断当成不变式），已用 `isAborted()` 包一层规避；V2-1-2 接入 `createCompressor` 时注意 `strategy`/`summarizedTurns` 字段只增不改；`SUMMARY_MAX_CHARS` 截断可能切断小节标题（有标记，下游靠归一补齐）。
 - **下次第一步**：V2-1-2（摘要压缩策略：`compress.ts` 扩展 + `createCompressor`；保留最近 2 轮、失败回退 drop）。
