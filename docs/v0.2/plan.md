@@ -173,7 +173,7 @@ v0.2 不再扩"大而全"，只做五件事，把 v0.1 从"能演示"推进到"�
 | `AgentEvent` | 4 种事件 | **不变** | UI 不改事件模型 |
 | `AgentLoopOptions` | `contextTokens?`、`onCompress?` | 新增 `compress?: CompressFn` | 可选，缺省走 v0.1 规则 |
 | `CompressResult` | 位于 `context/compress.ts` | 增加 `summary?: string`、`strategy: "drop"\|"summary"`、`summarizedTurns: number` | 字段只增不改 |
-| `SessionFile` | v1 单文件 | v2：`version: 2`、`id`、`title`、`summary?: string` | 读 v1 自动迁移 |
+| `SessionFile` | v1 单文件 | v2：`version: 2`、`id`、`title`、`summary?: string`、`summarizedTurns?: number`（实现期追加，记录已摘要轮数） | 读 v1 自动迁移；新增字段只增不改 |
 | `ToolSpec` | 现有 | **不变** | MCP 工具的 inputSchema 直接映射 |
 
 新增类型（不放进 `types.ts` 的运行时模块）：
@@ -350,3 +350,4 @@ v0.2 不再扩"大而全"，只做五件事，把 v0.1 从"能演示"推进到"�
 | 日期 | 变更 | 原因 |
 |---|---|---|
 | 2026-11-26 | 初稿 | v0.2 启动；范围定为"精简版 + MCP"；不做多模型协同 |
+| 2026-11-30 | 补记实现期契约增量 | 审计：`SessionFile.summarizedTurns`、`CompressResult.strategy/summarizedTurns/summary/summaryChars`、`SessionSaveResult.title`、`SessionIndexEntry.corrupt`（运行时标记）已落地，文档同步 |

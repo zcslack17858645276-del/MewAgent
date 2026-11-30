@@ -21,8 +21,8 @@
 | # | 检查项 | 怎么验 | 证据 | 结果 |
 |---|---|---|---|---|
 | 1 | 长对话压缩后保留关键事实 | testing §3 V2-1-5：60 轮剧本答 5 问，至少 4 对 | `docs/v0.2/acceptance/v0.2-s1.md`（5/5） | ☑ |
-| 2 | 摘要失败自动回退 | A 级：mock LLM 抛错，本轮仍正常返回 | 测试名 | ☐ |
-| 3 | 摘要落盘、重启不重复摘要 | A 级 + B 级重启观察调用次数 | 测试名/记录 | ☐ |
+| 2 | 摘要失败自动回退 | A 级：mock LLM 抛错，本轮仍正常返回 | `tests/context-compress-summary.test.ts`、`tests/agent-loop-compress.test.ts` | ☑ |
+| 3 | 摘要落盘、重启不重复摘要 | A 级 + B 级重启观察调用次数 | `tests/session-store-v2.test.ts`；V2-1-4 B 级用户 2026-11-30 通过 | ☑ |
 | 4 | 多会话互不覆盖、可恢复 | B 级：3 个会话 → 重启逐一恢复 | `docs/v0.2/acceptance/v0.2-s2.md` §1.2 自动化演练 18/18（用户实机复核步骤见 §2.2） | ☑ |
 | 5 | `--resume`/`--list`/`--new` 可用 | A 级解析 + B 级选择器 | `tests/config-resume.test.ts` 9 例 + `tests/session-picker.test.ts` 7 例；B 级选择器用户 2026-11-30 实机通过 | ☑ |
 | 6 | `/help` `/clear` `/model` 可用 | B 级三条命令 + 未知命令 | 记录 | ☐ |

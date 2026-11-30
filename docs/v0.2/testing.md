@@ -449,9 +449,11 @@ npx mewagent --mock --print "你好"
 | V2-0-1 | 手工命令（见 §3） |
 | V2-1-1/2 | `tests/context-summarize.test.ts`、`tests/context-compress-summary.test.ts` |
 | V2-1-3 | `tests/agent-loop-compress.test.ts` |
-| V2-1-4/2-1 | `tests/session-store-v2.test.ts` |
+| V2-1-4 | `tests/session-store-v2.test.ts` |
+| V2-2-1 | `tests/session.test.ts`、`tests/session-store-v2.test.ts` |
 | V2-2-2 | `tests/config-resume.test.ts` |
-| V2-2-3/4 | 手工 + `tests/session-picker.test.ts`（纯逻辑） |
+| V2-2-3/4 | 手工 + `tests/session-picker.test.ts`、`tests/session-lifecycle.test.ts` |
+| V2-2-5 | 手工演练（`spikes/.out/v2-2-5-drill.mts`，gitignored）+ `tests/session-lifecycle.test.ts` |
 | V2-3-1/2 | `tests/ui-commands.test.ts` |
 | V2-4-1 | `tests/mcp-config.test.ts` |
 | V2-4-2 | `tests/mcp-client.test.ts`（fixture 集成） |
@@ -464,3 +466,4 @@ npx mewagent --mock --print "你好"
 | 日期 | 变更 |
 |---|---|
 | 2026-11-26 | 初稿，覆盖 27 个 task |
+| 2026-11-30 | 同步 V2-0-1 ~ V2-2-5 完成状态与测试文件矩阵（补 V2-2-1 / V2-2-5、`session.test.ts`、`session-lifecycle.test.ts`） |
