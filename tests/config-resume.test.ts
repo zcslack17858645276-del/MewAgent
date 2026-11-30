@@ -17,6 +17,10 @@ import { main } from "../src/index.js";
 import type { Message } from "../src/types.js";
 import type { SetupOutcome, SetupWizardRequest } from "../src/ui/start-setup.js";
 import type { StartTuiOptions } from "../src/ui/start-tui.js";
+import type {
+  SessionPickResult,
+  StartSessionPickerOptions,
+} from "../src/ui/start-session-picker.js";
 
 function makeTempDir(): string {
   return mkdtempSync(path.join(tmpdir(), "mewagent-resume-"));
@@ -32,6 +36,7 @@ interface RunOptions {
   stdinIsTTY?: boolean;
   stdoutIsTTY?: boolean;
   startTui?: (options: StartTuiOptions) => Promise<void>;
+  startSessionPicker?: (options: StartSessionPickerOptions) => Promise<SessionPickResult>;
 }
 
 interface RunResult {
@@ -60,6 +65,9 @@ async function runCli(argv: string[], options: RunOptions = {}): Promise<RunResu
       err += text;
     },
     startTui: options.startTui ?? (async () => {}),
+    startSessionPicker:
+      options.startSessionPicker ??
+      (async (): Promise<SessionPickResult> => ({ kind: "cancelled" })),
     runSetupWizard: async (_request: SetupWizardRequest): Promise<SetupOutcome> => ({ kind: "cancelled" }),
   });
   return { code, out, err };
@@ -92,6 +100,13 @@ const OLDER: readonly Message[] = [
   { role: "user", content: "旧问题" },
   { role: "assistant", content: "旧回答", toolCalls: [] },
 ];
+
+/** 取第一个捕获的 TUI 选项；没启动 TUI 时直接失败。 */
+function tuiOf(captured: readonly StartTuiOptions[]): StartTuiOptions {
+  const tui = captured[0];
+  assert.ok(tui !== undefined);
+  return tui;
+}
 
 const NEWER: readonly Message[] = [
   { role: "user", content: "最新问题" },
@@ -216,27 +231,33 @@ test("main：--resume <id> 直接恢复指定会话", async () => {
   }
 });
 
-test("main：--resume 无 id 暂退回最近会话并给出提示", async () => {
+test("main：--resume 无 id 进入选择器，取消后按新会话启动", async () => {
   const cwd = makeTempDir();
   try {
     writeSessionFile(cwd, "20261130-100000-aaaa", "旧会话", OLDER, "2026-11-30T02:00:00.000Z");
     writeSessionFile(cwd, "20261130-140000-bbbb", "最新会话", NEWER, "2026-11-30T06:00:00.000Z");
 
+    const picked: StartSessionPickerOptions[] = [];
     const captured: StartTuiOptions[] = [];
     const result = await runCli(["--mock", "--resume"], {
       cwd,
       stdinIsTTY: true,
       stdoutIsTTY: true,
+      startSessionPicker: async (options) => {
+        picked.push(options);
+        return { kind: "cancelled" };
+      },
       startTui: async (options) => {
         captured.push(options);
       },
     });
 
     assert.equal(result.code, 0);
-    const tui = captured[0];
-    assert.ok(tui !== undefined);
-    assert.deepEqual(tui.initialMessages, NEWER);
-    assert.match(tui.sessionNotice ?? "", /V2-2-3/);
+    const picker = picked[0];
+    assert.ok(picker !== undefined, "空列表之外应打开选择器");
+    assert.equal(picker.sessions.length, 2);
+    assert.deepEqual(tuiOf(captured).initialMessages, [], "取消恢复应按新会话启动");
+    assert.match(tuiOf(captured).sessionNotice ?? "", /取消/);
   } finally {
     removeTempDir(cwd);
   }
