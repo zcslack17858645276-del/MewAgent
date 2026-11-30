@@ -406,3 +406,38 @@ test("原子写：保存后 sessions/ 里只有会话文件与 index.json", () =
   assert.doesNotThrow(() => JSON.parse(raw) as unknown);
   assert.equal(raw.endsWith("\n"), true);
 });
+
+test("保存成功返回派生标题（供 UI header 展示）", () => {
+  const result = saveSession(workspace, "m", SAMPLE);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.title, deriveTitle(SAMPLE));
+});
+
+test("索引一致时 listSessions 仍探测文件：损坏条目带 corrupt，修复后消失且不落盘", () => {
+  const first = saveSession(workspace, "m", SAMPLE);
+  const second = saveSession(workspace, "m", [{ role: "user", content: "第二个会话" }]);
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  if (!first.ok || !second.ok) return;
+
+  // 先列一次：此时索引与目录一致，走 cached 分支也不应误报损坏。
+  const healthy = listSessions(workspace);
+  assert.equal(healthy.sessions.every((entry) => entry.corrupt === undefined), true);
+
+  writeFileSync(resolveSessionFilePath(workspace, second.id), "{ 坏 json", "utf8");
+  const broken = listSessions(workspace);
+  const brokenEntry = broken.sessions.find((entry) => entry.id === second.id);
+  assert.equal(brokenEntry?.corrupt, "会话文件损坏或无法读取。");
+  assert.equal(broken.sessions.find((entry) => entry.id === first.id)?.corrupt, undefined);
+
+  // 损坏标记只是运行时信息，index.json 里不能出现。
+  const indexRaw = readFileSync(resolveIndexPath(workspace), "utf8");
+  assert.equal(indexRaw.includes("corrupt"), false);
+
+  // 修复文件后标记消失。
+  const repaired = saveSession(workspace, "m", SAMPLE, { id: second.id });
+  assert.equal(repaired.ok, true);
+  const after = listSessions(workspace);
+  assert.equal(after.sessions.find((entry) => entry.id === second.id)?.corrupt, undefined);
+});

@@ -75,6 +75,12 @@ export interface SessionIndexEntry {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly messageCount: number;
+  /**
+   * 运行时探测到的损坏原因（V2-2-4）。
+   *
+   * 只用于列表/选择器展示，**不写入 index.json**：文件修好后下次读取自动消失。
+   */
+  readonly corrupt?: string;
 }
 
 /** 索引文件结构；`sessions` 按 updatedAt 倒序。 */
@@ -109,7 +115,13 @@ export type SessionLoadResult =
 
 /** 保存结果；失败只用于警告，不抛异常。 */
 export type SessionSaveResult =
-  | { readonly ok: true; readonly id: string; readonly createdAt: string }
+  | {
+      readonly ok: true;
+      readonly id: string;
+      readonly createdAt: string;
+      /** 保存后的标题（首个用户消息派生，供 UI header 展示）。 */
+      readonly title: string;
+    }
   | { readonly ok: false; readonly reason: string };
 
 export interface LoadLatestOptions {
@@ -544,6 +556,35 @@ function toEntry(data: SessionData): SessionIndexEntry {
   };
 }
 
+/** 去掉运行时损坏标记，保证 index.json 里只存持久字段。 */
+function stripCorruption(entry: SessionIndexEntry): SessionIndexEntry {
+  return {
+    id: entry.id,
+    title: entry.title,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    messageCount: entry.messageCount,
+  };
+}
+
+/**
+ * 给索引条目补「损坏」标记（V2-2-4）。
+ *
+ * 索引只是缓存，文件可能被外部改坏；这里逐个探测，损坏的条目保留展示但标记原因，
+ * 让 `--list` / 选择器能给出可读提示而不是加载时才炸。
+ */
+function markCorruptEntries(
+  workspace: string,
+  entries: readonly SessionIndexEntry[],
+): readonly SessionIndexEntry[] {
+  return entries.map((entry) => {
+    if (tryReadSessionData(workspace, entry.id) !== null) {
+      return stripCorruption(entry);
+    }
+    return { ...stripCorruption(entry), corrupt: "会话文件损坏或无法读取。" };
+  });
+}
+
 function sortEntries(entries: readonly SessionIndexEntry[]): readonly SessionIndexEntry[] {
   return [...entries].sort((left, right) => {
     const byUpdated = right.updatedAt.localeCompare(left.updatedAt);
@@ -598,7 +639,8 @@ function upsertIndexEntry(workspace: string, data: SessionData): void {
       ? cached.sessions.filter((entry) => entry.id !== data.id)
       : collectEntries(workspace).filter((entry) => entry.id !== data.id);
   entries.push(toEntry(data));
-  writeIndex(workspace, sortEntries(entries));
+  // corrupt 只是运行时标记，绝不能写进索引文件。
+  writeIndex(workspace, sortEntries(entries.map(stripCorruption)));
 }
 
 /** 备份旧版单会话文件；保留最早的一份 .bak，不覆盖。 */
@@ -726,7 +768,8 @@ export function listSessions(workspace: string): ListSessionsResult {
   const dirIds = readSessionIds(sessionsDir);
   const cached = readIndex(workspace);
   if (cached !== null && sameIds(cached.sessions.map((entry) => entry.id), dirIds)) {
-    return { sessions: sortEntries(cached.sessions), rebuilt: false };
+    // 索引一致时仍逐条探测文件：损坏条目要能标记出来供列表/选择器降级。
+    return { sessions: sortEntries(markCorruptEntries(workspace, cached.sessions)), rebuilt: false };
   }
   const entries = collectEntries(workspace);
   writeIndex(workspace, entries);
@@ -865,7 +908,7 @@ export function saveSession(
   }
 
   upsertIndexEntry(workspace, data);
-  return { ok: true, id, createdAt };
+  return { ok: true, id, createdAt, title };
 }
 
 function isIsoDate(value: unknown): value is string {

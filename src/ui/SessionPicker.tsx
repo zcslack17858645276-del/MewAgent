@@ -38,7 +38,8 @@ export function SessionPicker(props: SessionPickerProps): React.ReactElement {
     }
     if (key.return) {
       const chosen = visible[cursor];
-      if (chosen !== undefined) {
+      // V2-2-4：损坏条目不可进入，避免选完才在加载阶段报错。
+      if (chosen !== undefined && chosen.corrupt === undefined) {
         onSelect(chosen.id);
         exit();
       }
@@ -55,17 +56,21 @@ export function SessionPicker(props: SessionPickerProps): React.ReactElement {
       <Text color="cyan">
         mewagent {version} · 选择要恢复的会话
       </Text>
-      <Text color="gray">工作区：{workspace} · ↑↓ 移动 · Enter 进入 · Esc 取消并新建</Text>
+      <Text color="gray">
+        工作区：{workspace} · ↑↓ 移动 · Enter 进入 · Esc 取消并新建 · 损坏条目不可进入
+      </Text>
       <Text> </Text>
       {visible.map((entry, index) => {
         const selected = index === cursor;
+        const corrupt = entry.corrupt !== undefined;
         return (
-          <Text key={entry.id} color={selected ? "green" : undefined}>
+          <Text key={entry.id} color={corrupt ? "red" : selected ? "green" : undefined}>
             {selected ? "› " : "  "}
             {entry.title}
             <Text color="gray">
               {"  "}
               {entry.id} · {formatPickerTime(entry.updatedAt)} · {entry.messageCount} 条
+              {corrupt ? " · ⚠ 损坏" : ""}
             </Text>
           </Text>
         );
