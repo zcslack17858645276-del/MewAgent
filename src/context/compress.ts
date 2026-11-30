@@ -10,12 +10,13 @@
 //
 // 边界（§3.1）：纯函数，不做 I/O、不 console、不 import Ink；loop 在请求前调用。
 
-import type { Message } from "../types.js";
+import type { LlmClient, Message } from "../types.js";
 import {
   computeBudgetTokens,
   DEFAULT_CONTEXT_TOKENS,
   estimateMessagesTokens,
 } from "./tokens.js";
+import { SUMMARY_MAX_CHARS, summarizeTurns } from "./summarize.js";
 
 /** 最新一轮超预算时，tool 消息内容的保留上限（§6.7 第 4 条）。 */
 export const MAX_TOOL_CONTENT_CHARS = 2_000;
@@ -37,6 +38,15 @@ export interface CompressOptions {
   readonly maxAssistantContentChars?: number;
 }
 
+/** 压缩策略：v0.1 整轮丢弃 / v0.2 旧轮摘要。 */
+export type CompressStrategy = "drop" | "summary";
+
+/** 默认保留最近 2 个 user 轮原文（D2）。 */
+export const DEFAULT_KEEP_RECENT_TURNS = 2;
+
+/** 摘要注入消息的前缀；用 system 角色注入请求副本，不写回历史。 */
+export const SUMMARY_MESSAGE_PREFIX = "【历史摘要】";
+
 /** 压缩结果：既有新消息数组，也有给调试/统计用的数字。 */
 export interface CompressResult {
   /** 压缩后的消息（system 在最前、最新轮保留、无悬空 tool）。 */
@@ -51,6 +61,37 @@ export interface CompressResult {
   readonly afterTokens: number;
   /** 是否对最新一轮做了内容截断。 */
   readonly truncated: boolean;
+  /** 本次压缩采用的策略（v0.1 的整轮丢弃 / v0.2 的旧轮摘要）。 */
+  readonly strategy: CompressStrategy;
+  /** 本次并入摘要的轮数；drop 策略恒为 0。 */
+  readonly summarizedTurns: number;
+  /** 最新一版滚动摘要正文（仅 summary 策略提供）。 */
+  readonly summary?: string;
+  /** 摘要正文的字符数（按码点计；drop 策略为 0）。 */
+  readonly summaryChars: number;
+}
+
+/** 可注入 loop 的异步压缩函数（§5.2）；缺省仍走 v0.1 的同步规则压缩。 */
+export type CompressFn = (
+  messages: readonly Message[],
+  contextTokens: number,
+  signal?: AbortSignal,
+) => Promise<CompressResult>;
+
+/** `createCompressor` 的可选项。 */
+export interface CompressorOptions {
+  /** 预算比例；缺省 0.7。 */
+  readonly budgetRatio?: number;
+  /** 保留最近多少轮原文；缺省 {@link DEFAULT_KEEP_RECENT_TURNS}。 */
+  readonly keepRecentTurns?: number;
+  /** 摘要正文上限；缺省 {@link SUMMARY_MAX_CHARS}。 */
+  readonly maxSummaryChars?: number;
+  /** 单次摘要超时；缺省 15s。 */
+  readonly summarizeTimeoutMs?: number;
+  /** 上一版摘要（V2-1-4 从会话文件恢复时用）。 */
+  readonly previousSummary?: string;
+  /** 摘要失败时的 debug 日志出口（D3：记一条警告，不中断主流程）。 */
+  readonly debug?: (message: string) => void;
 }
 
 /**
@@ -149,6 +190,9 @@ export function compressMessages(
       beforeTokens,
       afterTokens: estimateMessagesTokens(kept),
       truncated: false,
+      strategy: "drop",
+      summarizedTurns: 0,
+      summaryChars: 0,
     };
   }
 
@@ -197,5 +241,141 @@ export function compressMessages(
     beforeTokens,
     afterTokens: estimateMessagesTokens(resultMessages),
     truncated,
+    strategy: "drop",
+    summarizedTurns: 0,
+    summaryChars: 0,
+  };
+}
+
+/** 给"不压缩 / 回退丢弃"的结果补上统计字段（策略恒为 drop）。 */
+function dropResult(
+  messages: readonly Message[],
+  contextTokens: number,
+  budgetRatio: number | undefined,
+): CompressResult {
+  return compressMessages(messages, { contextTokens, budgetRatio });
+}
+
+/** 构造注入请求的摘要 system 消息（不写回历史）。 */
+function summaryMessage(summary: string, summarizedTurns: number): Message {
+  return {
+    role: "system",
+    content: `${SUMMARY_MESSAGE_PREFIX}（已汇总 ${summarizedTurns} 轮旧对话）\n${summary}`,
+  };
+}
+
+/** 识别 AbortError：用户取消要穿透，不能当摘要失败回退。 */
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+/**
+ * 创建可注入 loop 的异步压缩器（§5.2 / D1–D3）。
+ *
+ * 流程：
+ * 1. 未超预算 → 原样返回（策略 drop），不产生额外开销；
+ * 2. 超预算 → 保留最近 `keepRecentTurns` 轮原文，其余旧轮交给 `summarizeTurns`
+ *    滚动并入上一版摘要（D1）；
+ * 3. 摘要作为 system 消息注入请求副本，不写回历史，也不改 session 全量消息；
+ * 4. 摘要超时/报错/空 → 回退 v0.1 整轮丢弃（D3），并记一条 debug 警告；
+ * 5. 外部 signal 中断 → 抛 AbortError，不吞掉用户取消。
+ *
+ * 返回的函数是**有状态**的：滚动摘要只把"新掉出保留窗口的旧轮"并入上一版摘要，
+ * 避免每次请求都全量重摘要（D1）。
+ */
+export function createCompressor(
+  client: LlmClient,
+  options: CompressorOptions = {},
+): CompressFn {
+  const keepRecentTurns = Math.max(
+    1,
+    Math.floor(options.keepRecentTurns ?? DEFAULT_KEEP_RECENT_TURNS),
+  );
+  const budgetRatio = options.budgetRatio;
+  const maxSummaryChars = options.maxSummaryChars ?? SUMMARY_MAX_CHARS;
+  let previousSummary = options.previousSummary?.trim() ?? "";
+  let coveredTurns = 0;
+
+  return async (messages, contextTokens, signal) => {
+    const budget = computeBudgetTokens(contextTokens, budgetRatio);
+    const beforeTokens = estimateMessagesTokens(messages);
+
+    // 未超预算：不摘要也不丢轮，行为与 v0.1 一致。
+    if (beforeTokens <= budget) {
+      return dropResult(messages, contextTokens, budgetRatio);
+    }
+
+    const { system, turns } = groupIntoTurns(messages);
+    const recentCount = Math.min(keepRecentTurns, turns.length);
+    const oldEnd = turns.length - recentCount;
+    const start = Math.min(coveredTurns, oldEnd);
+    const newOldTurns = turns.slice(start, oldEnd);
+
+    // 没有可摘要的旧轮，也没有上一版摘要：只能退回 v0.1 的整轮丢弃。
+    if (newOldTurns.length === 0 && previousSummary.length === 0) {
+      return dropResult(messages, contextTokens, budgetRatio);
+    }
+
+    let summarized;
+    try {
+      summarized = await summarizeTurns(client, newOldTurns, {
+        previousSummary: previousSummary.length > 0 ? previousSummary : undefined,
+        maxChars: maxSummaryChars,
+        timeoutMs: options.summarizeTimeoutMs,
+        signal,
+      });
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      options.debug?.(
+        `摘要调用异常：${error instanceof Error ? error.message : String(error)}；已回退整轮丢弃。`,
+      );
+      return dropResult(messages, contextTokens, budgetRatio);
+    }
+
+    if (!summarized.ok) {
+      options.debug?.(
+        `摘要失败（${summarized.failure}）：${summarized.error}；已回退整轮丢弃。`,
+      );
+      return dropResult(messages, contextTokens, budgetRatio);
+    }
+
+    previousSummary = summarized.summary;
+    coveredTurns = start + newOldTurns.length;
+    const recentTurns = turns.slice(oldEnd);
+
+    const resultMessages: Message[] = system.map(cloneMessage);
+    resultMessages.push(summaryMessage(previousSummary, coveredTurns));
+    for (const turn of recentTurns) {
+      for (const message of turn) {
+        resultMessages.push(cloneMessage(message));
+      }
+    }
+
+    // 摘要 + 最近轮仍超预算（例如最近轮本身极长）：沿用 v0.1 的截断兜底。
+    let truncated = false;
+    if (estimateMessagesTokens(resultMessages) > budget && recentTurns.length > 0) {
+      const latestTurn = recentTurns[recentTurns.length - 1]!;
+      const truncatedTurn = truncateTurn(latestTurn, {});
+      if (truncatedTurn.changed) {
+        const tailStart = resultMessages.length - latestTurn.length;
+        resultMessages.splice(tailStart, latestTurn.length, ...truncatedTurn.messages);
+        truncated = true;
+      }
+    }
+
+    return {
+      messages: resultMessages,
+      droppedTurns: oldEnd,
+      keptTurns: recentTurns.length,
+      beforeTokens,
+      afterTokens: estimateMessagesTokens(resultMessages),
+      truncated,
+      strategy: "summary",
+      summarizedTurns: newOldTurns.length,
+      summary: previousSummary,
+      summaryChars: Array.from(previousSummary).length,
+    };
   };
 }
