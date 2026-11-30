@@ -1,11 +1,62 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import process from "node:process";
 import { describe, it } from "node:test";
 
+import { main } from "../src/index.js";
+import type { LlmClient, Message } from "../src/types.js";
 import {
+  createSlashContext,
+  createSlashModelController,
+  executeSlash,
   parseSlash,
   SLASH_COMMAND_NAMES,
   SLASH_HELP_TEXT,
 } from "../src/ui/commands.js";
+import type { SlashContext, SlashModelController } from "../src/ui/commands.js";
+import type { StartTuiOptions } from "../src/ui/start-tui.js";
+import { resolveSessionFilePath } from "../src/session/store.js";
+
+function makeTempDir(): string {
+  return mkdtempSync(path.join(tmpdir(), "mewagent-slash-"));
+}
+
+function removeTempDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/** 最小可用的 LlmClient 假实现：只在 controller 测试里用来观察"是否重建"。 */
+function fakeClient(label: string): LlmClient {
+  return {
+    chat: async () => ({ content: label, toolCalls: [], finishReason: "stop" }),
+  };
+}
+
+interface StubContext {
+  readonly context: SlashContext;
+  readonly calls: { switchModel: string[]; clearSession: number };
+}
+
+function makeContextStub(): StubContext {
+  const calls: { switchModel: string[]; clearSession: number } = {
+    switchModel: [],
+    clearSession: 0,
+  };
+  const context: SlashContext = {
+    currentModel: "mock",
+    switchModel: (model) => {
+      calls.switchModel.push(model);
+      return { ok: true, model };
+    },
+    clearSession: () => {
+      calls.clearSession += 1;
+      return { id: "20261130-120000-abcd", title: "新会话" };
+    },
+  };
+  return { context, calls };
+}
 
 describe("parseSlash：非命令输入", () => {
   it("不以 ASCII / 开头的行都按普通消息（返回 undefined）", () => {
@@ -154,5 +205,272 @@ describe("帮助文本", () => {
 
   it("命令名为 help/clear/model 且顺序稳定", () => {
     assert.deepEqual([...SLASH_COMMAND_NAMES], ["help", "clear", "model"]);
+  });
+});
+
+function parsedCommand(line: string) {
+  const parsed = parseSlash(line);
+  assert.ok(parsed !== undefined, `应解析为命令：${line}`);
+  return parsed;
+}
+
+describe("executeSlash：执行层", () => {
+  it("/help 返回帮助文本与当前模型", () => {
+    const { context } = makeContextStub();
+    const outcome = executeSlash(parsedCommand("/help"), context);
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") return;
+    assert.ok(outcome.text.includes(SLASH_HELP_TEXT));
+    assert.ok(outcome.text.includes("当前模型：mock"));
+  });
+
+  it("/clear 调用 clearSession 并返回新会话，不产生模型切换", () => {
+    const { context, calls } = makeContextStub();
+    const outcome = executeSlash(parsedCommand("/clear"), context);
+    assert.equal(outcome.kind, "clear");
+    assert.equal(calls.clearSession, 1);
+    assert.deepEqual(calls.switchModel, []);
+    if (outcome.kind !== "clear") return;
+    assert.equal(outcome.session.id, "20261130-120000-abcd");
+    assert.ok(outcome.text.includes("已清空上下文并开启新会话"));
+    assert.ok(outcome.text.includes("20261130-120000-abcd"));
+  });
+
+  it("/model 无参显示当前模型与用法", () => {
+    const { context, calls } = makeContextStub();
+    const outcome = executeSlash(parsedCommand("/model"), context);
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") return;
+    assert.ok(outcome.text.includes("当前模型：mock"));
+    assert.ok(outcome.text.includes("用法：/model [name]"));
+    assert.deepEqual(calls.switchModel, []);
+  });
+
+  it("/model 与当前模型相同不触发切换", () => {
+    const { context, calls } = makeContextStub();
+    const outcome = executeSlash(parsedCommand("/model mock"), context);
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") return;
+    assert.ok(outcome.text.includes("当前已在使用模型：mock"));
+    assert.deepEqual(calls.switchModel, []);
+  });
+
+  it("/model <name> 触发切换并显示前后模型", () => {
+    const { context, calls } = makeContextStub();
+    const outcome = executeSlash(parsedCommand("/model deepseek-chat"), context);
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") return;
+    assert.deepEqual(calls.switchModel, ["deepseek-chat"]);
+    assert.ok(outcome.text.includes("已切换模型：mock → deepseek-chat"));
+    assert.ok(outcome.text.includes("只影响本次运行"));
+  });
+
+  it("/model 多参数不切换并提示用法", () => {
+    const { context, calls } = makeContextStub();
+    const outcome = executeSlash(parsedCommand("/model a b"), context);
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") return;
+    assert.ok(outcome.text.includes("用法：/model [name]"));
+    assert.deepEqual(calls.switchModel, []);
+  });
+
+  it("/model 切换失败显示原因与下一步", () => {
+    const { context } = makeContextStub();
+    const failing: SlashContext = {
+      get currentModel() {
+        return "mock";
+      },
+      switchModel: () => ({ ok: false, reason: "接口不支持该模型" }),
+      clearSession: () => ({ id: "unused", title: "unused" }),
+    };
+    const outcome = executeSlash(parsedCommand("/model other"), failing);
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") return;
+    assert.ok(outcome.text.includes("模型切换失败"));
+    assert.ok(outcome.text.includes("接口不支持该模型"));
+    assert.ok(outcome.text.includes("下一步"));
+    assert.equal(context.currentModel, "mock");
+  });
+
+  it("未知命令与空命令给出提示", () => {
+    const { context } = makeContextStub();
+    const unknown = executeSlash(parsedCommand("/unknown"), context);
+    assert.equal(unknown.kind, "message");
+    if (unknown.kind === "message") {
+      assert.ok(unknown.text.includes("未知命令：/unknown"));
+      assert.ok(unknown.text.includes("/help"));
+    }
+
+    const empty = executeSlash(parsedCommand("/"), context);
+    assert.equal(empty.kind, "message");
+    if (empty.kind === "message") {
+      assert.ok(empty.text.includes("未输入命令名"));
+    }
+  });
+});
+
+describe("createSlashModelController：模型切换", () => {
+  it("初始化时只创建一次客户端并记录模型", () => {
+    const created: string[] = [];
+    const controller = createSlashModelController({
+      initialModel: "mock",
+      createClient: (model) => {
+        created.push(model);
+        return fakeClient(model);
+      },
+    });
+    assert.deepEqual(created, ["mock"]);
+    assert.equal(controller.currentModel, "mock");
+  });
+
+  it("切换成功后重建客户端、更新当前模型并回调", () => {
+    const created: string[] = [];
+    const clients: LlmClient[] = [];
+    const changed: string[] = [];
+    const controller: SlashModelController = createSlashModelController({
+      initialModel: "mock",
+      createClient: (model) => {
+        created.push(model);
+        const next = fakeClient(model);
+        clients.push(next);
+        return next;
+      },
+      onModelChanged: (model) => {
+        changed.push(model);
+      },
+    });
+
+    const result = controller.switchModel("deepseek-chat");
+    assert.deepEqual(result, { ok: true, model: "deepseek-chat" });
+    assert.deepEqual(created, ["mock", "deepseek-chat"]);
+    assert.equal(controller.currentModel, "deepseek-chat");
+    assert.equal(controller.client, clients[1]);
+    assert.deepEqual(changed, ["deepseek-chat"]);
+  });
+
+  it("空名与超长名被拒绝且不创建客户端", () => {
+    const created: string[] = [];
+    const controller = createSlashModelController({
+      initialModel: "mock",
+      maxModelNameLength: 5,
+      createClient: (model) => {
+        created.push(model);
+        return fakeClient(model);
+      },
+    });
+
+    const empty = controller.switchModel("   ");
+    assert.equal(empty.ok, false);
+    if (!empty.ok) assert.ok(empty.reason.includes("不能为空"));
+
+    const tooLong = controller.switchModel("abcdef");
+    assert.equal(tooLong.ok, false);
+    if (!tooLong.ok) assert.ok(tooLong.reason.includes("过长"));
+
+    assert.deepEqual(created, ["mock"]);
+    assert.equal(controller.currentModel, "mock");
+  });
+
+  it("工厂抛错时返回失败且状态不变", () => {
+    let calls = 0;
+    const controller = createSlashModelController({
+      initialModel: "mock",
+      createClient: (model) => {
+        calls += 1;
+        if (model === "broken") throw new Error("客户端初始化失败");
+        return fakeClient(model);
+      },
+    });
+
+    const result = controller.switchModel("broken");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.ok(result.reason.includes("客户端初始化失败"));
+    assert.equal(calls, 2);
+    assert.equal(controller.currentModel, "mock");
+  });
+
+  it("createSlashContext 转发当前模型、切换与清空", () => {
+    const controller: SlashModelController = createSlashModelController({
+      initialModel: "mock",
+      createClient: (model) => fakeClient(model),
+    });
+    const context = createSlashContext(controller, () => ({ id: "new-id", title: "新会话" }));
+
+    assert.equal(context.currentModel, "mock");
+    assert.deepEqual(context.switchModel("deepseek-chat"), { ok: true, model: "deepseek-chat" });
+    assert.equal(context.currentModel, "deepseek-chat");
+    assert.deepEqual(context.clearSession(), { id: "new-id", title: "新会话" });
+  });
+});
+
+interface RunMockTuiResult {
+  readonly workspace: string;
+  readonly options: StartTuiOptions;
+}
+
+/** 用假 startTui 跑一遍 `main --mock`，返回 App 实际收到的选项。 */
+async function runMockTui(workspace: string): Promise<RunMockTuiResult> {
+  const captured: StartTuiOptions[] = [];
+  const errors: string[] = [];
+  const code = await main(["--mock", "--workspace", workspace], {
+    env: { ...process.env, MEWCODE_HOME: path.join(workspace, ".home") },
+    cwd: workspace,
+    stdinIsTTY: true,
+    stdoutIsTTY: true,
+    loadDotEnv: () => {},
+    write: () => {},
+    writeError: (text) => {
+      errors.push(text);
+    },
+    startTui: async (options) => {
+      captured.push(options);
+    },
+    startSessionPicker: async () => ({ kind: "cancelled" }),
+  });
+
+  assert.equal(code, 0, `main 退出码=${code}，stderr=${errors.join("")}`);
+  const options = captured[0];
+  assert.ok(options !== undefined, "startTui 未被调用");
+  return { workspace, options };
+}
+
+describe("main 集成：slash 路由", () => {
+  it("/model 切换后，会话文件记录新模型；非命令返回 undefined", async () => {
+    const workspace = makeTempDir();
+    try {
+      const { options } = await runMockTui(workspace);
+      const slash = options.slash;
+      assert.equal(typeof slash, "function");
+      if (slash === undefined) return;
+
+      assert.equal(slash("你好，这不是命令"), undefined);
+
+      const help = slash("/help");
+      assert.ok(help !== undefined);
+      assert.equal(help.kind, "message");
+      if (help.kind === "message") {
+        assert.ok(help.text.includes(SLASH_HELP_TEXT));
+      }
+
+      const switched = slash("/model deepseek-chat");
+      assert.ok(switched !== undefined);
+      assert.equal(switched.kind, "message");
+      if (switched.kind === "message") {
+        assert.ok(
+          switched.text.includes("已切换模型：mock → deepseek-chat"),
+          switched.text,
+        );
+      }
+
+      const messages: Message[] = [{ role: "user", content: "hi" }];
+      const info = options.persistMessages?.(messages);
+      assert.ok(info !== undefined, "persistMessages 未返回会话信息");
+
+      const file = resolveSessionFilePath(workspace, info.id);
+      const saved = JSON.parse(readFileSync(file, "utf8")) as { model: string };
+      assert.equal(saved.model, "deepseek-chat");
+    } finally {
+      removeTempDir(workspace);
+    }
   });
 });

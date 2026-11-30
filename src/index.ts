@@ -43,6 +43,13 @@ import type { LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./ui/App.js";
 import { createApprovalController } from "./ui/approval.js";
+import {
+  createSlashContext,
+  createSlashModelController,
+  executeSlash,
+  parseSlash,
+} from "./ui/commands.js";
+import type { SlashOutcome } from "./ui/commands.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
 import { startSessionPicker } from "./ui/start-session-picker.js";
@@ -504,13 +511,6 @@ export async function main(
       );
     }
 
-    const client: LlmClient = config.mock
-      ? createMockLlmClient({ chunkDelayMs: readMockDelayMs(env) })
-      : createOpenAiLlmClient({
-          baseUrl: config.baseUrl,
-          apiKey: config.apiKey,
-          model: config.model,
-        });
     // V2-2-1：启动时恢复最近一次更新的会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
     // V2-2-2：`--resume <id>` 直接恢复指定会话。
     // V2-2-3：`--resume` 无 id 时先弹会话选择器；空列表或取消则按新会话启动。
@@ -575,9 +575,18 @@ export async function main(
     };
     // V2-1-3：压缩器在进程内只建一次，闭包里的 previousSummary 才能在多轮间滚动合并。
     const tuiDebug = readDebugEnabled(env);
+    // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
+    // mock 与真实客户端走同一工厂，/model 切换时由 onModelChanged 重建压缩器。
+    const createClient = (model: string): LlmClient =>
+      config.mock
+        ? createMockLlmClient({ chunkDelayMs: readMockDelayMs(env) })
+        : createOpenAiLlmClient({ baseUrl: config.baseUrl, apiKey: config.apiKey, model });
     // V2-2-4：/clear 开新会话时摘要状态要一起重置，因此压缩器改为可重建。
-    const buildCompressor = (state: { summary: string; summarizedTurns: number }): CompressFn =>
-      createCompressor(client, {
+    const buildCompressor = (
+      state: { summary: string; summarizedTurns: number },
+      llm: LlmClient,
+    ): CompressFn =>
+      createCompressor(llm, {
         ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
         ...(state.summary !== "" ? { previousSummary: state.summary } : {}),
         ...(state.summarizedTurns > 0 ? { initialCoveredTurns: state.summarizedTurns } : {}),
@@ -585,7 +594,18 @@ export async function main(
           summaryState = next;
         },
       });
-    let compress = buildCompressor(summaryState);
+    let client: LlmClient;
+    let compress: CompressFn;
+    const modelController = createSlashModelController({
+      initialModel: config.model,
+      createClient,
+      onModelChanged: (_model, nextClient) => {
+        client = nextClient;
+        compress = buildCompressor(summaryState, nextClient);
+      },
+    });
+    client = modelController.client;
+    compress = buildCompressor(summaryState, client);
     // V2-2-4：header 展示当前会话；新会话（未落盘）时先显示占位文案。
     const sessionInfo: SessionHeaderInfo | undefined =
       session.kind === "loaded" ? { id: session.id, title: session.title } : undefined;
@@ -619,7 +639,7 @@ export async function main(
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
       });
     const persistMessages = (messages: readonly Message[]): SessionHeaderInfo | undefined => {
-      const saved = saveSession(config.workspace, config.model, messages, {
+      const saved = saveSession(config.workspace, modelController.currentModel, messages, {
         ...(sessionId !== undefined ? { id: sessionId } : {}),
         ...(sessionCreatedAt !== undefined ? { createdAt: sessionCreatedAt } : {}),
         ...(summaryState.summary !== ""
@@ -643,8 +663,14 @@ export async function main(
       sessionId = createSessionId();
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
-      compress = buildCompressor(summaryState);
+      compress = buildCompressor(summaryState, client);
       return { id: sessionId, title: "新会话" };
+    };
+    // V2-3-2：slash 执行器。V2-3-3 起 App 在提交前调用；命中时不会进入 runTurn。
+    const slashContext = createSlashContext(modelController, startNewSession);
+    const handleSlash = (line: string): SlashOutcome | undefined => {
+      const parsed = parseSlash(line);
+      return parsed === undefined ? undefined : executeSlash(parsed, slashContext);
     };
     const launchTui = deps.startTui ?? startTui;
     await launchTui({
@@ -659,6 +685,7 @@ export async function main(
       sessionInfo,
       onClearSession: startNewSession,
       persistMessages,
+      slash: handleSlash,
     });
     return 0;
   } catch (error) {
