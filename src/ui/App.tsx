@@ -62,6 +62,12 @@ export type RunAgentTurn = (
   options: AgentTurnOptions,
 ) => Promise<AgentLoopResult>;
 
+/** V2-2-4：当前会话在 UI 上展示的最小信息（id + 标题）。 */
+export interface SessionHeaderInfo {
+  readonly id: string;
+  readonly title: string;
+}
+
 export interface AppProps {
   readonly version: string;
   readonly model: string;
@@ -78,8 +84,14 @@ export interface AppProps {
   readonly restoredMessageCount?: number | undefined;
   /** 会话恢复（S3-3）：加载异常（损坏等）时的提示文案。 */
   readonly sessionNotice?: string | undefined;
-  /** 会话保存（S3-3）：每轮结束回调，由入口写入 .mewcode/session.json。 */
-  readonly persistMessages?: ((messages: readonly Message[]) => void) | undefined;
+  /** V2-2-4：当前会话的 id/标题；无会话（新会话）时 undefined。 */
+  readonly sessionInfo?: SessionHeaderInfo | undefined;
+  /** V2-2-4：/clear 时由入口开启新会话，返回新会话的 header 信息。 */
+  readonly onClearSession?: (() => SessionHeaderInfo) | undefined;
+  /** 会话保存（S3-3）：每轮结束回调；V2-2-4 起返回实际写入的会话信息。 */
+  readonly persistMessages?:
+    | ((messages: readonly Message[]) => SessionHeaderInfo | undefined)
+    | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -106,6 +118,8 @@ export function App({
   initialMessages,
   restoredMessageCount = 0,
   sessionNotice,
+  sessionInfo,
+  onClearSession,
   persistMessages,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
@@ -124,10 +138,17 @@ export function App({
       createHistoryEntry(
         2,
         "info",
-        `工具：${toolNames.length > 0 ? toolNames.join("、") : "（无）"}`,
+        sessionInfo !== undefined
+          ? `会话 ${sessionInfo.id} · ${sessionInfo.title}`
+          : "新会话（发送第一条消息后自动保存到 .mewcode/sessions/）",
       ),
       createHistoryEntry(
         3,
+        "info",
+        `工具：${toolNames.length > 0 ? toolNames.join("、") : "（无）"}`,
+      ),
+      createHistoryEntry(
+        4,
         "info",
         "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
       ),
@@ -148,6 +169,8 @@ export function App({
     return base;
   });
   const nextIdRef = useRef(entries.length);
+  // V2-2-4：记住 header 对应的会话 id，保存后 id 变化（首次落盘/清空换会话）时提示一次。
+  const savedSessionIdRef = useRef<string | undefined>(sessionInfo?.id);
   // S2-7 起消息历史由 Agent Loop 维护（含 tool 消息），UI 只保存 loop 返回的完整历史。
   // S3-3：启动时可用上次会话的消息作为初始历史（loop 会重建 system prompt）。
   const [messages, setMessages] = useState<Message[]>(() => [...(initialMessages ?? [])]);
@@ -336,7 +359,11 @@ export function App({
         setToolStatus(null);
         setPhase("idle");
         // S3-3：每轮结束落盘（含被中断的轮次）；保存失败由入口打警告，不阻塞 UI。
-        persistMessages?.(messagesRef.current);
+        const savedSession = persistMessages?.(messagesRef.current);
+        if (savedSession !== undefined && savedSession.id !== savedSessionIdRef.current) {
+          savedSessionIdRef.current = savedSession.id;
+          appendEntry("info", `会话已保存：${savedSession.id} · ${savedSession.title}`);
+        }
       }
     },
     [appendDiffEntry, appendEntry, appendStreamLines, commitMessages, persistMessages, runTurn, streamThrottleMs],
@@ -357,16 +384,39 @@ export function App({
     void start(nextPrompt);
   }, [phase, queue, start]);
 
-  const handleSubmit = useCallback((value: string) => {
-    setInput("");
-    setCursorOffset(0);
-    const prompt = value.trim();
-    if (prompt === "") {
-      return; // 空输入不请求、不报错
-    }
+  const handleSubmit = useCallback(
+    (value: string) => {
+      setInput("");
+      setCursorOffset(0);
+      const prompt = value.trim();
+      if (prompt === "") {
+        return; // 空输入不请求、不报错
+      }
 
-    setQueue((previous) => [...previous, prompt]);
-  }, []);
+      // V2-2-4 临时入口：/clear 清空上下文并开启新会话（V2-3 起纳入统一斜杠命令）。
+      if (prompt === "/clear") {
+        if (phase !== "idle") {
+          appendEntry("error", "生成中不能 /clear：请先按 Esc 中断当前回答。");
+          return;
+        }
+
+        const header = onClearSession?.();
+        commitMessages([]);
+        setQueue([]);
+        setErrorText(null);
+        appendEntry(
+          "info",
+          header !== undefined
+            ? `已清空上下文并开启新会话 ${header.id}；旧会话文件保留（/clear 为 V2-2-4 临时入口，V2-3 起纳入统一斜杠命令）。`
+            : "已清空上下文（未接入会话保存，未开启新会话）。",
+        );
+        return;
+      }
+
+      setQueue((previous) => [...previous, prompt]);
+    },
+    [appendEntry, commitMessages, onClearSession, phase],
+  );
 
   // 审批桥 → React 状态：gate 调 ask 时出现弹窗，respond 后收起。
   useEffect(() => {
@@ -483,8 +533,8 @@ export function App({
     }
 
     return mock
-      ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · Ctrl+C 退出"
-      : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · Ctrl+C 退出";
+      ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /clear 新会话 · Ctrl+C 退出"
+      : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /clear 新会话 · Ctrl+C 退出";
   }, [mock, pendingApproval, phase, queue.length, toolStatus]);
 
   return (
@@ -533,7 +583,7 @@ export function App({
               ? "审批中：按键交给上方提示（y/a/n/Esc）"
               : busy
                 ? "生成中，可先输入下一条（Enter 排队，Shift+Enter 换行）"
-                : "输入问题（Enter 发送，Shift+Enter 换行）"
+                : "输入问题（Enter 发送，Shift+Enter 换行；/clear 新会话）"
           }
           promptColor={busy || pendingApproval !== null ? "gray" : "cyan"}
         />

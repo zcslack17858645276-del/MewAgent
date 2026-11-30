@@ -7,7 +7,7 @@ import { render } from "ink";
 
 import type { AppConfig } from "../config.js";
 import { App } from "./App.js";
-import type { RunAgentTurn } from "./App.js";
+import type { RunAgentTurn, SessionHeaderInfo } from "./App.js";
 import type { ApprovalController } from "./approval.js";
 import type { Message } from "../types.js";
 
@@ -26,8 +26,14 @@ export interface StartTuiOptions {
   readonly restoredMessageCount?: number | undefined;
   /** 会话恢复（S3-3）：加载异常提示（损坏等）。 */
   readonly sessionNotice?: string | undefined;
-  /** 会话保存（S3-3）：每轮结束回调。 */
-  readonly persistMessages?: ((messages: readonly Message[]) => void) | undefined;
+  /** V2-2-4：当前会话的 id/标题；新会话时为 undefined。 */
+  readonly sessionInfo?: SessionHeaderInfo | undefined;
+  /** V2-2-4：/clear 时开启新会话。 */
+  readonly onClearSession?: (() => SessionHeaderInfo) | undefined;
+  /** 会话保存（S3-3）：每轮结束回调；V2-2-4 起返回写入的会话信息。 */
+  readonly persistMessages?:
+    | ((messages: readonly Message[]) => SessionHeaderInfo | undefined)
+    | undefined;
 }
 
 /** 读取 Kitty 键盘协议的开关（`MEWCODE_KITTY_KEYBOARD=0/off` 可关闭）。 */
@@ -56,6 +62,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     initialMessages,
     restoredMessageCount,
     sessionNotice,
+    sessionInfo,
+    onClearSession,
     persistMessages,
   } = options;
   const instance = render(
@@ -70,6 +78,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       initialMessages={initialMessages}
       restoredMessageCount={restoredMessageCount}
       sessionNotice={sessionNotice}
+      sessionInfo={sessionInfo}
+      onClearSession={onClearSession}
       persistMessages={persistMessages}
     />,
     {

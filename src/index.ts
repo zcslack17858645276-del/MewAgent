@@ -30,18 +30,18 @@ import {
 } from "./config.js";
 import type { AppConfig, UserConfig } from "./config.js";
 import { createCompressor } from "./context/compress.js";
-import type { CompressResult } from "./context/compress.js";
+import type { CompressFn, CompressResult } from "./context/compress.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./context/tokens.js";
 import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFailure } from "./errors.js";
 import { createMockLlmClient } from "./llm/mock.js";
 import { createOpenAiLlmClient, LlmHttpError } from "./llm/openai.js";
 import type { FetchLike } from "./llm/openai.js";
 import { createPermissionGate } from "./safety/permissions.js";
-import { listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
+import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
 import type { LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
-import type { RunAgentTurn } from "./ui/App.js";
+import type { RunAgentTurn, SessionHeaderInfo } from "./ui/App.js";
 import { createApprovalController } from "./ui/approval.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
@@ -239,7 +239,8 @@ function formatSessionList(
     const id = entry.id.padEnd(23);
     const updated = formatUpdatedAt(entry.updatedAt).padEnd(16);
     const count = String(entry.messageCount).padStart(4);
-    return `${id}  ${updated}  ${count}  ${entry.title}`;
+    const title = entry.corrupt === undefined ? entry.title : `${entry.title}（损坏）`;
+    return `${id}  ${updated}  ${count}  ${title}`;
   });
   const table = [
     `${"ID".padEnd(23)}  ${"更新时间".padEnd(16)}  ${"条数".padStart(4)}  标题`,
@@ -540,9 +541,11 @@ export async function main(
         } else {
           session = loadSessionById(config.workspace, picked.id);
           if (session.kind === "not_found" || session.kind === "corrupt") {
-            throw new CliError(
-              `恢复会话失败：${picked.id}（${session.kind === "not_found" ? "会话不存在" : session.reason}）\n下一步：运行 npm run dev -- --list 查看可用会话；或加 --new 开始新会话。`,
-            );
+            // 选择器已阻止进入损坏条目；这里只兜底「选完到加载之间文件被改坏」的竞态：
+            // 按新会话启动并给出原因，不让一个坏文件把整个启动流程打断。
+            const reason = session.kind === "not_found" ? "会话不存在" : session.reason;
+            session = loadLatestSession(config.workspace, { forceNew: true });
+            sessionNotice = `恢复会话失败，已按新会话启动（${picked.id}：${reason}）`;
           }
         }
       }
@@ -572,16 +575,20 @@ export async function main(
     };
     // V2-1-3：压缩器在进程内只建一次，闭包里的 previousSummary 才能在多轮间滚动合并。
     const tuiDebug = readDebugEnabled(env);
-    const compress = createCompressor(client, {
-      ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
-      ...(summaryState.summary !== "" ? { previousSummary: summaryState.summary } : {}),
-      ...(summaryState.summarizedTurns > 0
-        ? { initialCoveredTurns: summaryState.summarizedTurns }
-        : {}),
-      onSummaryChange: (state) => {
-        summaryState = state;
-      },
-    });
+    // V2-2-4：/clear 开新会话时摘要状态要一起重置，因此压缩器改为可重建。
+    const buildCompressor = (state: { summary: string; summarizedTurns: number }): CompressFn =>
+      createCompressor(client, {
+        ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
+        ...(state.summary !== "" ? { previousSummary: state.summary } : {}),
+        ...(state.summarizedTurns > 0 ? { initialCoveredTurns: state.summarizedTurns } : {}),
+        onSummaryChange: (next) => {
+          summaryState = next;
+        },
+      });
+    let compress = buildCompressor(summaryState);
+    // V2-2-4：header 展示当前会话；新会话（未落盘）时先显示占位文案。
+    const sessionInfo: SessionHeaderInfo | undefined =
+      session.kind === "loaded" ? { id: session.id, title: session.title } : undefined;
     // S2-7：TUI 不再直接调 LLM，而是注入"跑一轮 Agent Loop"的函数；
     // UI 只消费 AgentEvent（assistant_text / tool_start / tool_end / turn_end）。
     const tools = createDefaultRegistry();
@@ -611,7 +618,7 @@ export async function main(
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
       });
-    const persistMessages = (messages: readonly Message[]): void => {
+    const persistMessages = (messages: readonly Message[]): SessionHeaderInfo | undefined => {
       const saved = saveSession(config.workspace, config.model, messages, {
         ...(sessionId !== undefined ? { id: sessionId } : {}),
         ...(sessionCreatedAt !== undefined ? { createdAt: sessionCreatedAt } : {}),
@@ -624,11 +631,20 @@ export async function main(
       });
       if (!saved.ok) {
         writeError(`警告：会话保存失败：${saved.reason}\n`);
-        return;
+        return undefined;
       }
-      // 首次保存返回新会话 id；后续轮次继续写同一个文件（V2-2-4 会把它贯通到 header）。
+      // 首次保存返回新会话 id；后续轮次继续写同一个文件；返回值供 UI 更新 header/提示。
       sessionId = saved.id;
       sessionCreatedAt = saved.createdAt;
+      return { id: saved.id, title: saved.title };
+    };
+    // V2-2-4：/clear 清空上下文并开新会话（旧会话文件保留；下一次保存写到新文件）。
+    const startNewSession = (): SessionHeaderInfo => {
+      sessionId = createSessionId();
+      sessionCreatedAt = undefined;
+      summaryState = { summary: "", summarizedTurns: 0 };
+      compress = buildCompressor(summaryState);
+      return { id: sessionId, title: "新会话" };
     };
     const launchTui = deps.startTui ?? startTui;
     await launchTui({
@@ -640,6 +656,8 @@ export async function main(
       initialMessages,
       restoredMessageCount,
       sessionNotice,
+      sessionInfo,
+      onClearSession: startNewSession,
       persistMessages,
     });
     return 0;

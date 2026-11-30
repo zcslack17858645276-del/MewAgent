@@ -234,21 +234,28 @@ test("main：会话超过 10 条时选择器仍拿到全部、展示只取 10 �
   }
 });
 
-test("main：选中损坏会话时报可操作错误", async () => {
+test("main：选中损坏会话时降级为新会话并提示原因（不中断启动）", async () => {
   const cwd = makeTempDir();
   try {
     writeSessionFile(cwd, "20261130-140000-bbbb", "正常会话", NEWER, "2026-11-30T06:00:00.000Z");
     const dir = path.join(cwd, ".mewcode", "sessions");
     writeFileSync(path.join(dir, "20261130-100000-aaaa.json"), "{ 坏 json", "utf8");
 
+    const captured: StartTuiOptions[] = [];
     const result = await runCli(["--mock", "--resume"], {
       cwd,
       startSessionPicker: async () => ({ kind: "selected", id: "20261130-100000-aaaa" }),
+      startTui: async (options) => {
+        captured.push(options);
+      },
     });
 
-    assert.notEqual(result.code, 0);
-    assert.ok(result.err.includes("恢复会话失败"));
-    assert.ok(result.err.includes("下一步："));
+    assert.equal(result.code, 0, "选择器已拦损坏条目，加载竞态只降级不中断");
+    const tui = captured[0];
+    assert.ok(tui !== undefined);
+    assert.match(tui.sessionNotice ?? "", /恢复会话失败/);
+    assert.match(tui.sessionNotice ?? "", /已按新会话启动/);
+    assert.deepEqual(tui.initialMessages, []);
   } finally {
     removeTempDir(cwd);
   }
