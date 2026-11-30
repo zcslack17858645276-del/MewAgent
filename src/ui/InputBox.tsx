@@ -8,9 +8,15 @@
 // 本组件只做"输入编辑 + 渲染"，光标位置由 App 用 measureElement 计算后交给 useCursor。
 
 import { Box, Text, useInput, usePaste } from "ink";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 
+import {
+  applySlashSuggestion,
+  getSlashSuggestions,
+  isExactSlashSuggestion,
+} from "./commands.js";
+import type { SlashSuggestion } from "./commands.js";
 import {
   CONTINUATION,
   PROMPT,
@@ -112,10 +118,73 @@ export function InputBox({
     [cursorOffset, onChange, value],
   );
 
+  // 计划外任务 V2-3-3b：slash 候选补全。
+  // 输入以 "/" 开头且还没开始输参数时，在输入框上方列出候选；↑↓ 选择，
+  // Tab/Enter 补全（已输全命令名时 Enter 直接执行），Esc 只关闭候选、不交给 App 清空输入。
+  const [suggestionIndex, setSuggestionIndex] = useState(0);
+  const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
+
+  useEffect(() => {
+    setSuggestionsDismissed(false);
+    setSuggestionIndex(0);
+  }, [value]);
+
+  const suggestions =
+    active && !suggestionsDismissed ? getSlashSuggestions(value) : [];
+  const activeSuggestionIndex =
+    suggestions.length === 0
+      ? 0
+      : Math.min(suggestionIndex, suggestions.length - 1);
+
+  const completeSuggestion = useCallback(
+    (suggestion: SlashSuggestion) => {
+      const completed = applySlashSuggestion(suggestion);
+      onChange(completed.value, completed.cursorOffset);
+    },
+    [onChange],
+  );
+
   useInput(
     (typed, key) => {
       if (key.ctrl && typed === "c") {
         return; // 交给 App：生成中中断 / 空闲退出
+      }
+
+      if (suggestions.length > 0) {
+        const selected = suggestions[activeSuggestionIndex];
+
+        if (key.upArrow) {
+          setSuggestionIndex(
+            (previous) => (previous - 1 + suggestions.length) % suggestions.length,
+          );
+          return;
+        }
+
+        if (key.downArrow) {
+          setSuggestionIndex((previous) => (previous + 1) % suggestions.length);
+          return;
+        }
+
+        if (key.escape) {
+          setSuggestionsDismissed(true); // 只关候选，保留输入内容
+          return;
+        }
+
+        if (key.tab) {
+          if (selected !== undefined) {
+            completeSuggestion(selected);
+          }
+          return;
+        }
+
+        if (key.return && !key.shift && selected !== undefined) {
+          if (isExactSlashSuggestion(value, selected)) {
+            onSubmit(value);
+          } else {
+            completeSuggestion(selected);
+          }
+          return;
+        }
       }
 
       if (key.escape) {
@@ -204,6 +273,20 @@ export function InputBox({
 
   return (
     <Box flexDirection="column">
+      {suggestions.length > 0 ? (
+        <Box flexDirection="column" marginBottom={1}>
+          {suggestions.map((suggestion, index) => (
+            <Text
+              key={suggestion.name}
+              color={index === activeSuggestionIndex ? "cyan" : "gray"}
+            >
+              {index === activeSuggestionIndex ? "› " : "  "}
+              {suggestion.usage}  {suggestion.description}
+            </Text>
+          ))}
+          <Text dimColor>  ↑↓ 选择 · Tab/Enter 补全 · Esc 关闭</Text>
+        </Box>
+      ) : null}
       {lines.map((line, index) => {
         const isFirstLine = index === 0;
         const isCaretLine = caretLine === index;
