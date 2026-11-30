@@ -749,7 +749,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：`src/config.ts` 新增 `--resume [id]`（无 id 等待 V2-2-3 选择器，本 task 先退回最近会话并提示；带 id 直接恢复）与 `--list`（非交互表格）；`--new` 语义不变；新增参数冲突校验（`--resume` 与 `--new`/`--print`，`--list` 与 `--resume`/`--new`/`--print`/`--setup`）并更新 `usage()`。`src/index.ts` 新增 `--list` 只读分支（不加载模型、不启动 TUI）与会话表格式化；TUI 启动时按 `--resume` 恢复指定会话，坏 id / 损坏会话文件抛可操作 `CliError`。新增 `tests/config-resume.test.ts` 9 例。
 - **验证（A 级）**：`npm run typecheck` 0；`node --import tsx --test tests/config-resume.test.ts` 9/9 pass；`npm test` 386（385 pass + 1 skip + 0 fail）；`npm run build` 0；`npm run dev -- --list`（非 TTY）exit 0 并输出会话表。
-- **产出/提交**：分支 `v2/V2-2-2-cli-resume`；分支提交 `TBD`；PR #10 待创建。
+- **产出/提交**：分支 `v2/V2-2-2-cli-resume`；分支提交 `10015ab`；PR #10 待创建。
 - **当前可运行状态**：`mewagent --list` 可列会话；`--resume <id>` 直达指定会话；`--resume` 无 id 暂退回最近会话并提示（选择器 V2-2-3）；冲突参数 exit 2 且带下一步。
 - **遗留问题/坑**：`--resume` 无 id 的交互选择器属 V2-2-3，本 task 先降级；`--list` 输出纯文本（无颜色，非 TTY 友好）；旧文档仍描述单文件 `session.json`（阶段收尾统一）；本地 `v2/V2-0-1-baseline` 仍待用户手动删。
 - **下次第一步**：V2-2-3（`src/ui/SessionPicker.tsx` + 启动选择器：最近 10 条、↑↓/Enter/Esc、空列表直接新会话）。
