@@ -227,7 +227,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - 护栏：只操作自己的 `v2/*` 分支；不 force push `main`、不动 tag、不碰他人分支/PR；CI 红、401、冲突、合并失败立即停下报告，不重试写操作。
 - 本地旧分支：squash 后 `git branch -d` 拒绝、`-D` 被 cc-safety-net 拦，由用户择机批量删除（不阻塞流程）。
 - 例外：纯文档/一行配置仍允许直接在 `main` 提交（§5.1），但任务本身仍走分支 + PR。
-- 凭据与代理：PR 相关命令前设置 `HTTPS_PROXY` / `HTTP_PROXY=http://127.0.0.1:7890`；若 gh 原生登录态失效，用 `git credential fill` 从 Git Credential Manager 取 token 并注入 `GH_TOKEN`（不落盘、不打印）。
+- 凭据与代理：PR 相关命令前设置 `HTTPS_PROXY` / `HTTP_PROXY=http://127.0.0.1:7890`。gh 原生登录态已于 2026-11-30 10:05 恢复（keyring，账号 `zcslack17858645276-del`，scopes `gist/read:org/repo/workflow`，仓库权限 admin），无需再注入 `GH_TOKEN`；若再次 401，可临时用 `git credential fill` 取 Git Credential Manager 凭据注入 `GH_TOKEN`（不落盘、不打印）兜底。
 
 ---
 
@@ -679,7 +679,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **产出/提交**：ADR 提交 `d4c3eef`（ADR + 两份文档状态）；PR #2 由 agent 自动创建、PR CI 全绿后 squash 合并（§5.8 新流程首次演练，远端分支已删），`main` 合并哈希 `b9bb183`；合并后 main 上 `npm test` 330（329 pass + 1 skip + 0 fail）。同日按用户授权更新 AGENTS.md §6、HANDOFF.md §4/§5.8（gh 权限由只读改为 agent 可自动建 PR 并 squash 合并），提交 `3fe251e`。
 - **验证（A 级）**：ADR 含版本/许可/体积/移除成本/结论；文档内相对链接 0 死链；`npm run typecheck` 0 错；`npm test` 330（329 pass + 1 skip + 0 fail）；`npm run build` exit 0。
 - **当前可运行状态**：v0.1.0 基线 + v0.2 文档，代码未动，`npm test` 330（329 pass + 1 skip）。
-- **遗留问题/坑**：MCP SDK 传递依赖体积为近似估算，V2-4-1 必须用实际安装的 `npm ls` / `npm pack --dry-run` 回填；`@modelcontextprotocol/sdk` 只允许 `src/mcp/**` import（ADR D-4）；本机 PS 5.1 + `core.autocrlf=true`，工作区 CRLF、仓库内 LF，编辑无需手工转换。gh 原生登录态在本机 agent shell 仍报 401（用户重跑 `gh auth login` 后本 shell 读到的 keyring token 仍失效，可能落在其它登录上下文）；PR 操作用 Git Credential Manager 凭据逐命令注入 `GH_TOKEN`（`git credential fill` 读取，不落盘、不打印；scopes: gist/repo/workflow），gh 恢复原生登录后可简化。
+- **遗留问题/坑**：MCP SDK 传递依赖体积为近似估算，V2-4-1 必须用实际安装的 `npm ls` / `npm pack --dry-run` 回填；`@modelcontextprotocol/sdk` 只允许 `src/mcp/**` import（ADR D-4）；本机 PS 5.1 + `core.autocrlf=true`，工作区 CRLF、仓库内 LF，编辑无需手工转换。gh 原生登录态曾在 PR #2 首演时失效（401），当日 10:05 用户重跑 `gh auth login` 后本 shell 已恢复（keyring，scopes `gist/read:org/repo/workflow`）；首演时用 Git Credential Manager 凭据逐命令注入 `GH_TOKEN`（`git credential fill`，不落盘、不打印）兜底，该兜底保留在 §5.8 备用。另：仓库当前为 public（`gh api repos/zcslack17858645276-del/MewAgent` → permissions admin/push），与 AGENTS.md 头部「私有」描述不符，待用户确认是否改文档。
 - **下次第一步**：V2-0-3（压缩验收剧本：`tests/fixtures/long-conversation.md` 60 轮 + 8–10 条关键事实）。
 
 ```text### YYYY-MM-DD · 会话 N（<主题>）
