@@ -839,7 +839,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：`package.json` 精确锁 `@modelcontextprotocol/sdk@1.32.2`（`npm install --save-exact`，`package-lock.json` 同步）；新增 `src/mcp/config.ts`（读取并校验 `.mewcode/mcp.json`：servers/command/args/env/trustReadOnly，非法值给出路径+字段错误；`MEWCODE_MCP=0|false|off|no` 直接 disabled）与根目录 `mcp.example.json` 示例；新增 `tests/mcp-config.test.ts` 18 例；未接 client/adapter（V2-4-2/3）。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/mcp-config.test.ts` 18/18 pass；`npm test` **461（460 pass + 1 skip + 0 fail）**；`npm run build` exit 0；P1 A 体积实测：新增 95 个包 / 16.66 MiB unpacked（SDK 本体 4.28 MiB、直接依赖 17、最大单包 `zod@4.6.7` 6.15 MiB），`npm pack --dry-run` 109 files / tarball 336,991 B / unpacked 1,004,029 B；ADR-0001 §D-2/§5/§6 已回填。证据 `spikes/.out/v2-4-1-*`。
-- **产出/提交**：分支 `v2/V2-4-1-mcp-config`；分支提交 `TBD`；PR #19 待创建。
+- **产出/提交**：分支 `v2/V2-4-1-mcp-config`；分支提交 `3ff74c7`；PR #19 待创建。
 - **当前可运行状态**：MCP 配置可加载并校验，但尚未连接 server（连接/工具列表/调用归 V2-4-2/3）；`npm ls @modelcontextprotocol/sdk` = 1.32.2。
 - **遗留问题/坑**：CC Safety Net 拦截了一次含 `$c\.npmrc` 的探测命令（`secret.basename.npmrc` 敏感路径规则，未执行、未绕过）；npm 报 `esbuild@0.28.2` postinstall 被 allowScripts 拦（tsx 依赖，测试/构建不受影响）；新增依赖许可为 MIT/ISC/BSD-3，无 copyleft。
 - **下次第一步**：V2-4-2（MCP 客户端管理：`src/mcp/client.ts` 连接 5s / `tools/list` / `callTool` 60s / `close` / 单 server 失败隔离 / 状态上报）。
