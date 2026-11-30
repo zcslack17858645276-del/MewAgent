@@ -686,7 +686,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：从 main@7d7eb67 建分支 `v2/V2-0-3-fixture`。新增 `tests/fixtures/long-conversation.md`：60 轮（每轮 1 用户 + 1 助手）v0.2 开发对话剧本 + 10 条关键事实清单（★ = V2-1-5 必问的目标/否决方案/权限顺序/文件名/待办）；关键事实只在前 10 轮出现一次，后续不复述；文首写明「只投喂正文、不投喂事实清单」与「不依赖真实 API」。同步 `docs/v0.2/tasks.md` V2-0-3 置 `done` + 证据行；本文件 L5 状态行更新。
 - **验证（A 级）**：结构校验脚本 `spikes/.out/v2-0-3-verify.mjs` 15 项断言 ALL PASS（轮次 60 连续、每轮 1 用户 + 1 助手、事实 10 条 5 列、★ 5 条、必问事实齐全、防泄漏锚点只在第 1–10 轮、文件以换行结尾），证据 `spikes/.out/v2-0-3-fixture.txt`；`npm run typecheck` 0 错；`npm test` 330（329 pass + 1 skip + 0 fail）；`npm run build` exit 0。B 级：无（V2-0-3 仅 P0 A 阅读项；P1 B 的 mock 跑通按 testing.md 归 V2-1-5 阶段验收）。未改代码、未改契约。
-- **产出/提交**：分支 `v2/V2-0-3-fixture`；提交 `TBD`（fixture + tasks.md/HANDOFF）；PR #TBD 由 agent 按 §5.8 创建并 squash 合并（`TBD`）。
+- **产出/提交**：分支 `v2/V2-0-3-fixture`；提交 `bc18760`（fixture + tasks.md/HANDOFF）；PR #TBD 由 agent 按 §5.8 创建并 squash 合并（`TBD`）。
 - **当前可运行状态**：v0.1.0 基线 + v0.2 文档 + 验收剧本，代码未动，`npm test` 330（329 pass + 1 skip）。
 - **遗留问题/坑**：fixture 含表格 `|` 与反引号，校验脚本按「正文/事实清单」切片统计，避免误判；脚本放 `spikes/.out/`（gitignored）不进仓。V2-1-5 手工验收时按文首口径只投喂第 1–60 轮。
 - **下次第一步**：V2-1-1（摘要器 `src/context/summarize.ts`：结构化摘要 + `SUMMARY_MAX_CHARS=2000`）。
