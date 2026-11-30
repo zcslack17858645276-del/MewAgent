@@ -32,6 +32,8 @@ import type { ApprovalChoice, ApprovalRequest } from "../safety/permissions.js";
 import type { AgentEvent, Message } from "../types.js";
 import type { ApprovalController } from "./approval.js";
 import { ApprovalPrompt } from "./ApprovalPrompt.js";
+import { routeSubmit } from "./commands.js";
+import type { SlashOutcome } from "./commands.js";
 import { formatDiffCounts, parseEditDiffOutput, type ParsedDiff } from "./diff-view.js";
 import { HistoryItem, createDiffEntry, createHistoryEntry } from "./HistoryItem.js";
 import type { HistoryEntry, HistoryEntryKind } from "./HistoryItem.js";
@@ -92,6 +94,11 @@ export interface AppProps {
   readonly persistMessages?:
     | ((messages: readonly Message[]) => SessionHeaderInfo | undefined)
     | undefined;
+  /**
+   * V2-3-3：slash 执行器（返回 undefined 表示不是命令）。
+   * 命中时只写历史区，不进入 runTurn、不产生 LLM 调用；生成中由 App 直接拒绝。
+   */
+  readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -121,6 +128,7 @@ export function App({
   sessionInfo,
   onClearSession,
   persistMessages,
+  slash,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
   const { exit } = useApp();
@@ -219,6 +227,19 @@ export function App({
     messagesRef.current = next;
     setMessages(next);
   }, []);
+
+  /** V2-3-3：执行器返回的结果统一写进历史区；clear 还要清空本地上下文与排队。 */
+  const applySlashOutcome = useCallback(
+    (outcome: SlashOutcome): void => {
+      if (outcome.kind === "clear") {
+        commitMessages([]);
+        setQueue([]);
+        setErrorText(null);
+      }
+      appendEntry("info", outcome.text);
+    },
+    [appendEntry, commitMessages],
+  );
 
   /** 发送一轮：事件流 → 历史区；被中断时保留已输出内容与已完成的工具项。 */
   const start = useCallback(
@@ -388,34 +409,42 @@ export function App({
     (value: string) => {
       setInput("");
       setCursorOffset(0);
-      const prompt = value.trim();
-      if (prompt === "") {
+      const route = routeSubmit(value, { busy: phase !== "idle" });
+      if (route.kind === "ignore") {
         return; // 空输入不请求、不报错
       }
-
-      // V2-2-4 临时入口：/clear 清空上下文并开启新会话（V2-3 起纳入统一斜杠命令）。
-      if (prompt === "/clear") {
-        if (phase !== "idle") {
-          appendEntry("error", "生成中不能 /clear：请先按 Esc 中断当前回答。");
+      if (route.kind === "reject") {
+        appendEntry("error", route.message);
+        return;
+      }
+      if (route.kind === "slash") {
+        const outcome = slash?.(route.line);
+        if (outcome !== undefined) {
+          applySlashOutcome(outcome);
           return;
         }
 
-        const header = onClearSession?.();
-        commitMessages([]);
-        setQueue([]);
-        setErrorText(null);
-        appendEntry(
-          "info",
-          header !== undefined
-            ? `已清空上下文并开启新会话 ${header.id}；旧会话文件保留（/clear 为 V2-2-4 临时入口，V2-3 起纳入统一斜杠命令）。`
-            : "已清空上下文（未接入会话保存，未开启新会话）。",
-        );
-        return;
+        // 兼容：未注入执行器时，/clear 仍走 V2-2-4 的入口逻辑。
+        if (route.line === "/clear") {
+          const header = onClearSession?.();
+          commitMessages([]);
+          setQueue([]);
+          setErrorText(null);
+          appendEntry(
+            "info",
+            header !== undefined
+              ? `已清空上下文并开启新会话 ${header.id}；旧会话文件保留。`
+              : "已清空上下文（未接入会话保存，未开启新会话）。",
+          );
+          return;
+        }
+        // 其他命令在未接线时按普通消息处理（保持旧行为）。
       }
 
+      const prompt = route.kind === "slash" ? route.line : route.prompt;
       setQueue((previous) => [...previous, prompt]);
     },
-    [appendEntry, commitMessages, onClearSession, phase],
+    [appendEntry, applySlashOutcome, commitMessages, onClearSession, phase, slash],
   );
 
   // 审批桥 → React 状态：gate 调 ask 时出现弹窗，respond 后收起。
@@ -533,8 +562,8 @@ export function App({
     }
 
     return mock
-      ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /clear 新会话 · Ctrl+C 退出"
-      : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /clear 新会话 · Ctrl+C 退出";
+      ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出"
+      : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
   }, [mock, pendingApproval, phase, queue.length, toolStatus]);
 
   return (
@@ -583,7 +612,7 @@ export function App({
               ? "审批中：按键交给上方提示（y/a/n/Esc）"
               : busy
                 ? "生成中，可先输入下一条（Enter 排队，Shift+Enter 换行）"
-                : "输入问题（Enter 发送，Shift+Enter 换行；/clear 新会话）"
+                : "输入问题（Enter 发送，Shift+Enter 换行；/help 查看命令）"
           }
           promptColor={busy || pendingApproval !== null ? "gray" : "cyan"}
         />
