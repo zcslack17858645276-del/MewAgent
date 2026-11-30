@@ -811,7 +811,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：`src/ui/App.tsx` 在 `handleSubmit` 最前面用 `routeSubmit(value, { busy })` 分流——空输入忽略、slash 命令交给注入的 `slash` 执行器（只写历史区，不进入 `runTurn`）、生成中 slash 一律拒绝并提示按 Esc 中断、普通文本仍排队；`applySlashOutcome` 统一消费执行结果（`clear` 同时清空消息/排队/错误态）；`src/ui/start-tui.tsx` 把 `slash` 透传给 App；`src/ui/commands.ts` 新增 `routeSubmit` 纯函数与 `BUSY_SLASH_MESSAGE`；`tests/ui-commands.test.ts` 35→40 例。未注入执行器时 `/clear` 仍走 V2-2-4 兼容路径。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/ui-commands.test.ts` 40/40 pass；`npm test` **440（439 pass + 1 skip + 0 fail）**；`npm run build` exit 0。未改 `src/types.ts`。
-- **产出/提交**：分支 `v2/V2-3-3-app-slash`；分支提交 `TBD`；PR #16 待创建。
+- **产出/提交**：分支 `v2/V2-3-3-app-slash`；分支提交 `ffb39a9`；PR #16 待创建。
 - **当前可运行状态**：TUI 内 `/help` `/clear` `/model` 已本地执行（不再发给模型、不产生工具调用）；生成中拒绝并说明；未知命令只提示；`--print` headless 仍无 slash（用 `--model`）。
 - **遗留问题/坑**：`/clear` 后 header 的静态首行不刷新（新会话 id 以历史区提示为准）；mock 下 `/model` 只更新会话 model 字段（mock 客户端无模型概念）；中文 IME 与真实 API 请求体切换待用户 B 级手测。
 - **下次第一步**：V2-3-4（阶段验收 + tag `v0.2-s3`）。
