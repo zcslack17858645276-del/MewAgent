@@ -713,7 +713,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：从 main@`c731ba0` 建分支 `v2/V2-1-3-loop-compress`。`src/agent/loop.ts`：`AgentLoopOptions` 新增可选 `compress?: CompressFn`（仅设置 `contextTokens` 时调用；未注入时保持 v0.1 同步规则压缩）；压缩 await 期间 `signal` 透传，抛 `AbortError` 或 await 返回后已 abort → 收敛为 `turn_end("aborted")`（不再请求 LLM）；其他异常回退 `compressMessages` 规则压缩，整轮不中断；`onCompress` 仍只回调一次。`src/index.ts`：headless 与 TUI 各创建一个 `createCompressor`（TUI 为进程内单例，保持 `previousSummary` 滚动合并），debug 下压缩统计输出 strategy / 摘要轮数 / 字符数。新增 `tests/agent-loop-compress.test.ts` 8 例；同步 `docs/v0.2/tasks.md` V2-1-3 置 `done` + 证据行；本文件 L5 状态行更新。
 - **验证（A 级）**：`node --import tsx --test tests/agent-loop-compress.test.ts` 8/8 pass（await 顺序、失败回退规则压缩、AbortError / 压缩中 abort / 忽略 signal 后 abort、未注入 compress 与 v0.1 一致、无 contextTokens 不压缩、多步循环每步压缩）；`npm run typecheck` 0 错；`npm test` 364（363 pass + 1 skip + 0 fail）；`npm run build` exit 0。B 级：TUI 手工 10 轮 mock（`MEWCODE_CONTEXT_TOKENS=2000` + `MEWCODE_DEBUG=1`）观察压缩统计，待用户。
-- **产出/提交**：分支 `v2/V2-1-3-loop-compress`；分支提交 `TBD`；PR #6 squash 合并 `TBD`。
+- **产出/提交**：分支 `v2/V2-1-3-loop-compress`；分支提交 `1c451f9`；PR #6 squash 合并 `TBD`。
 - **当前可运行状态**：v0.1.0 基线 + 摘要器/压缩器 + loop 异步压缩注入 + CLI 接线；`npm test` 364（363 pass + 1 skip）。
 - **遗留问题/坑**：`createCompressor` 在 TUI 内是进程级单例，重启后 `previousSummary` 丢失（V2-1-4 落盘后复用）；headless 只跑一轮，摘要状态不跨轮；`onCompress` 仅在真实发生压缩时触发（debug 关闭静默）。
 - **下次第一步**：V2-1-4（摘要落盘与重启复用：`session/store.ts` v1→v2 迁移 + 单测）。
