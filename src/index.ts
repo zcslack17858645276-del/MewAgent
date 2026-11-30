@@ -24,6 +24,7 @@ import {
   readUserConfig,
   resolveConfig,
   resolveEnvFilePaths,
+  resolveWorkspacePath,
   saveUserConfig,
   usage,
 } from "./config.js";
@@ -36,7 +37,8 @@ import { createMockLlmClient } from "./llm/mock.js";
 import { createOpenAiLlmClient, LlmHttpError } from "./llm/openai.js";
 import type { FetchLike } from "./llm/openai.js";
 import { createPermissionGate } from "./safety/permissions.js";
-import { loadLatestSession, saveSession } from "./session/store.js";
+import { listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
+import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
 import type { LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
 import type { RunAgentTurn } from "./ui/App.js";
@@ -206,6 +208,44 @@ function createCompressionReporter(
   };
 }
 
+/**
+ * 会话列表里的更新时间：固定为本地时区的 `YYYY-MM-DD HH:mm`，便于人眼比对。
+ * 非法时间串原样返回，避免一行坏数据打断整个表格。
+ */
+function formatUpdatedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** `--list` 的非交互输出：表头 + 每行一个会话（索引已按 updatedAt 倒序）。 */
+function formatSessionList(
+  version: string,
+  workspace: string,
+  sessions: readonly SessionIndexEntry[],
+): string {
+  const header = `mewagent ${version} · 会话列表（${workspace}）\n\n`;
+  if (sessions.length === 0) {
+    return `${header}（还没有会话；运行 mewagent 开始第一个会话）\n`;
+  }
+  const rows = sessions.map((entry) => {
+    const id = entry.id.padEnd(23);
+    const updated = formatUpdatedAt(entry.updatedAt).padEnd(16);
+    const count = String(entry.messageCount).padStart(4);
+    return `${id}  ${updated}  ${count}  ${entry.title}`;
+  });
+  const table = [
+    `${"ID".padEnd(23)}  ${"更新时间".padEnd(16)}  ${"条数".padStart(4)}  标题`,
+    ...rows,
+    "",
+    `共 ${sessions.length} 个会话`,
+  ].join("\n");
+  return `${header}${table}\n`;
+}
+
 /** 把 HTTP 状态码翻译成"下一步怎么做"的映射在 `errors.ts` 里（S4-1 起 UI 与 headless 共用）。 */
 
 /**
@@ -360,6 +400,13 @@ export async function main(
     }
 
     const version = readPackageVersion();
+    // V2-2-2：--list 是纯只读命令，不需要模型/API key，也不启动 TUI（非 TTY 也可用）。
+    if (options.listSessions) {
+      const workspace = resolveWorkspacePath(cwd, options.workspace);
+      const listed = listSessions(workspace);
+      write(formatSessionList(version, workspace, listed.sessions));
+      return 0;
+    }
     const interactive = !options.print && stdinIsTTY && stdoutIsTTY;
     if (options.setup && !interactive) {
       throw new CliError(
@@ -460,15 +507,35 @@ export async function main(
           model: config.model,
         });
     // V2-2-1：启动时恢复最近一次更新的会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
-    const session = loadLatestSession(config.workspace, { forceNew: config.newSession });
+    // V2-2-2：`--resume <id>` 直接恢复指定会话；`--resume` 无 id 暂退回最近会话（选择器见 V2-2-3）。
+    let session: SessionLoadResult;
+    let sessionNotice: string | undefined;
+    if (config.resumeSessionId === undefined) {
+      session = loadLatestSession(config.workspace, { forceNew: config.newSession });
+      if (session.kind === "corrupt") {
+        sessionNotice = `会话文件损坏，已按新会话启动（${session.reason}）`;
+      } else if (session.kind === "not_found") {
+        sessionNotice = `指定会话不存在，已按新会话启动（${session.id}）`;
+      }
+    } else if (config.resumeSessionId === "") {
+      session = loadLatestSession(config.workspace);
+      sessionNotice =
+        "（--resume 未带 id：会话选择器将在 V2-2-3 提供，本次直接进入最近会话；可先运行 mewagent --list 查看全部会话）";
+    } else {
+      session = loadSessionById(config.workspace, config.resumeSessionId);
+      if (session.kind === "not_found") {
+        throw new CliError(
+          `指定会话不存在：${config.resumeSessionId}\n下一步：运行 npm run dev -- --list 查看可用会话 id；或加 --new 开始新会话。`,
+        );
+      }
+      if (session.kind === "corrupt") {
+        throw new CliError(
+          `会话文件损坏：${config.resumeSessionId}\n原因：${session.reason}\n下一步：运行 npm run dev -- --list 查看其它会话；损坏文件默认不会被覆盖。`,
+        );
+      }
+    }
     const initialMessages = session.kind === "loaded" ? session.messages : [];
     const restoredMessageCount = session.kind === "loaded" ? session.messages.length : 0;
-    const sessionNotice =
-      session.kind === "corrupt"
-        ? `会话文件损坏，已按新会话启动（${session.reason}）`
-        : session.kind === "not_found"
-          ? `指定会话不存在，已按新会话启动（${session.id}）`
-          : undefined;
     // V2-2-1：新会话首次保存时才生成 id；之后每轮写回同一个文件。
     let sessionId: string | undefined = session.kind === "loaded" ? session.id : undefined;
     let sessionCreatedAt: string | undefined =

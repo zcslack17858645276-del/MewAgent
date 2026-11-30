@@ -47,6 +47,14 @@ export interface CliOptions {
   mock: boolean;
   /** 开始新会话（S3 会话层使用，S0-3 只解析和透传）。 */
   newSession: boolean;
+  /**
+   * `--resume` 的目标会话：未设置=不恢复指定会话（默认最近会话）；
+   * 空串=带了 `--resume` 但没带 id（V2-2-3 起进入选择器，本 task 先退回最近会话并提示）；
+   * 非空=直接进入指定 id。
+   */
+  resumeSessionId?: string;
+  /** `--list`：非交互列出当前工作区会话后退出。 */
+  listSessions: boolean;
   /** 强制运行首次配置向导（TUI 之外的独立小向导；非交互终端会报错）。 */
   setup: boolean;
   workspace?: string;
@@ -66,6 +74,8 @@ export interface AppConfig {
   apiKey: string;
   mock: boolean;
   newSession: boolean;
+  /** `--resume` 指定的会话 id；未指定/选择器模式见 `CliOptions.resumeSessionId`。 */
+  resumeSessionId?: string;
   print: boolean;
   prompt: string;
 }
@@ -90,6 +100,13 @@ function missingValueError(flag: string): CliError {
   );
 }
 
+/** 参数组合互斥时的统一报错：明确指出冲突双方并给出下一步。 */
+function conflictingFlagError(flag: string, others: readonly string[]): CliError {
+  return new CliError(
+    `参数冲突：${flag} 不能与 ${others.join("、")} 同时使用。\n下一步：只保留其中一个参数；运行 npm run dev -- --help 查看用法。`,
+  );
+}
+
 /** 解析 CLI 参数。纯函数：不读 `process.env`、不碰文件系统；出错抛 `CliError`。 */
 export function parseArgs(argv: readonly string[]): CliOptions {
   const options: CliOptions = {
@@ -98,6 +115,7 @@ export function parseArgs(argv: readonly string[]): CliOptions {
     print: false,
     mock: false,
     newSession: false,
+    listSessions: false,
     setup: false,
     prompt: "",
   };
@@ -132,6 +150,21 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       options.newSession = true;
       continue;
     }
+    if (token === "--list") {
+      options.listSessions = true;
+      continue;
+    }
+    // `--resume` 的 id 是可选的：后面的 token 不是选项时当作 id，否则视为「无参」。
+    if (token === "--resume") {
+      const next = argv[index];
+      if (next !== undefined && next !== "--" && !next.startsWith("--")) {
+        options.resumeSessionId = next;
+        index += 1;
+      } else {
+        options.resumeSessionId = "";
+      }
+      continue;
+    }
     if (token === "--mock") {
       options.mock = true;
       continue;
@@ -150,11 +183,18 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       const equalsIndex = token.indexOf("=");
       if (equalsIndex > 2) {
         const flag = token.slice(0, equalsIndex);
+        const value = token.slice(equalsIndex + 1);
+        if (flag === "--resume") {
+          if (value === "") {
+            throw missingValueError(flag);
+          }
+          options.resumeSessionId = value;
+          continue;
+        }
         const key = VALUE_FLAGS[flag];
         if (key === undefined) {
           throw unknownFlagError(token);
         }
-        const value = token.slice(equalsIndex + 1);
         if (value === "") {
           throw missingValueError(flag);
         }
@@ -179,6 +219,27 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       throw unknownFlagError(token);
     }
     positionals.push(token);
+  }
+
+  if (options.resumeSessionId !== undefined && options.newSession) {
+    throw conflictingFlagError("--resume", ["--new"]);
+  }
+  if (options.resumeSessionId !== undefined && options.print) {
+    throw conflictingFlagError("--resume", ["--print"]);
+  }
+  if (options.listSessions) {
+    if (options.resumeSessionId !== undefined) {
+      throw conflictingFlagError("--list", ["--resume"]);
+    }
+    if (options.newSession) {
+      throw conflictingFlagError("--list", ["--new"]);
+    }
+    if (options.print) {
+      throw conflictingFlagError("--list", ["--print"]);
+    }
+    if (options.setup) {
+      throw conflictingFlagError("--list", ["--setup"]);
+    }
   }
 
   options.prompt = positionals.join(" ");
@@ -499,6 +560,16 @@ function assertWorkspace(workspace: string): void {
 }
 
 /**
+ * 解析并校验工作区目录（绝对路径）。
+ * `--list` 等不需要模型配置的路径也复用它，保证工作区错误在任何模式都一致。
+ */
+export function resolveWorkspacePath(cwd: string, workspace?: string): string {
+  const resolved = path.resolve(cwd, workspace ?? ".");
+  assertWorkspace(resolved);
+  return resolved;
+}
+
+/**
  * 合并 CLI 参数、环境变量与用户级 `config.json`，得到后续层可直接使用的配置。
  * 优先级：CLI 参数 > 环境变量（shell / `.env`）> 用户级 `config.json` > 默认值。
  * 缺 API key / 缺模型名时抛 `CliError`，message 含下一步操作且不含密钥原文。
@@ -509,8 +580,7 @@ export function resolveConfig(
   cwd: string,
   stored: UserConfig = {},
 ): AppConfig {
-  const workspace = path.resolve(cwd, options.workspace ?? ".");
-  assertWorkspace(workspace);
+  const workspace = resolveWorkspacePath(cwd, options.workspace);
 
   const model = firstNonEmpty(options.model, env.MEWCODE_MODEL, stored.model);
   const baseUrl = normalizeBaseUrl(
@@ -536,6 +606,9 @@ export function resolveConfig(
     apiKey: apiKey ?? "",
     mock: options.mock,
     newSession: options.newSession,
+    ...(options.resumeSessionId !== undefined
+      ? { resumeSessionId: options.resumeSessionId }
+      : {}),
     print: options.print,
     prompt: options.prompt,
   };
@@ -594,6 +667,8 @@ export function usage(version: string): string {
     "      --base-url <url>   OpenAI 兼容 API 根地址（覆盖 MEWCODE_BASE_URL）",
     "      --workspace <dir>  工作区目录（默认当前目录，相对路径按当前目录解析）",
     "      --new              开始新会话（忽略历史会话）",
+    "      --resume [id]      恢复会话：不带 id 进入选择器（V2-2-3），带 id 直接进入指定会话",
+    "      --list             列出当前工作区的会话（非交互表格，列出后退出）",
     "      --setup            运行首次配置向导（base-url / 模型 / API key，保存到用户级 config.json）",
     "      --mock             使用离线 mock 模型：不联网、不需要 API key",
     '      --print            headless 模式：不启动 TUI，跑一轮后输出（prompt 取自位置参数或 stdin）',
@@ -618,6 +693,8 @@ export function usage(version: string): string {
     '  npm run dev -- --mock --print "你好"',
     '  npm run dev -- --print "你好"          # 真实 API：无 TTY 也能跑一轮',
     "  npm run dev -- --workspace D:\\work\\my-project",
+    "  npm run dev -- --list                  # 非交互列出本工作区会话",
+    "  npm run dev -- --resume <id>           # 直接进入指定会话",
     '  mewagent --setup                        # 重新运行首次配置向导',
     '  mewagent --print "你好"                 # npm link 全局安装后任意目录可用',
     "",
