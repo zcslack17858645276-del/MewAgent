@@ -35,6 +35,7 @@
 > **V2-2-2 证据（会话 49，2026-11-30）**：`src/config.ts` 新增 `--resume [id]` / `--list` 解析、参数冲突校验与 usage 更新；`src/index.ts` 新增 `--list` 非交互分支（不加载模型、不启动 TUI）与会话表格式化，TUI 按 id 恢复会话、坏 id/坏文件抛可操作错误；新增 `tests/config-resume.test.ts` 9 例（解析/冲突/列表/恢复/无 id 降级/坏 id/坏文件）；A 级 `typecheck` 0 / `npm test` 386（385 pass + 1 skip）/ `build` 0。详见 HANDOFF §7 会话 49。
 > **V2-2-3 证据（会话 50，2026-11-30）**：新增 `src/ui/SessionPicker.tsx` 会话选择器（最近 10 条，↑↓/Enter/Esc，Esc 取消按新会话启动；标题·id·时间·条数，超 10 条只显示最近 10 条）+ `src/ui/session-picker-state.ts` 纯逻辑（`SESSION_PICKER_LIMIT` / `selectVisibleSessions` / `moveCursor` / `formatPickerTime`）+ `src/ui/start-session-picker.tsx` 渲染入口；`src/index.ts` 接线 `--resume` 无 id：空工作区直接新会话并提示、非空打开选择器，选中按 id 恢复、损坏会话报可操作错误；新增 `tests/session-picker.test.ts`（纯逻辑 3 例 + 接线 4 例），`tests/config-resume.test.ts` 适配注入选择器；A 级 `typecheck` 0 / `npm test` 393（392 pass + 1 skip）/ `build` 0；B 级 3 条已由用户 2026-11-30 实机通过。详见 HANDOFF §7 会话 50。
 > **V2-2-4 证据（会话 51，2026-11-30）**：`src/session/store.ts` 索引条目增运行时 `corrupt` 标记（`markCorruptEntries`/`stripCorruption`，损坏不落盘）+ `saveSession` 返回 `title`；`src/ui/App.tsx` header 显示 `会话 <id> · <title>`、每轮保存后 id 变化提示、`/clear` 清空并开新会话（生成中拒绝）；`src/index.ts` 压缩器可重建 + `startNewSession` + `persistMessages` 返回会话信息 + 选择器加载损坏条目降级 + `--list` 标 `（损坏）`；`src/ui/SessionPicker.tsx` 损坏条目标记且不可进入；新增 `tests/session-lifecycle.test.ts` 5 例、`session-store-v2` +2 例；A 级 `typecheck` 0 / `npm test` 400（399 pass + 1 skip）/ `build` 0；B 级 3 条已由用户 2026-11-30 实机通过。详见 HANDOFF §7 会话 51。
+> **V2-2-5 证据（会话 52，2026-11-30）**：v0.2-s2 阶段验收——验收记录 `docs/v0.2/acceptance/v0.2-s2.md`；A 级 `typecheck` 0 / `npm test` 400（399 pass + 1 skip）/ `build` 0；session 相关 5 文件 50 例全过；v1 迁移演练 11/11（备份后迁移、`.bak` 保留、重复启动不重复迁移）；同工作区 3 会话重启恢复演练 18/18（内容不串/标题正确/互不覆盖）；tag `v0.2-s2` 于 PR #13 squash 合并后推送。
 
 ## V2-2 · 多会话管理（3–4 天）
 
@@ -44,7 +45,7 @@
 | V2-2-2 | CLI 参数与选择逻辑 | `config.ts` / `index.ts` + 单测 | `--resume`（无参进选择器/带 id 直接进）、`--list`（非交互表格）、`--new`；参数冲突有明确报错；usage 更新 | 0.5–1 天 | V2-2-1 | done |
 | V2-2-3 | 启动会话选择器 | `src/ui/SessionPicker.tsx` + B 级手测 | 最近 10 条（标题/时间/条数）；↑↓ 选择、Enter 进入、Esc 取消（按新会话启动）；空列表直接新会话 | 0.5–1 天 | V2-2-2 | done |
 | V2-2-4 | 会话生命周期贯通 | `/clear` + header 显示 + 保存恢复 | 新会话不覆盖旧文件；header 显示 id/标题；每轮保存到正确文件；损坏会话降级提示 | 1 天 | V2-2-3 | done |
-| V2-2-5 | 阶段验收 + tag | 验收记录；tag `v0.2-s2` | 同工作区 3 会话互不覆盖；重启恢复指定会话；迁移演练通过 | 0.5 天 | V2-2-4 | todo |
+| V2-2-5 | 阶段验收 + tag | 验收记录；tag `v0.2-s2` | 同工作区 3 会话互不覆盖；重启恢复指定会话；迁移演练通过 | 0.5 天 | V2-2-4 | done |
 
 ## V2-3 · Slash 命令（2–3 天）
 
