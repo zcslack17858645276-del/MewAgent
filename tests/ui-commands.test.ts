@@ -8,10 +8,12 @@ import { describe, it } from "node:test";
 import { main } from "../src/index.js";
 import type { LlmClient, Message } from "../src/types.js";
 import {
+  BUSY_SLASH_MESSAGE,
   createSlashContext,
   createSlashModelController,
   executeSlash,
   parseSlash,
+  routeSubmit,
   SLASH_COMMAND_NAMES,
   SLASH_HELP_TEXT,
 } from "../src/ui/commands.js";
@@ -205,6 +207,42 @@ describe("帮助文本", () => {
 
   it("命令名为 help/clear/model 且顺序稳定", () => {
     assert.deepEqual([...SLASH_COMMAND_NAMES], ["help", "clear", "model"]);
+  });
+});
+
+describe("routeSubmit：提交前路由（V2-3-3）", () => {
+  it("空输入忽略", () => {
+    assert.deepEqual(routeSubmit("", { busy: false }), { kind: "ignore" });
+    assert.deepEqual(routeSubmit("   ", { busy: false }), { kind: "ignore" });
+  });
+
+  it("普通文本走模型", () => {
+    assert.deepEqual(routeSubmit(" 你好 ", { busy: false }), { kind: "run", prompt: "你好" });
+    assert.deepEqual(routeSubmit("请先 /clear 再继续", { busy: false }), {
+      kind: "run",
+      prompt: "请先 /clear 再继续",
+    });
+  });
+
+  it("空闲时命令与未知命令都路由到执行器（不发给模型）", () => {
+    for (const line of ["/help", "/clear", "/model", "/model deepseek-chat", "/unknown", "/"]) {
+      assert.deepEqual(routeSubmit(`  ${line}  `, { busy: false }), { kind: "slash", line });
+    }
+  });
+
+  it("生成中 slash 一律拒绝并说明 Esc 中断", () => {
+    for (const line of ["/help", "/clear", "/model", "/unknown"]) {
+      const route = routeSubmit(line, { busy: true });
+      assert.equal(route.kind, "reject");
+      if (route.kind === "reject") {
+        assert.equal(route.message, BUSY_SLASH_MESSAGE);
+        assert.ok(route.message.includes("Esc"));
+      }
+    }
+  });
+
+  it("生成中普通文本仍可排队（不拒绝）", () => {
+    assert.deepEqual(routeSubmit("下一题", { busy: true }), { kind: "run", prompt: "下一题" });
   });
 });
 

@@ -71,6 +71,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     sessionInfo,
     onClearSession,
     persistMessages,
+    slash,
   } = options;
   const instance = render(
     <App
@@ -87,6 +88,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       sessionInfo={sessionInfo}
       onClearSession={onClearSession}
       persistMessages={persistMessages}
+      slash={slash}
     />,
     {
       // Ctrl+C 由 App 自己的 useInput 处理（生成中只中断，空闲才退出）。

@@ -80,6 +80,35 @@ export function parseSlash(input: string): SlashCommand | undefined {
   }
 }
 
+/** V2-3-3：生成中执行 slash 的统一拒绝文案（App 在提交前拦截）。 */
+export const BUSY_SLASH_MESSAGE =
+  "生成中不能执行命令：请先按 Esc 中断当前回答，再输入 /help、/clear 或 /model。";
+
+/** V2-3-3：App 提交前的路由结果（纯函数，便于单测；不依赖 Ink）。 */
+export type SubmitRoute =
+  | { readonly kind: "ignore" }
+  | { readonly kind: "run"; readonly prompt: string }
+  | { readonly kind: "slash"; readonly line: string }
+  | { readonly kind: "reject"; readonly message: string };
+
+/**
+ * 提交前路由：空输入忽略；slash 命令走执行器（生成中一律拒绝并说明）；
+ * 其余文本按普通消息进入 runTurn。
+ */
+export function routeSubmit(input: string, options: { readonly busy: boolean }): SubmitRoute {
+  const line = input.trim();
+  if (line === "") {
+    return { kind: "ignore" };
+  }
+  if (parseSlash(line) === undefined) {
+    return { kind: "run", prompt: line };
+  }
+  if (options.busy) {
+    return { kind: "reject", message: BUSY_SLASH_MESSAGE };
+  }
+  return { kind: "slash", line };
+}
+
 /** 会话摘要信息：避免 commands.ts 依赖 UI 组件类型（App/start-tui）。 */
 export interface SlashSessionSummary {
   readonly id: string;
