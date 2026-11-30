@@ -16,7 +16,13 @@ export const defaultTools: readonly ToolDefinition[] = [
   ...bashTools,
 ];
 
-/** 构造默认工具注册表；每次调用返回独立实例（避免测试间串状态）。 */
-export function createDefaultRegistry(): ToolRegistry {
-  return new ToolRegistry(defaultTools);
+/**
+ * 构造默认工具注册表；每次调用返回独立实例（避免测试间串状态）。
+ *
+ * V2-4-4：可选追加 MCP 工具（`mcp__<server>__<tool>`），注册顺序排在本地 6 个工具之后。
+ */
+export function createDefaultRegistry(
+  extraTools: readonly ToolDefinition[] = [],
+): ToolRegistry {
+  return new ToolRegistry([...defaultTools, ...extraTools]);
 }

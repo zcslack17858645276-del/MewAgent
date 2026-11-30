@@ -40,6 +40,8 @@ export interface StartTuiOptions {
    * V2-3-3 起由 App 在提交前调用，命中时只写历史区、不进入 runTurn。
    */
   readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
+  /** V2-4-4：MCP 运行时状态行（未配置/已关闭时为 undefined）。 */
+  readonly mcpNotice?: string | undefined;
 }
 
 /** 读取 Kitty 键盘协议的开关（`MEWCODE_KITTY_KEYBOARD=0/off` 可关闭）。 */
@@ -72,6 +74,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     onClearSession,
     persistMessages,
     slash,
+    mcpNotice,
   } = options;
   const instance = render(
     <App
@@ -89,6 +92,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       onClearSession={onClearSession}
       persistMessages={persistMessages}
       slash={slash}
+      mcpNotice={mcpNotice}
     />,
     {
       // Ctrl+C 由 App 自己的 useInput 处理（生成中只中断，空闲才退出）。
