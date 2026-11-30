@@ -28,7 +28,7 @@
 
 > **V2-1-1 证据（会话 43，2026-11-30）**：新增 `src/context/summarize.ts` + `tests/context-summarize.test.ts`（15 例：正常/空摘要/超长截断/抛错/超时/外部中断/无旧轮/别名归一）；五小节自动补齐（目标/约束/决策/文件/待办）；失败分类 `timeout|error|empty`；A 级 `typecheck` / `npm test` 345（344 pass + 1 skip） / `build` 全绿。详见 HANDOFF §7 会话 43。
 > **V2-1-2 证据（会话 44，2026-11-30）**：`src/context/compress.ts` 新增 `createCompressor`/`CompressFn`，`CompressResult` 增 `strategy` / `summarizedTurns` / `summary` / `summaryChars`（字段只增不改）；保留最近 2 轮、预算 70%、旧轮滚动摘要、失败/超时/空回退 drop、abort 穿透；新增 `tests/context-compress-summary.test.ts` 11 例；A 级 `typecheck` / `npm test` 356（355 pass + 1 skip） / `build` 全绿。详见 HANDOFF §7 会话 44。
-> **V2-1-3 证据（会话 45，2026-11-30）**：`src/agent/loop.ts` 新增 `AgentLoopOptions.compress?: CompressFn`（仅设置 `contextTokens` 时调用；await 期间 abort 透传，中断收敛为 `turn_end("aborted")`，非中断失败回退规则压缩不阻断整轮）；`src/index.ts` 的 headless 与 TUI 各接一个 `createCompressor`（TUI 进程内单例滚动摘要），debug 压缩统计含 strategy / 摘要轮数 / 字符数；新增 `tests/agent-loop-compress.test.ts` 8 例；A 级 `typecheck` / `npm test` 364（363 pass + 1 skip） / `build` 全绿；B 级 TUI 手工 10 轮 mock 统计待用户。详见 HANDOFF §7 会话 45。
+> **V2-1-3 证据（会话 45，2026-11-30）**：`src/agent/loop.ts` 新增 `AgentLoopOptions.compress?: CompressFn`（仅设置 `contextTokens` 时调用；await 期间 abort 透传，中断收敛为 `turn_end("aborted")`，非中断失败回退规则压缩不阻断整轮）；`src/index.ts` 的 headless 与 TUI 各接一个 `createCompressor`（TUI 进程内单例滚动摘要），debug 压缩统计含 strategy / 摘要轮数 / 字符数；新增 `tests/agent-loop-compress.test.ts` 8 例；A 级 `typecheck` / `npm test` 364（363 pass + 1 skip） / `build` 全绿；B 级（用户手工，2026-11-30 通过）：mock 10 轮与真实 API 滚动摘要均出现压缩统计，真实 API 下 `摘要策略` 成功（tokens ≈130k → ≈1.2k，摘要 441→1316 字符）；证据 `spikes/.out/v2-1-3-b-clean.log`、`v2-1-3-b-real.log`。详见 HANDOFF §7 会话 45。
 
 ## V2-2 · 多会话管理（3–4 天）
 
