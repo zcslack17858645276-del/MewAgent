@@ -769,7 +769,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **验证（A 级）**：`npm run typecheck` exit 0；`npm test` **400（399 pass + 1 skip + 0 fail）**；`npm run build` exit 0；新增 `tests/session-lifecycle.test.ts` 5 例、`tests/session-store-v2.test.ts` +2 例、`tests/session-picker.test.ts` 损坏降级用例改写。
 - **产出/提交**：分支提交 `453be80` + 回填 `7e483a1`（squash 后 main 为 `c2096f0`，PR #12 由 agent 按 §5.8 创建并 squash 合并）。
 - **当前可运行状态**：`--list`/`--resume` 与 TUI header 均按新多会话布局工作；保存失败仅警告不中断。
-- **遗留问题/坑**：B 级 3 条待用户手测（/clear 生命周期、只读目录保存失败、损坏会话选择器跳过）；本地 `v2/V2-0-1-baseline` 待用户手动 `git branch -D`。
+- **遗留问题/坑**：B 级 3 条已由用户 2026-11-30 实机通过——① `/clear` 生命周期（旧会话文件保留、新会话独立、重启默认进入最新会话、header 显示 id/标题）；② 只读目录保存失败时仅打印「警告：会话保存失败」且不崩；③ 损坏会话在 `--list` 标「（损坏）」、选择器标「⚠ 损坏」且不可进入；本地 `v2/V2-0-1-baseline` 待用户手动 `git branch -D`。
 - **下次第一步**：V2-2-5（阶段验收 + tag `v0.2-s2`）。
 
 ```text### YYYY-MM-DD · 会话 N（<主题>）
