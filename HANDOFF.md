@@ -732,7 +732,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **做了什么**：60 轮剧本 B 级验收（真实 deepseek-flash）；首跑 3/5——摘要输出 2442 字符被 `SUMMARY_MAX_CHARS=2000` 尾部截断，丢「文件」「待办」两节；收紧 `src/context/summarize.ts` 的摘要 prompt（全文 ≤1800 字符、每节 ≤6 条、不得省略/合并小节）后复测 **5/5 PASS**；3 时间点延迟测量（20/40/60 轮：4.52s / 11.92s / 14.14s，摘要调用均 1 次/次压缩）；新增验收记录 `docs/v0.2/acceptance/v0.2-s1.md`。
 - **验证（A 级）**：`npm run typecheck` 0 错；`npm test` 373（372 pass + 1 skip + 0 fail，约 4.2s）；`npm run build` exit 0；证据 `spikes/.out/v2-1-5-{typecheck,test,build}.txt`。
 - **B 级**：P0 关键事实 5/5（≥4/5 通过）；P1 单次压缩 <15s 且摘要调用次数不随轮数线性增长（`spikes/.out/v2-1-5-latency-3.txt`）；V2-1-4 重启复用摘要由用户 2026-11-30 手工通过。
-- **产出/提交**：分支 `v2/V2-1-5-acceptance`；分支提交 `TBD`。
+- **产出/提交**：分支 `v2/V2-1-5-acceptance`；分支提交 `45b7e7d` + `a3107d0`。
 - **当前可运行状态**：验收通过，待 PR #8 squash 合并后于 `main` 打 tag `v0.2-s1` 并推送。
 - **遗留问题/坑**：模型偶发写超 2000 字符被尾部截断（40/60 轮滚动点出现 2008 字符截断，主跑未触发）；`SUMMARY_TIMEOUT_MS=15000` 对长摘要偏紧（曾一次 15.0s 超时，按 D3 回退 drop 不中断）；本机 CC Safety Net 拦截过 `~/.mewcode/.env` 路径探测（合规拦截，未重试）。
 - **下次第一步**：PR #8 合并 → `git tag v0.2-s1` 并推送 → 回填 §7 合并哈希 → 下一 task V2-2-1。
