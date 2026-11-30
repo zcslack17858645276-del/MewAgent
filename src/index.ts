@@ -36,7 +36,7 @@ import { createMockLlmClient } from "./llm/mock.js";
 import { createOpenAiLlmClient, LlmHttpError } from "./llm/openai.js";
 import type { FetchLike } from "./llm/openai.js";
 import { createPermissionGate } from "./safety/permissions.js";
-import { loadSession, saveSession } from "./session/store.js";
+import { loadLatestSession, saveSession } from "./session/store.js";
 import type { LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
 import type { RunAgentTurn } from "./ui/App.js";
@@ -459,16 +459,20 @@ export async function main(
           apiKey: config.apiKey,
           model: config.model,
         });
-    // S3-3：启动时恢复上次会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
-    const session = loadSession(config.workspace, { forceNew: config.newSession });
+    // V2-2-1：启动时恢复最近一次更新的会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
+    const session = loadLatestSession(config.workspace, { forceNew: config.newSession });
     const initialMessages = session.kind === "loaded" ? session.messages : [];
     const restoredMessageCount = session.kind === "loaded" ? session.messages.length : 0;
     const sessionNotice =
       session.kind === "corrupt"
         ? `会话文件损坏，已按新会话启动（${session.reason}）`
-        : undefined;
-    const sessionCreatedAt =
-      session.kind === "loaded" ? session.createdAt : new Date().toISOString();
+        : session.kind === "not_found"
+          ? `指定会话不存在，已按新会话启动（${session.id}）`
+          : undefined;
+    // V2-2-1：新会话首次保存时才生成 id；之后每轮写回同一个文件。
+    let sessionId: string | undefined = session.kind === "loaded" ? session.id : undefined;
+    let sessionCreatedAt: string | undefined =
+      session.kind === "loaded" ? session.createdAt : undefined;
     // V2-1-4：会话文件里的摘要与覆盖轮数决定压缩器重启后的滚动起点。
     let summaryState: { summary: string; summarizedTurns: number } = {
       summary: session.kind === "loaded" ? (session.summary ?? "") : "",
@@ -517,7 +521,8 @@ export async function main(
       });
     const persistMessages = (messages: readonly Message[]): void => {
       const saved = saveSession(config.workspace, config.model, messages, {
-        createdAt: sessionCreatedAt,
+        ...(sessionId !== undefined ? { id: sessionId } : {}),
+        ...(sessionCreatedAt !== undefined ? { createdAt: sessionCreatedAt } : {}),
         ...(summaryState.summary !== ""
           ? {
               summary: summaryState.summary,
@@ -527,7 +532,11 @@ export async function main(
       });
       if (!saved.ok) {
         writeError(`警告：会话保存失败：${saved.reason}\n`);
+        return;
       }
+      // 首次保存返回新会话 id；后续轮次继续写同一个文件（V2-2-4 会把它贯通到 header）。
+      sessionId = saved.id;
+      sessionCreatedAt = saved.createdAt;
     };
     const launchTui = deps.startTui ?? startTui;
     await launchTui({

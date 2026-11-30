@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -677,11 +678,20 @@ test("main：TUI 启动时恢复上次会话（S3-3）", async () => {
       { role: "user", content: "新问题" },
       { role: "assistant", content: "新回答", toolCalls: [] },
     ]);
+    // V2-2-1：迁移后会话写到 .mewcode/sessions/<id>.json，旧文件归档为 .bak。
+    const sessionsDir = path.join(cwd, ".mewcode", "sessions");
+    const sessionFile = readdirSync(sessionsDir).find((name) =>
+      /^\d{8}-\d{6}-[0-9a-f]{4}\.json$/.test(name),
+    );
+    if (sessionFile === undefined) {
+      throw new Error("应写入 sessions/<id>.json");
+    }
     const saved = JSON.parse(
-      readFileSync(path.join(sessionDir, "session.json"), "utf8"),
+      readFileSync(path.join(sessionsDir, sessionFile), "utf8"),
     ) as Record<string, unknown>;
     assert.equal(saved["createdAt"], stored.createdAt);
     assert.equal((saved["messages"] as readonly unknown[]).length, 4);
+    assert.equal(existsSync(path.join(sessionDir, "session.json.bak")), true);
   } finally {
     removeTempDir(cwd);
   }
