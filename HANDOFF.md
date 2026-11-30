@@ -722,7 +722,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：从 main@`e4f0083` 建分支 `v2/V2-1-4-session-summary`。`src/session/store.ts` 升到 v2：`SessionFile` 增可选 `summary` / `summarizedTurns`（只增不改），`saveSession` 支持摘要落盘，`loadSession` 读取并返回摘要状态；读 v1 文件时先备份 `session.json.bak` 再原地迁移为 v2（消息不丢），损坏文件只备份、不覆盖源文件；新增 `resolveSessionBackupPath` 等常量/函数。`src/context/compress.ts`：`CompressorOptions` 增 `initialCoveredTurns`（恢复滚动位置）与 `onSummaryChange`（回传摘要状态供落盘）。`src/index.ts`：TUI 启动时从会话恢复摘要与覆盖轮数传给 `createCompressor`，每轮保存时带 `summary` / `summarizedTurns`。新增 `tests/session-store-v2.test.ts` 9 例；同步 `docs/v0.2/tasks.md` V2-1-4 置 `done` + 证据行；本文件 L5 状态行更新。未改契约 `src/types.ts`。
 - **验证（A 级）**：`node --import tsx --test tests/session-store-v2.test.ts` 9/9 pass（v1 迁移 + `.bak`、损坏降级不覆盖、摘要保存/读取、未知版本/类型损坏、`--new` 不迁移、重启不重复摘要（LLM 调用次数不增）、恢复后只摘要新掉出窗口的 1 轮、无 `previousSummary` 时 `initialCoveredTurns` 忽略）；`npm run typecheck` 0 错；`npm test` 373（372 pass + 1 skip + 0 fail）；`npm run build` exit 0。B 级：待用户（P1 B 真实对话 10+ 轮后退出重启，`MEWCODE_DEBUG=1` 观察摘要仍在且不重复调用摘要）。
-- **产出/提交**：分支 `v2/V2-1-4-session-summary`；分支提交 `TBD`；PR #7 待创建。
+- **产出/提交**：分支 `v2/V2-1-4-session-summary`；分支提交 `452160a`；PR #7 待创建。
 - **当前可运行状态**：v0.1.0 基线 + 摘要器/压缩器 + loop 注入 + CLI 接线 + 会话 v2 摘要落盘；`npm test` 373（372 pass + 1 skip）。
 - **遗留问题/坑**：摘要覆盖轮数用 `summarizedTurns` 落盘（plan §5.2 只列了 `summary`，按「重启不重复摘要」验收补 1 个 v2 增量字段）；会话仍是单文件 `session.json`，`id` / `title` / `sessions/` 目录归 V2-2-1；headless 不读写会话（只跑一轮）。
 - **下次第一步**：V2-1-5（阶段验收 + tag `v0.2-s1`：60 轮 B 级剧本答关键事实、记录摘要调用次数/耗时、HANDOFF §7 回填）。
