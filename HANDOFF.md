@@ -855,7 +855,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：新增 `src/mcp/adapter.ts`——`adaptMcpTools(source, options)` 把已连接 server 的工具映射为 `ToolDefinition`：命名 `mcp__<server>__<tool>`（非法字符转 `_`、超 64 字符截断 + 4 位哈希、规范化后重名哈希消歧）、inputSchema 直通为 `parameters`、description 标注来源 server 与只读提示；`readOnlyHint` 默认不绕过 Gate（`readOnly: false`），仅 `trustReadOnly(serverName) === true` 时标记只读；结果统一 `{ok, output}`：text 拼接、image/其它块占位、`isError` → `ok:false` 并带「下一步」、单次 30KB 截断加标记；失败 server 不注册工具。新增 `tests/mcp-adapter.test.ts` 14 例（命名/schema/readOnly/冲突/文本拼接/占位/isError/抛错/截断/空内容/真实 fixture 集成）。未改 `src/types.ts`，尚未接 `ToolRegistry`/gate/UI（V2-4-4）。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/mcp-adapter.test.ts` 14/14 pass；`npm test` **487（486 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v2-4-3-*`。
-- **产出/提交**：分支 `v2/V2-4-3-mcp-adapter`；分支提交 `TBD`；PR #21 待创建。
+- **产出/提交**：分支 `v2/V2-4-3-mcp-adapter`；分支提交 `48782d9`；PR #21 待创建。
 - **当前可运行状态**：适配器可产出 `ToolDefinition[]` 并调用 MCP 工具；尚未注册进 `ToolRegistry`、未接权限闸与 UI（V2-4-4）。
 - **遗留问题/坑**：命名冲突用 4 位 FNV-1a 哈希消歧；极端哈希碰撞退回二次哈希兜底（100 次循环后）；30KB 截断复用 `tools/bash.ts` 的 `truncateUtf8`（不切代理对）；`readOnlyHint` 单独不生效，需配合 `trustReadOnly`（默认 false，符合 D8）。
 - **下次第一步**：V2-4-4（权限与 UI 集成：把 MCP 工具注册进 `ToolRegistry`、默认 ask、headless 拒绝、`trustReadOnly` 开关、header 显示 server 状态、工具名可读展示）。
