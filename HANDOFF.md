@@ -794,7 +794,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：新增 `src/ui/commands.ts`（纯函数，不依赖 Ink）：`parseSlash` 只认行首 ASCII `/`，大小写不敏感、连续空白折叠、`/` 与未知命令返回结构化 `unknown`（含原始行/名称/参数）、三条内置命令带参数字段；导出 `SLASH_COMMAND_NAMES` 与 `SLASH_HELP_TEXT`（三条命令 + Esc/Ctrl+C/Shift+Enter）。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/ui-commands.test.ts` 21/21 pass；`npm test` **421（420 pass + 1 skip + 0 fail）**；`npm run build` exit 0。
-- **产出/提交**：分支 `v2/V2-3-1-commands`；分支提交 `TBD`；PR #14 待创建。
+- **产出/提交**：分支 `v2/V2-3-1-commands`；分支提交 `6640a3e`；PR #14 待创建。
 - **当前可运行状态**：解析器与帮助文本已入库但尚未接入 TUI（App 仍只识别 `/clear`；接线与忙碌保护归 V2-3-3）。
 - **遗留问题/坑**：`/model` 参数格式由执行层校验（空/多参数）；帮助文本暂无 MCP 状态行，MCP 接入后补。
 - **下次第一步**：V2-3-2（`executeSlash` + `/help` `/clear` `/model` + 模型控制器）。
