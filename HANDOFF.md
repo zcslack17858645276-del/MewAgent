@@ -803,7 +803,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：`src/ui/commands.ts` 新增 `executeSlash`（help/clear/model/unknown 四类 `SlashOutcome`，纯文本、无 LLM 调用）、`createSlashModelController`（`createClient` 工厂重建 `LlmClient`、`currentModel`/`client` getter、`onModelChanged` 回调；空名/超长/工厂抛错返回 `{ok:false,reason}` 且状态不变）与 `createSlashContext`；`src/index.ts` 把启动时的一次性 client 改为 `createClient(model)` 工厂，`buildCompressor(state, llm)` 随模型重建，`persistMessages` 用 `modelController.currentModel` 落盘会话 model，`startNewSession` 用当前 client 重建压缩器，新增 `handleSlash` 并注入 `launchTui`；`src/ui/start-tui.tsx` 增 `slash?` 选项（App 消费归 V2-3-3）；`tests/ui-commands.test.ts` 21→35 例。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/ui-commands.test.ts` 35/35 pass；`npm test` **435（434 pass + 1 skip + 0 fail）**；`npm run build` exit 0。未改 `src/types.ts`、未改 `src/ui/App.tsx`。
-- **产出/提交**：分支 `v2/V2-3-2-commands`；分支提交 `TBD`；PR #15 待创建。
+- **产出/提交**：分支 `v2/V2-3-2-commands`；分支提交 `ea024df`；PR #15 待创建。
 - **当前可运行状态**：slash 解析/执行/模型控制器已入库并有单测与 main 集成测试；TUI 尚未消费（App 仍只认 `/clear`），接线与忙碌保护归 V2-3-3；`--mock` 下 `/model` 切换后会话文件 model 已由集成测试覆盖。
 - **遗留问题/坑**：mock 客户端不感知 model 名（真实请求体切换归真实 API 验证）；若恢复的会话用旧 model，`/model` 切换后需等下一轮保存才更新会话文件（重启以最新落盘值为准）；B 级真实 API 手测待用户。
 - **下次第一步**：V2-3-3（App 接线与忙碌保护：slash 提交前拦截、命中不进 runTurn、生成中拒绝、中文 IME 手测）。
