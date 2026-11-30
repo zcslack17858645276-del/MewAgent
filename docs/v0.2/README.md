@@ -48,7 +48,7 @@
 - 代理 `http://127.0.0.1:7890` 可用（MCP 真实 server 的 `npx` 下载、npm 发布需要）。
 - `mewagent` 包名 2026-11-26 查询为未注册（404）；发布前再确认一次。
 - license 当前是 `UNLICENSED`，发布前需拍板（建议 MIT）。
-- MCP SDK 计划精确使用 `@modelcontextprotocol/sdk@1.32.2`（engines ≥18；体积与许可在 V2-4-1 记录）。
+- MCP SDK 计划精确使用 `@modelcontextprotocol/sdk@1.32.2`（engines ≥18；选型/许可/体积证据见 [ADR-0001](../adr/0001-dependency-policy.md)，实测体积在 V2-4-1 回填）。
 
 ## 更新约定
 
