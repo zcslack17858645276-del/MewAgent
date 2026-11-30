@@ -99,6 +99,11 @@ export interface AppProps {
    * 命中时只写历史区，不进入 runTurn、不产生 LLM 调用；生成中由 App 直接拒绝。
    */
   readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
+  /**
+   * V2-4-4：MCP 运行时状态（server/工具数或降级原因）。
+   * undefined 表示未配置/已关闭，header 不显示该行。
+   */
+  readonly mcpNotice?: string | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -129,6 +134,7 @@ export function App({
   onClearSession,
   persistMessages,
   slash,
+  mcpNotice,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
   const { exit } = useApp();
@@ -136,31 +142,25 @@ export function App({
 
   // Ink 的 <Static items> 要求可变数组，所以这里不用 readonly。
   const [entries, setEntries] = useState<HistoryEntry[]>(() => {
-    const base: HistoryEntry[] = [
-      createHistoryEntry(
-        0,
-        "info",
-        `MewAgent ${version}${mock ? "（mock 离线模式）" : ""} · 模型 ${model}`,
-      ),
-      createHistoryEntry(1, "info", `工作区 ${workspace}`),
-      createHistoryEntry(
-        2,
-        "info",
-        sessionInfo !== undefined
-          ? `会话 ${sessionInfo.id} · ${sessionInfo.title}`
-          : "新会话（发送第一条消息后自动保存到 .mewcode/sessions/）",
-      ),
-      createHistoryEntry(
-        3,
-        "info",
-        `工具：${toolNames.length > 0 ? toolNames.join("、") : "（无）"}`,
-      ),
-      createHistoryEntry(
-        4,
-        "info",
-        "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
-      ),
-    ];
+    const base: HistoryEntry[] = [];
+    const pushInfo = (text: string): void => {
+      base.push(createHistoryEntry(base.length, "info", text));
+    };
+    pushInfo(`MewAgent ${version}${mock ? "（mock 离线模式）" : ""} · 模型 ${model}`);
+    pushInfo(`工作区 ${workspace}`);
+    pushInfo(
+      sessionInfo !== undefined
+        ? `会话 ${sessionInfo.id} · ${sessionInfo.title}`
+        : "新会话（发送第一条消息后自动保存到 .mewcode/sessions/）",
+    );
+    pushInfo(`工具：${toolNames.length > 0 ? toolNames.join("、") : "（无）"}`);
+    // V2-4-4：MCP 状态行；未配置/已关闭时 mcpNotice 为 undefined，不显示以避免噪音。
+    if (mcpNotice !== undefined) {
+      pushInfo(mcpNotice);
+    }
+    pushInfo(
+      "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
+    );
 
     if (restoredMessageCount > 0) {
       base.push(

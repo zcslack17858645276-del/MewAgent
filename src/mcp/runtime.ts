@@ -1,0 +1,166 @@
+// V2-4-4：MCP 运行时装配——读取 `.mewcode/mcp.json` → 连接 server → 适配工具 → 生成 header 状态。
+//
+// 边界（方案 §3.1 / §3.4）：
+// - 只做"装配与降级"，不改 `src/types.ts` 契约；
+// - MCP 不可用（未配置 / 坏配置 / 连接失败）时返回 `tools: []` 与一行可展示状态，
+//   本地 6 个工具与整轮对话都不受影响（D9：失败隔离）；
+// - 不 import Ink、不直接写 stdout；状态文案由调用方决定输出到 header 还是 stderr。
+
+import type { ToolDefinition } from "../types.js";
+import { adaptMcpTools } from "./adapter.js";
+import type { AdaptedMcpTools } from "./adapter.js";
+import { connectMcpServers } from "./client.js";
+import type { McpClientManager, McpServerState } from "./client.js";
+import { isMcpDisabled, loadMcpConfig } from "./config.js";
+
+/** 运行时状态：loaded 表示至少连上了一个 server（可能部分失败）；其余为降级形态。 */
+export type McpRuntimeKind = "disabled" | "missing" | "invalid" | "empty" | "loaded";
+
+export interface McpServerRuntimeStatus {
+  readonly name: string;
+  readonly status: "connected" | "failed";
+  readonly toolCount: number;
+  readonly error?: string;
+}
+
+export interface McpRuntime {
+  readonly kind: McpRuntimeKind;
+  /** header / 启动横幅用的一行状态；无需展示（未配置/已关闭）时为 undefined。 */
+  readonly notice: string | undefined;
+  readonly tools: readonly ToolDefinition[];
+  readonly servers: readonly McpServerRuntimeStatus[];
+  /** 关闭所有 server 子进程；幂等（V2-4-5 会检查退出后无孤儿进程）。 */
+  close(): Promise<void>;
+}
+
+export interface McpRuntimeOptions {
+  readonly workspace: string;
+  /** 读 MEWCODE_MCP 等环境变量；缺省 process.env。 */
+  readonly env?: NodeJS.ProcessEnv;
+  readonly connectTimeoutMs?: number;
+  readonly callTimeoutMs?: number;
+}
+
+const NOTICE_ERROR_MAX_CHARS = 120;
+
+/** 错误信息压成单行、截断，保证 header 只占一行。 */
+function clip(text: string): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  return oneLine.length <= NOTICE_ERROR_MAX_CHARS
+    ? oneLine
+    : `${oneLine.slice(0, NOTICE_ERROR_MAX_CHARS)}…`;
+}
+
+function describeError(error: unknown): string {
+  return clip(error instanceof Error ? error.message : String(error));
+}
+
+function emptyRuntime(kind: McpRuntimeKind, notice?: string): McpRuntime {
+  return {
+    kind,
+    notice,
+    tools: [],
+    servers: [],
+    close: async () => {
+      // 没有建立任何连接，无需清理。
+    },
+  };
+}
+
+function toServerStatus(server: McpServerState): McpServerRuntimeStatus {
+  return {
+    name: server.name,
+    status: server.status,
+    toolCount: server.tools.length,
+    ...(server.error !== undefined ? { error: server.error } : {}),
+  };
+}
+
+/** 生成一行 MCP 状态：全部成功时展示 server/工具数，部分失败时点名失败 server。 */
+function formatNotice(servers: readonly McpServerRuntimeStatus[], toolCount: number): string {
+  const connected = servers.filter((server) => server.status === "connected");
+  const failed = servers.filter((server) => server.status === "failed");
+  const connectedPart = connected
+    .map((server) => `${server.name}（${server.toolCount} 工具）`)
+    .join("、");
+
+  if (failed.length === 0) {
+    return `MCP：${connected.length} 个 server / ${toolCount} 个工具——${connectedPart}`;
+  }
+
+  const failedPart = failed
+    .map((server) =>
+      server.error === undefined ? server.name : `${server.name}（${clip(server.error)}）`,
+    )
+    .join("、");
+  const prefix = connected.length > 0 ? `${connectedPart}；` : "";
+  return `MCP：${prefix}${failed.length} 个 server 连接失败——${failedPart}；本地工具不受影响。`;
+}
+
+/**
+ * 装配 MCP 运行时。任何失败都降级为可展示状态，不抛异常（入口据此继续启动本地工具）。
+ */
+export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRuntime> {
+  const env = options.env ?? process.env;
+  if (isMcpDisabled(env)) {
+    return emptyRuntime("disabled");
+  }
+
+  const loaded = loadMcpConfig(options.workspace, env);
+  if (loaded.kind === "disabled") {
+    return emptyRuntime("disabled");
+  }
+  if (loaded.kind === "missing") {
+    return emptyRuntime("missing");
+  }
+  if (loaded.kind === "invalid") {
+    return emptyRuntime(
+      "invalid",
+      `MCP 配置无效：${loaded.path}（${clip(loaded.error)}）；已跳过 MCP，本地工具不受影响。`,
+    );
+  }
+
+  const config = loaded.config;
+  if (Object.keys(config.servers).length === 0) {
+    return emptyRuntime("empty");
+  }
+
+  let manager: McpClientManager;
+  try {
+    manager = await connectMcpServers(config, {
+      ...(options.connectTimeoutMs !== undefined
+        ? { connectTimeoutMs: options.connectTimeoutMs }
+        : {}),
+      ...(options.callTimeoutMs !== undefined ? { callTimeoutMs: options.callTimeoutMs } : {}),
+    });
+  } catch (error) {
+    return emptyRuntime(
+      "invalid",
+      `MCP 启动失败：${describeError(error)}；已跳过 MCP，本地工具不受影响。`,
+    );
+  }
+
+  let adapted: AdaptedMcpTools;
+  try {
+    adapted = adaptMcpTools(manager, {
+      // D8：trustReadOnly 默认 false；只有显式配置的 server 才允许把 readOnlyHint 工具标为只读。
+      trustReadOnly: (serverName) => config.servers[serverName]?.trustReadOnly === true,
+    });
+  } catch (error) {
+    await manager.close();
+    return emptyRuntime(
+      "invalid",
+      `MCP 工具注册失败：${describeError(error)}；已跳过 MCP，本地工具不受影响。`,
+    );
+  }
+
+  const servers = manager.servers.map(toServerStatus);
+  const notice = formatNotice(servers, adapted.tools.length);
+  return {
+    kind: "loaded",
+    notice,
+    tools: adapted.tools,
+    servers,
+    close: () => manager.close(),
+  };
+}

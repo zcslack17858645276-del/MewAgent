@@ -36,6 +36,7 @@ import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFail
 import { createMockLlmClient } from "./llm/mock.js";
 import { createOpenAiLlmClient, LlmHttpError } from "./llm/openai.js";
 import type { FetchLike } from "./llm/openai.js";
+import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
 import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
@@ -296,7 +297,9 @@ async function runRealHeadless(
     debug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {},
   );
 
-  const tools = createDefaultRegistry();
+  // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
+  const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
+  const tools = createDefaultRegistry(mcp.tools);
   const systemPrompt = buildSystemPrompt({
     workspace: config.workspace,
     toolNames: tools.names(),
@@ -307,9 +310,14 @@ async function runRealHeadless(
     mode: "headless",
   });
 
-  writeError(
-    `mewagent ${version} · headless · model: ${config.model} · base-url: ${config.baseUrl}\n`,
-  );
+  try {
+    writeError(
+      `mewagent ${version} · headless · model: ${config.model} · base-url: ${config.baseUrl}\n`,
+    );
+    // V2-4-4：MCP 状态（未配置/已关闭时不打印，避免噪音）。
+    if (mcp.notice !== undefined) {
+      writeError(`${mcp.notice}\n`);
+    }
 
   let streamed = "";
   const result = await runAgent({
@@ -362,6 +370,10 @@ async function runRealHeadless(
     writeError("（已中断）\n");
   }
   return 0;
+  } finally {
+    // V2-4-4：headless 是一轮进程，退出前关闭 MCP 子进程，避免孤儿进程（V2-4-5 验收）。
+    await mcp.close();
+  }
 }
 
 /**
@@ -611,7 +623,9 @@ export async function main(
       session.kind === "loaded" ? { id: session.id, title: session.title } : undefined;
     // S2-7：TUI 不再直接调 LLM，而是注入"跑一轮 Agent Loop"的函数；
     // UI 只消费 AgentEvent（assistant_text / tool_start / tool_end / turn_end）。
-    const tools = createDefaultRegistry();
+    // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
+    const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
+    const tools = createDefaultRegistry(mcp.tools);
     const systemPrompt = buildSystemPrompt({
       workspace: config.workspace,
       toolNames: tools.names(),
@@ -673,20 +687,26 @@ export async function main(
       return parsed === undefined ? undefined : executeSlash(parsed, slashContext);
     };
     const launchTui = deps.startTui ?? startTui;
-    await launchTui({
-      version,
-      config,
-      runTurn,
-      toolNames: tools.names(),
-      approvals,
-      initialMessages,
-      restoredMessageCount,
-      sessionNotice,
-      sessionInfo,
-      onClearSession: startNewSession,
-      persistMessages,
-      slash: handleSlash,
-    });
+    try {
+      await launchTui({
+        version,
+        config,
+        runTurn,
+        toolNames: tools.names(),
+        approvals,
+        initialMessages,
+        restoredMessageCount,
+        sessionNotice,
+        sessionInfo,
+        onClearSession: startNewSession,
+        persistMessages,
+        slash: handleSlash,
+        mcpNotice: mcp.notice,
+      });
+    } finally {
+      // V2-4-4：TUI 退出（正常/异常）都关闭 MCP 子进程，避免孤儿进程。
+      await mcp.close();
+    }
     return 0;
   } catch (error) {
     if (error instanceof CliError) {
