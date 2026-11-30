@@ -3,7 +3,7 @@
 - **状态**：已接受（Accepted）
 - **日期**：2026-11-30
 - **决策者**：MewAgent 维护者（拍板）+ AI 编码代理（调研与起草）
-- **关联**：[plan.md §8 依赖、成本与体积](../v0.2/plan.md)；[tasks.md V2-0-2](../v0.2/tasks.md)；后续实测 task V2-4-1
+- **关联**：[plan.md §8 依赖、成本与体积](../v0.2/plan.md)；[tasks.md V2-0-2](../v0.2/tasks.md)；实测已回填（V2-4-1，2026-11-30）
 
 ---
 
@@ -59,7 +59,7 @@ v0.2 范围包含「MCP stdio 接入」（见 [plan.md](../v0.2/plan.md)），�
 | 发布产物体积 | unpacked **4.28 MB** / 701 files；tarball ≈ **616 KB**（gzip） |
 | 直接依赖 | 17 个：`ajv`、`zod`、`cors`、`hono`、`jose`、`express`、`raw-body`、`ajv-formats`、`cross-spawn`、`eventsource`、`content-type`、`pkce-challenge`、`@hono/node-server`、`json-schema-typed`、`eventsource-parser`、`express-rate-limit`、`zod-to-json-schema` |
 | peer 依赖 | `zod`（`^3.25 \|\| ^4.0`，必选）；`@cfworker/json-schema`（可选） |
-| 传递依赖（近似） | 约 **86** 个包、约 **12.3 MB** unpacked（按 latest 版本估算；实际以 V2-4-1 `npm ls` 实测为准） |
+| 实际安装新增（2026-11-30 实测） | 新增 **95** 个包（SDK 本体 1 + 直接依赖 17 + 其余传递 77），合计 unpacked **16.66 MiB**；其中 SDK 本体 4.28 MiB、最大单包 `zod@4.6.7` 6.15 MiB |
 | 传递依赖许可 | MIT / ISC / BSD-3-Clause，**无 copyleft** |
 
 **选它的理由**：
@@ -69,7 +69,7 @@ v0.2 范围包含「MCP stdio 接入」（见 [plan.md](../v0.2/plan.md)），�
 3. TypeScript 类型齐全，符合 strict TS 与 `noUncheckedIndexedAccess` 等约束。
 4. MIT 许可无合规负担。
 
-**已知代价（接受）**：为只用一个 stdio 客户端，安装时仍会拉下整套 HTTP/OAuth 依赖（express/hono/cors/jose 等）。安装体积与供应链面明显增大；V2-4-1 记录实测体积后复核，若不可接受则执行备选方案 B（见 §4）。
+**已知代价（接受）**：为只用一个 stdio 客户端，安装时仍会拉下整套 HTTP/OAuth 依赖（express/hono/cors/jose 等）。安装体积与供应链面明显增大；V2-4-1 记录实测体积后复核，若不可接受则执行备选方案 B（见 §4）。2026-11-30 实测复核：新增 95 个包 / 16.66 MiB unpacked，体积在可接受范围，继续方案 A（实测数据见 §6）。
 
 ### D-3 依赖准入规则（后续 task 沿用）
 
@@ -112,15 +112,15 @@ v0.2 范围包含「MCP stdio 接入」（见 [plan.md](../v0.2/plan.md)），�
 
 **负面/代价**：
 
-- 安装体积从「3 个运行时依赖」变为「3 + 17 直接 + 约 69 传递」；npm 安装耗时与磁盘占用上升。
+- 安装体积从「3 个运行时依赖」变为「新增 95 个包（SDK 本体 1 + 直接 17 + 其余传递 77）、约 16.66 MiB unpacked」；npm 安装耗时与磁盘占用上升。
 - 供应链面变大：多出 HTTP/OAuth 栈，需关注安全公告。
 - 若 SDK 升级引入 breaking change，MCP 层需适配（因隔离在 `src/mcp/`，影响面受控）。
 
-**待办回填（V2-4-1 必须做）**：
+**待办回填（V2-4-1，2026-11-30 已完成）**：
 
-- `npm ls @modelcontextprotocol/sdk` 实际依赖树与真实体积；
-- `npm pack --dry-run` 包体积（应不含依赖，只含 `dist` 等白名单）；
-- CI Node 22 下安装耗时记录。
+- `npm ls @modelcontextprotocol/sdk` 实际依赖树：SDK 1.32.2 直接依赖 17 个；本次安装新增 95 个包（含 SDK 本体）、合计 16.66 MiB unpacked（最大单包 `zod@4.6.7` 6.15 MiB）。实测脚本 `spikes/.out/measure-mcp-deps.mjs`，结果 `spikes/.out/v2-4-1-deps.json`。
+- `npm pack --dry-run`：`mewagent@0.1.0` 109 files / tarball 336,991 bytes（≈329 KB）/ unpacked 1,004,029 bytes（≈0.96 MB），只含 `dist` 与文档等白名单，不含依赖。
+- CI Node 22：含新锁的 PR #19 首次运行通过；安装耗时以 GitHub Actions 记录为准。
 
 ---
 
@@ -134,7 +134,7 @@ npm view @modelcontextprotocol/sdk@1.32.2 dependencies --json --registry=https:/
 ```
 
 - 版本 / 许可 / engines / 体积：见 §D-2 表格（直接取 registry 元数据）。
-- 传递依赖 86 包 / 约 12.3 MB：遍历 registry 各依赖 `latest` 的 `dist.unpackedSize` 求和，属**近似估算**；V2-4-1 用实际安装复核。
+- 实际安装（2026-11-30 V2-4-1）：新增 95 个包、16.66 MiB unpacked（SDK 本体 4.28 MiB），直接依赖 17 个；脚本 `spikes/.out/measure-mcp-deps.mjs`，结果 `spikes/.out/v2-4-1-deps.json`。原「86 包 / 约 12.3 MB」为 registry `latest` 近似估算，已用实测替代。
 - 现存依赖体积：本地 `node_modules` 目录实测（见 §2）。
 
 ---

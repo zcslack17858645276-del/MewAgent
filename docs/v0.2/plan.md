@@ -295,7 +295,7 @@ v0.2 不再扩"大而全"，只做五件事，把 v0.1 从"能演示"推进到"�
 
 | 项 | 决策 | 说明 |
 |---|---|---|
-| MCP SDK | `@modelcontextprotocol/sdk@1.32.2`（精确版本） | 2026-11-26 查询 npm 最新；engines >=18；间接依赖较多，V2-4-1 要记录 `npm ls` 与打包体积 |
+| MCP SDK | `@modelcontextprotocol/sdk@1.32.2`（精确版本） | 2026-11-26 查询 npm 最新；engines >=18；间接依赖较多，V2-4-1 已记录 `npm ls` 与打包体积（新增 95 包 / 16.66 MiB，见 `docs/adr/0001-dependency-policy.md` §D-2/§6） |
 | 摘要模型 | 复用当前 `LlmClient` | 不引入第二个供应商；摘要 prompt 约 1.5k 输入 + 300 输出 token，仅在触发压缩时产生 |
 | LangChain/LangGraph | 不引入 | 沿用"核心自研、周边用库"；见 `docs/adr/0001-dependency-policy.md` |
 | npm 包名 | `mewagent`（当前未注册，2026-11-26 查询 404） | 发布前再确认一次；被占用则回退 `@zcslack/mewagent` |

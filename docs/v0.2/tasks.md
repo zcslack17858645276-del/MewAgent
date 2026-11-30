@@ -64,11 +64,13 @@
 
 > **V2-3-4 证据（会话 58，2026-11-30）**：阶段验收通过（S3 Slash 命令，tag `v0.2-s3`）——三条命令 `/help` `/clear` `/model` 本地执行不发给模型、未知命令不产生请求、生成中拒绝并提示 Esc、中文 IME 正常、slash 候选补全（计划外 V2-3-3b）；A 级 `typecheck` 0 / `npm test` 443（442 pass + 1 skip）/ `build` 0 / `tests/ui-commands.test.ts` 43 例全过；B 级由用户 2026-11-30 实机/真实 API 通过（见 `docs/v0.2/acceptance/v0.2-s3.md` §2.1）；tag `v0.2-s3` 于合并后推送。详见 HANDOFF §7 会话 58。
 
+> **V2-4-1 证据（会话 59，2026-11-30）**：`package.json` 精确新增 `@modelcontextprotocol/sdk@1.32.2`（lock 同步）；新增 `src/mcp/config.ts`（`loadMcpConfig`/`parseMcpConfigFile`/`isMcpDisabled`/`resolveMcpConfigPath`，校验 `.mewcode/mcp.json` 的 servers/command/args/env/trustReadOnly，`MEWCODE_MCP=0|false|off|no` 直接 disabled）+ 根目录 `mcp.example.json` 示例；`tests/mcp-config.test.ts` 18 例；A 级 `typecheck` 0 / `npm test` 461（460 pass + 1 skip）/ `build` 0；P1 A 体积实测：新增 95 个包 / 16.66 MiB unpacked（SDK 本体 4.28 MiB，直接依赖 17，最大单包 `zod@4.6.7` 6.15 MiB），`npm pack --dry-run` = 109 files / tarball 336,991 B / unpacked 1,004,029 B；证据 `spikes/.out/v2-4-1-deps.json`；数据已回填 ADR-0001 §D-2/§5/§6。详见 HANDOFF §7 会话 59。
+
 ## V2-4 · MCP 工具接入（4–5 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V2-4-1 | 依赖与配置 | `package.json`、`src/mcp/config.ts`、示例配置 + 单测 | `@modelcontextprotocol/sdk@1.32.2`；`.mewcode/mcp.json` 校验（command/args/env）；`MEWCODE_MCP=0` 关闭；记录 `npm ls` 与打包体积 | 0.5–1 天 | V2-3-4 | todo |
+| V2-4-1 | 依赖与配置 | `package.json`、`src/mcp/config.ts`、示例配置 + 单测 | `@modelcontextprotocol/sdk@1.32.2`；`.mewcode/mcp.json` 校验（command/args/env）；`MEWCODE_MCP=0` 关闭；记录 `npm ls` 与打包体积 | 0.5–1 天 | V2-3-4 | done |
 | V2-4-2 | 客户端管理 | `src/mcp/client.ts` + fixture 集成测试 | 连接（5s 超时）、`tools/list`、`callTool`（60s 超时）、`close`、单 server 失败隔离、状态上报 | 1–1.5 天 | V2-4-1 | todo |
 | V2-4-3 | 工具适配器 | `src/mcp/adapter.ts` + 单测 | `mcp__<server>__<tool>` 命名/冲突处理；inputSchema 映射；`readOnlyHint`；结果 30KB 截断；错误映射为 `ok:false` | 1 天 | V2-4-2 | todo |
 | V2-4-4 | 权限与 UI 集成 | gate/App/headless + 集成测试 | MCP 工具默认 ask；`trustReadOnly` 默认 false；headless 默认拒绝；header 显示 server 状态；工具名可读 | 1 天 | V2-4-3 | todo |
