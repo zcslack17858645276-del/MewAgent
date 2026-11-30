@@ -9,6 +9,7 @@ import type { AppConfig } from "../config.js";
 import { App } from "./App.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./App.js";
 import type { ApprovalController } from "./approval.js";
+import type { SlashOutcome } from "./commands.js";
 import type { Message } from "../types.js";
 
 export interface StartTuiOptions {
@@ -34,6 +35,11 @@ export interface StartTuiOptions {
   readonly persistMessages?:
     | ((messages: readonly Message[]) => SessionHeaderInfo | undefined)
     | undefined;
+  /**
+   * V2-3-2：slash 执行器（返回 undefined 表示不是命令）。
+   * V2-3-3 起由 App 在提交前调用，命中时只写历史区、不进入 runTurn。
+   */
+  readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
 }
 
 /** 读取 Kitty 键盘协议的开关（`MEWCODE_KITTY_KEYBOARD=0/off` 可关闭）。 */

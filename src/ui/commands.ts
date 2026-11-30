@@ -4,6 +4,8 @@
 // 命中则本地执行、不进入 runTurn；生成中由 App 层直接拒绝。
 // 本模块不做执行、不读配置，保证可单测、可被将来 Web/GUI 复用。
 
+import type { LlmClient } from "../types.js";
+
 /** 三条内置命令名（顺序即 /help 展示顺序）。 */
 export const SLASH_COMMAND_NAMES = ["help", "clear", "model"] as const;
 
@@ -76,4 +78,168 @@ export function parseSlash(input: string): SlashCommand | undefined {
     case "model":
       return { kind: "model", args };
   }
+}
+
+/** 会话摘要信息：避免 commands.ts 依赖 UI 组件类型（App/start-tui）。 */
+export interface SlashSessionSummary {
+  readonly id: string;
+  readonly title: string;
+}
+
+/** 模型切换结果：成功返回实际生效的模型名，失败返回可读原因（不抛错）。 */
+export type SlashSwitchModelResult =
+  | { readonly ok: true; readonly model: string }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * 执行层上下文：全部由 index.ts 注入。
+ * commands.ts 只调这些函数，不碰 IO / 配置 / Ink，因此可被单测与将来 Web/GUI 复用。
+ */
+export interface SlashContext {
+  /** 当前生效的模型名（切换成功后应立即变化）。 */
+  readonly currentModel: string;
+  /** 重建 LlmClient 并更新当前会话的 model；失败返回原因。 */
+  readonly switchModel: (model: string) => SlashSwitchModelResult;
+  /** 清空当前上下文并开启新会话，返回新会话信息。 */
+  readonly clearSession: () => SlashSessionSummary;
+}
+
+/**
+ * 执行结果：由 App 决定怎么消费。
+ * - `message`：直接写进历史区（help / 当前模型 / 切换结果 / 用法提示 / 未知命令）。
+ * - `clear`：清空上下文并把 header 切到新会话（session 用于更新 header 与提示）。
+ */
+export type SlashOutcome =
+  | { readonly kind: "message"; readonly text: string }
+  | { readonly kind: "clear"; readonly text: string; readonly session: SlashSessionSummary };
+
+const MESSAGE = (text: string): SlashOutcome => ({ kind: "message", text });
+
+/** 执行一条已解析的 slash 命令；不会产生任何 LLM 调用。 */
+export function executeSlash(command: SlashCommand, context: SlashContext): SlashOutcome {
+  switch (command.kind) {
+    case "help":
+      return MESSAGE(`${SLASH_HELP_TEXT}\n\n当前模型：${context.currentModel}`);
+
+    case "clear": {
+      const session = context.clearSession();
+      return {
+        kind: "clear",
+        text: `已清空上下文并开启新会话 ${session.id}（${session.title}）；旧会话文件保留。`,
+        session,
+      };
+    }
+
+    case "model": {
+      const usage = "用法：/model [name]（一次只能指定一个模型名），例如 /model deepseek-chat";
+      if (command.args.length === 0) {
+        return MESSAGE(`当前模型：${context.currentModel}\n${usage}`);
+      }
+      if (command.args.length > 1) {
+        return MESSAGE(`${usage}\n当前模型：${context.currentModel}`);
+      }
+
+      const target = command.args[0] ?? "";
+      if (target === "") {
+        return MESSAGE(`当前模型：${context.currentModel}\n${usage}`);
+      }
+      if (target === context.currentModel) {
+        return MESSAGE(`当前已在使用模型：${target}`);
+      }
+
+      const before = context.currentModel;
+      const result = context.switchModel(target);
+      if (!result.ok) {
+        return MESSAGE(
+          `模型切换失败：${result.reason}\n下一步：检查模型名（如 deepseek-chat）是否正确，或用 /model 查看当前模型。`,
+        );
+      }
+      return MESSAGE(
+        `已切换模型：${before} → ${result.model}\n（只影响本次运行，未修改配置文件；下一次请求生效。）`,
+      );
+    }
+
+    case "unknown": {
+      const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
+      return MESSAGE(`${label}。\n输入 /help 查看可用命令（/help /clear /model）。`);
+    }
+  }
+}
+
+/** 模型控制器依赖：创建客户端由调用方注入（index.ts 区分 mock/真实）。 */
+export interface CreateSlashModelControllerOptions {
+  /** 初始模型名（启动时来自配置；恢复会话时可由调用方传入会话 model）。 */
+  readonly initialModel: string;
+  /** 用指定模型名创建 LlmClient；抛错表示该模型不可用。 */
+  readonly createClient: (model: string) => LlmClient;
+  /** 切换成功后回调：index.ts 用它更新 runTurn 闭包与压缩器。 */
+  readonly onModelChanged?: ((model: string, client: LlmClient) => void) | undefined;
+  /** 模型名长度上限，默认 100。 */
+  readonly maxModelNameLength?: number | undefined;
+}
+
+/** 模型控制器：/model 切换时重建 LlmClient，并保证 currentModel 立即生效。 */
+export interface SlashModelController {
+  readonly currentModel: string;
+  readonly client: LlmClient;
+  readonly switchModel: (model: string) => SlashSwitchModelResult;
+}
+
+const DEFAULT_MAX_MODEL_NAME_LENGTH = 100;
+
+export function createSlashModelController(
+  options: CreateSlashModelControllerOptions,
+): SlashModelController {
+  const maxLength = options.maxModelNameLength ?? DEFAULT_MAX_MODEL_NAME_LENGTH;
+  let currentModel = options.initialModel;
+  let client = options.createClient(currentModel);
+
+  const switchModel = (model: string): SlashSwitchModelResult => {
+    const next = model.trim();
+    if (next === "") {
+      return { ok: false, reason: "模型名不能为空。" };
+    }
+    if (next.length > maxLength) {
+      return { ok: false, reason: `模型名过长（最多 ${maxLength} 个字符）。` };
+    }
+
+    let nextClient: LlmClient;
+    try {
+      nextClient = options.createClient(next);
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    client = nextClient;
+    currentModel = next;
+    options.onModelChanged?.(next, nextClient);
+    return { ok: true, model: next };
+  };
+
+  return {
+    get currentModel() {
+      return currentModel;
+    },
+    get client() {
+      return client;
+    },
+    switchModel,
+  };
+}
+
+/** 把模型控制器与 /clear 回调组装成执行层上下文（纯数据 + 函数，不碰 IO）。 */
+export function createSlashContext(
+  controller: SlashModelController,
+  clearSession: () => SlashSessionSummary,
+): SlashContext {
+  return {
+    get currentModel() {
+      return controller.currentModel;
+    },
+    switchModel: (model: string) => controller.switchModel(model),
+    clearSession,
+  };
 }

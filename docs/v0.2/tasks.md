@@ -53,10 +53,12 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V2-3-1 | 解析器与帮助文本 | `src/ui/commands.ts` + 单测 | `parseSlash` 纯函数；`/`、未知命令、多余空格、多参数、中文输入都有确定结果；帮助文本含快捷键 | 0.5 天 | V2-2-4 | done |
-| V2-3-2 | 执行器与模型控制器 | `commands.ts` + `index.ts` + 单测 | `/help` 列表；`/clear` 清空并开新会话；`/model` 查看/切换；切换后重建 LlmClient、会话 model 更新 | 1 天 | V2-3-1 | todo |
+| V2-3-2 | 执行器与模型控制器 | `commands.ts` + `index.ts` + 单测 | `/help` 列表；`/clear` 清空并开新会话；`/model` 查看/切换；切换后重建 LlmClient、会话 model 更新 | 1 天 | V2-3-1 | done |
 | V2-3-3 | App 接线与忙碌保护 | `ui/App.tsx` + B 级手测 | slash 不发给模型；提示进历史区；生成中拒绝并说明；中文 IME 下输入 `/` 正常 | 0.5–1 天 | V2-3-2 | todo |
 | V2-3-4 | 阶段验收 + tag | 验收记录；tag `v0.2-s3` | 三条命令全可用；未知命令不产生请求；HANDOFF §7 回填 | 0.5 天 | V2-3-3 | todo |
 > **V2-3-1 证据（会话 54，2026-11-30）**：新增 `src/ui/commands.ts`——`parseSlash` 纯函数（仅行首 ASCII `/` 视为命令；名称大小写不敏感；连续空白折叠；`/`、未知命令、多参数、中文参数均返回确定结构）+ `SLASH_COMMAND_NAMES` 与 `SLASH_HELP_TEXT`（三条命令 + Esc/Ctrl+C/Shift+Enter）；新增 `tests/ui-commands.test.ts` 21 例；A 级 `typecheck` / `npm test` 421（420 pass + 1 skip）/ `build` 全绿；未接 App（接线归 V2-3-3）。详见 HANDOFF §7 会话 54。
+
+> **V2-3-2 证据（会话 55，2026-11-30）**：新增 `executeSlash`（help/clear/model/unknown 四类结果，全部纯文本、不产生 LLM 调用）、`createSlashModelController`（`/model` 切换时用 `createClient` 重建 `LlmClient`、更新 `currentModel`、回调 `onModelChanged`；空名/超长/工厂抛错均返回可读失败且状态不变）与 `createSlashContext`；`index.ts` 接入模型控制器（`persistMessages` 用 `modelController.currentModel` 落盘会话 model；`launchTui` 注入 `slash` 执行器，App 消费归 V2-3-3）；`tests/ui-commands.test.ts` 21→35 例（执行器 8 / 控制器 5 / main 集成 1）；A 级 `typecheck` 0 / `npm test` 435（434 pass + 1 skip）/ `build` 0；B 级 1 条待用户（`/model` 切换后真实问一句）。详见 HANDOFF §7 会话 55。
 
 ## V2-4 · MCP 工具接入（4–5 天）
 
