@@ -863,7 +863,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：新增 `src/mcp/runtime.ts`——`loadMcpRuntime({ workspace, env })` 读取 `.mewcode/mcp.json` → `connectMcpServers` → `adaptMcpTools`（`trustReadOnly` 只对显式配置 `trustReadOnly: true` 的 server 生效），返回 `{ kind, notice, tools, servers, close }`；坏配置/连接失败/工具注册失败只生成一行降级 notice + `tools: []`，不抛错（D9 失败隔离）。`src/tools/index.ts` 的 `createDefaultRegistry(extraTools)` 支持追加 MCP 工具；`src/index.ts` 的 TUI 与 headless 均加载注册 MCP 工具（headless 仍由 Gate 默认拒绝非只读），并在退出 `finally` 关闭子进程；`src/ui/App.tsx`/`start-tui.tsx` 新增 `mcpNotice` header 状态行（未配置/已关闭不显示）。新增 `tests/mcp-permissions.test.ts` 10 例。未改 `src/types.ts`。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/mcp-permissions.test.ts` 10/10 pass；`npm test` **497（496 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v2-4-4-*`。B 级：真实 filesystem server 手测待用户（3 条，见交付报告）。
-- **产出/提交**：分支 `v2/V2-4-4-mcp-integration`；分支提交 `TBD`；PR #22 待创建。
+- **产出/提交**：分支 `v2/V2-4-4-mcp-integration`；分支提交 `ba8aa13`；PR #22 待创建。
 - **当前可运行状态**：TUI/headless 启动读取 `.mewcode/mcp.json` 并注册 MCP 工具；MCP 工具默认走审批、headless 拒绝非只读；header 显示 server/工具数或降级原因；未改契约。
 - **遗留问题/坑**：fixture server 无 `readOnlyHint` 工具，`trustReadOnly` 目前只验证了默认关；真实 filesystem server 是否带 `readOnlyHint` 需 V2-4-5 手测确认；`mcp.example.json` 需用户复制为 `.mewcode/mcp.json`（`.mewcode/` 已 gitignored）。
 - **下次第一步**：V2-4-5（阶段验收 + tag `v0.2-s4`：真实 filesystem server 可列/可调、server 崩溃不拖垮本地工具、退出无孤儿进程）。
