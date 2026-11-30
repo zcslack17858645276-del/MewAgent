@@ -847,7 +847,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：新增 `src/mcp/client.ts`（`connectMcpServers` 并发连接各 server、连接与调用独立超时（5s / 60s）、连接后 `tools/list` 归一化为 `McpToolInfo`、`callTool` 归一化 content 与 `isError`、`close` 关闭全部子进程、`servers` 状态上报；单 server 启动崩溃/无响应只标 `failed`）；新增 `tests/fixtures/mcp-echo-server.mjs`（echo/fail/slow/big + `MCP_FIXTURE_MODE=crash|hang`，逐行 JSON-RPC，`process.execPath` 启动、不联网）与 `tests/mcp-client.test.ts` 12 例；未接工具表/UI（V2-4-3/4）。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/mcp-client.test.ts` 12/12 pass；`npm test` **473（472 pass + 1 skip + 0 fail）**；`npm run build` exit 0；P1 A 调用超时在设定时间内返回错误、不挂死；crash/hang 隔离用例通过。证据 `spikes/.out/v2-4-2-*`。
-- **产出/提交**：分支 `v2/V2-4-2-mcp-client`；分支提交 `TBD`；PR #20 待创建。
+- **产出/提交**：分支 `v2/V2-4-2-mcp-client`；分支提交 `9885f51`；PR #20 待创建。
 - **当前可运行状态**：MCP 可连接并调用 fixture server；尚未注册进工具表（V2-4-3），CLI 启动未接入（V2-4-4）；未改 `src/types.ts`。
 - **遗留问题/坑**：`StdioClientTransport` 默认 stderr inherit，本实现设「ignore」防止污染 TUI；超时用 `Promise.race`，底层请求可能仍在 server 侧继续（MCP 规范无强制 cancel，后续按需加）；failed server 的 `close()` 幂等。
 - **下次第一步**：V2-4-3（工具适配器：`mcp__<server>__<tool>` 命名、schema→`ToolDefinition`、`readOnlyHint`、结果 30KB 截断、错误映射 `ok:false`）。
