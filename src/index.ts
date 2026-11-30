@@ -459,12 +459,33 @@ export async function main(
           apiKey: config.apiKey,
           model: config.model,
         });
+    // S3-3：启动时恢复上次会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
+    const session = loadSession(config.workspace, { forceNew: config.newSession });
+    const initialMessages = session.kind === "loaded" ? session.messages : [];
+    const restoredMessageCount = session.kind === "loaded" ? session.messages.length : 0;
+    const sessionNotice =
+      session.kind === "corrupt"
+        ? `会话文件损坏，已按新会话启动（${session.reason}）`
+        : undefined;
+    const sessionCreatedAt =
+      session.kind === "loaded" ? session.createdAt : new Date().toISOString();
+    // V2-1-4：会话文件里的摘要与覆盖轮数决定压缩器重启后的滚动起点。
+    let summaryState: { summary: string; summarizedTurns: number } = {
+      summary: session.kind === "loaded" ? (session.summary ?? "") : "",
+      summarizedTurns: session.kind === "loaded" ? (session.summarizedTurns ?? 0) : 0,
+    };
     // V2-1-3：压缩器在进程内只建一次，闭包里的 previousSummary 才能在多轮间滚动合并。
     const tuiDebug = readDebugEnabled(env);
-    const compress = createCompressor(
-      client,
-      tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {},
-    );
+    const compress = createCompressor(client, {
+      ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
+      ...(summaryState.summary !== "" ? { previousSummary: summaryState.summary } : {}),
+      ...(summaryState.summarizedTurns > 0
+        ? { initialCoveredTurns: summaryState.summarizedTurns }
+        : {}),
+      onSummaryChange: (state) => {
+        summaryState = state;
+      },
+    });
     // S2-7：TUI 不再直接调 LLM，而是注入"跑一轮 Agent Loop"的函数；
     // UI 只消费 AgentEvent（assistant_text / tool_start / tool_end / turn_end）。
     const tools = createDefaultRegistry();
@@ -494,19 +515,15 @@ export async function main(
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
       });
-    // S3-3：启动时恢复上次会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
-    const session = loadSession(config.workspace, { forceNew: config.newSession });
-    const initialMessages = session.kind === "loaded" ? session.messages : [];
-    const restoredMessageCount = session.kind === "loaded" ? session.messages.length : 0;
-    const sessionNotice =
-      session.kind === "corrupt"
-        ? `会话文件损坏，已按新会话启动（${session.reason}）`
-        : undefined;
-    const sessionCreatedAt =
-      session.kind === "loaded" ? session.createdAt : new Date().toISOString();
     const persistMessages = (messages: readonly Message[]): void => {
       const saved = saveSession(config.workspace, config.model, messages, {
         createdAt: sessionCreatedAt,
+        ...(summaryState.summary !== ""
+          ? {
+              summary: summaryState.summary,
+              summarizedTurns: summaryState.summarizedTurns,
+            }
+          : {}),
       });
       if (!saved.ok) {
         writeError(`警告：会话保存失败：${saved.reason}\n`);

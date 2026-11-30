@@ -90,6 +90,13 @@ export interface CompressorOptions {
   readonly summarizeTimeoutMs?: number;
   /** 上一版摘要（V2-1-4 从会话文件恢复时用）。 */
   readonly previousSummary?: string;
+  /** 恢复时摘要已覆盖的旧轮数（V2-1-4）；仅当 previousSummary 非空时生效。 */
+  readonly initialCoveredTurns?: number;
+  /** 每次摘要滚动后回传最新状态，供调用方落盘（V2-1-4）。 */
+  readonly onSummaryChange?: (state: {
+    readonly summary: string;
+    readonly summarizedTurns: number;
+  }) => void;
   /** 摘要失败时的 debug 日志出口（D3：记一条警告，不中断主流程）。 */
   readonly debug?: (message: string) => void;
 }
@@ -294,7 +301,11 @@ export function createCompressor(
   const budgetRatio = options.budgetRatio;
   const maxSummaryChars = options.maxSummaryChars ?? SUMMARY_MAX_CHARS;
   let previousSummary = options.previousSummary?.trim() ?? "";
-  let coveredTurns = 0;
+  // V2-1-4：从会话文件恢复"已汇总到第几轮"；缺了它重启后会把旧轮重新摘要一遍。
+  let coveredTurns =
+    previousSummary === ""
+      ? 0
+      : Math.max(0, Math.floor(options.initialCoveredTurns ?? 0));
 
   return async (messages, contextTokens, signal) => {
     const budget = computeBudgetTokens(contextTokens, budgetRatio);
@@ -343,6 +354,7 @@ export function createCompressor(
 
     previousSummary = summarized.summary;
     coveredTurns = start + newOldTurns.length;
+    options.onSummaryChange?.({ summary: previousSummary, summarizedTurns: coveredTurns });
     const recentTurns = turns.slice(oldEnd);
 
     const resultMessages: Message[] = system.map(cloneMessage);
