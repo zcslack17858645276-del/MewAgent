@@ -776,9 +776,9 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：阶段验收 S2 多会话管理——全量回归、session v2 测试（5 文件 50 例）、v1 数据迁移演练（备份后触发迁移）、同工作区 3 主题会话重启逐一恢复演练；产出 `docs/v0.2/acceptance/v0.2-s2.md` 验收记录；勾选 `docs/v0.2/checklist.md` #4/#5；打 tag `v0.2-s2`。
 - **验证（A 级）**：`npm run typecheck` exit 0；`npm test` **400（399 pass + 1 skip + 0 fail）**；`npm run build` exit 0；session 相关 50/50；演练脚本 `spikes/.out/v2-2-5-drill.mts` 29/29 全过（迁移 11 + 3 会话重启 18）；证据 `spikes/.out/v2-2-5-{typecheck,test,build,session-tests,drill}.txt`、`v2-2-5-drill.log`。
-- **产出/提交**：分支 `v2/V2-2-5-acceptance`；分支提交 `267b63c`；PR #13 squash 合并 `d065569`（由 agent 按 §5.8 创建并 squash 合并）；tag `v0.2-s2` 已于合并后打并推送。
+- **产出/提交**：分支 `v2/V2-2-5-acceptance`；分支提交 `267b63c` + 回填 `ca0680a`（squash 后 main 为 `d065569`，PR #13 由 agent 按 §5.8 创建并 squash 合并）；tag `v0.2-s2` 已于合并后打并推送。
 - **当前可运行状态**：`--list`/`--resume`/`/clear` 多会话链路完整；`v1 session.json` 自动迁移为 `sessions/<id>.json` 并保留 `.bak`；3 个会话互不覆盖、重启可逐一恢复。
-- **遗留问题/坑**：3 会话重启恢复目前为自动化等价演练（注入 `startTui`），真实 TUI 复核步骤见验收记录 §2.2（非阻塞）；旧文档约 58 处 `session.json` 单会话描述留待阶段收尾统一更新；本地 `v2/V2-0-1-baseline` 待用户手动删。
+- **遗留问题/坑**：回填提交 `ca0680a` 的提交信息在 PowerShell 5.1 下被 ASCII 编码损坏为 `docs(handoff): ?? V2-2-5 ????`（内容正确；如需修史需 force-push main，未做，待用户授权）；3 会话重启恢复目前为自动化等价演练（注入 `startTui`），真实 TUI 复核步骤见验收记录 §2.2（非阻塞）；旧文档约 58 处 `session.json` 单会话描述留待阶段收尾统一更新；本地 `v2/V2-0-1-baseline` 待用户手动删。
 - **下次第一步**：V2-3-1（Slash 命令：`/help` `/clear` `/model` + `parseSlash` 纯函数解析与执行器）。
 
 ```text### YYYY-MM-DD · 会话 N（<主题>）
