@@ -24,12 +24,13 @@
 | V2-1-2 | 摘要压缩策略 | `compress.ts` 扩展 + 单测 | 保留最近 2 轮；预算 70%；旧轮走摘要；摘要失败回退 v0.1 丢弃；`strategy`/`summarizedTurns` 统计正确 | 1 天 | V2-1-1 | done |
 | V2-1-3 | Loop 注入异步压缩 | `agent/loop.ts` 扩展 + 单测 | `AgentLoopOptions.compress` 可注入；await 期间 abort 生效；失败不中断整轮；`onCompress` 统计含摘要信息 | 0.5–1 天 | V2-1-2 | done |
 | V2-1-4 | 摘要落盘与重启复用 | `session/store.ts` v1→v2 迁移 + 单测 | `SessionFile.summary` 保存/读取；重启后不重复摘要同一批旧轮；旧文件迁移不丢消息 | 0.5–1 天 | V2-1-3 | done |
-| V2-1-5 | 阶段验收 + tag | 验收记录；tag `v0.2-s1` | 60 轮 B 级剧本能答关键事实；记录摘要调用次数/耗时；HANDOFF §7 回填 | 0.5 天 | V2-1-4 | todo |
+| V2-1-5 | 阶段验收 + tag | 验收记录；tag `v0.2-s1` | 60 轮 B 级剧本能答关键事实；记录摘要调用次数/耗时；HANDOFF §7 回填 | 0.5 天 | V2-1-4 | done |
 
 > **V2-1-1 证据（会话 43，2026-11-30）**：新增 `src/context/summarize.ts` + `tests/context-summarize.test.ts`（15 例：正常/空摘要/超长截断/抛错/超时/外部中断/无旧轮/别名归一）；五小节自动补齐（目标/约束/决策/文件/待办）；失败分类 `timeout|error|empty`；A 级 `typecheck` / `npm test` 345（344 pass + 1 skip） / `build` 全绿。详见 HANDOFF §7 会话 43。
 > **V2-1-2 证据（会话 44，2026-11-30）**：`src/context/compress.ts` 新增 `createCompressor`/`CompressFn`，`CompressResult` 增 `strategy` / `summarizedTurns` / `summary` / `summaryChars`（字段只增不改）；保留最近 2 轮、预算 70%、旧轮滚动摘要、失败/超时/空回退 drop、abort 穿透；新增 `tests/context-compress-summary.test.ts` 11 例；A 级 `typecheck` / `npm test` 356（355 pass + 1 skip） / `build` 全绿。详见 HANDOFF §7 会话 44。
 > **V2-1-3 证据（会话 45，2026-11-30）**：`src/agent/loop.ts` 新增 `AgentLoopOptions.compress?: CompressFn`（仅设置 `contextTokens` 时调用；await 期间 abort 透传，中断收敛为 `turn_end("aborted")`，非中断失败回退规则压缩不阻断整轮）；`src/index.ts` 的 headless 与 TUI 各接一个 `createCompressor`（TUI 进程内单例滚动摘要），debug 压缩统计含 strategy / 摘要轮数 / 字符数；新增 `tests/agent-loop-compress.test.ts` 8 例；A 级 `typecheck` / `npm test` 364（363 pass + 1 skip） / `build` 全绿；B 级（用户手工，2026-11-30 通过）：mock 10 轮与真实 API 滚动摘要均出现压缩统计，真实 API 下 `摘要策略` 成功（tokens ≈130k → ≈1.2k，摘要 441→1316 字符）；证据 `spikes/.out/v2-1-3-b-clean.log`、`v2-1-3-b-real.log`。详见 HANDOFF §7 会话 45。
-> **V2-1-4 证据（会话 46，2026-11-30）**：`src/session/store.ts` 升 v2，`SessionFile` 增 `summary?` / `summarizedTurns?`（只增不改）；v1 文件读取时先备份 `session.json.bak` 再迁移（消息不丢），损坏文件只备份不覆盖；`createCompressor` 增 `initialCoveredTurns` 与 `onSummaryChange`，TUI 启动恢复摘要状态、每轮保存回写；新增 `tests/session-store-v2.test.ts` 9 例；A 级 `typecheck` / `npm test` 373（372 pass + 1 skip） / `build` 全绿；B 级待用户（真实对话 10+ 轮重启验收）。详见 HANDOFF §7 会话 46。
+> **V2-1-4 证据（会话 46，2026-11-30）**：`src/session/store.ts` 升 v2，`SessionFile` 增 `summary?` / `summarizedTurns?`（只增不改）；v1 文件读取时先备份 `session.json.bak` 再迁移（消息不丢），损坏文件只备份不覆盖；`createCompressor` 增 `initialCoveredTurns` 与 `onSummaryChange`，TUI 启动恢复摘要状态、每轮保存回写；新增 `tests/session-store-v2.test.ts` 9 例；A 级 `typecheck` / `npm test` 373（372 pass + 1 skip） / `build` 全绿；B 级（用户手工，2026-11-30 通过）：真实对话 10+ 轮退出重启后摘要仍在、未重复调用摘要。详见 HANDOFF §7 会话 46。
+> **V2-1-5 证据（会话 47，2026-11-30）**：阶段验收通过——60 轮剧本 P0 关键事实 5/5（修复摘要 prompt 尾部截断前为 3/5）；P1 三时间点单次压缩 4.52s / 11.92s / 14.14s（均 <15s），摘要调用恒为 1 次/次压缩；A 级 `typecheck` 0 / `npm test` 373（372 pass + 1 skip）/ `build` 0；验收记录 `docs/v0.2/acceptance/v0.2-s1.md`；tag `v0.2-s1`。详见 HANDOFF §7 会话 47。
 
 ## V2-2 · 多会话管理（3–4 天）
 
