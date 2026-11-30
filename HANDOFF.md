@@ -739,7 +739,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 ### 2026-11-30 · 会话 48（V2-2-1：多会话存储）
 
 - **做了什么**：从 main@`76b0907` 建分支 `v2/V2-2-1-session-store`。`src/session/store.ts` 升级为多会话存储：`.mewcode/sessions/<id>.json` + `sessions/index.json`（索引只是加速缓存，缺失/损坏/与目录不一致时扫描目录重建；会话文件才是事实来源）；新增 `listSessions` / `loadLatestSession` / `loadSessionById` / `saveSession`、`createSessionId`（`YYYYMMDD-HHMMSS-4hex`）、`deriveTitle`（首条 user 消息、折叠空白、≤60 字、缺省「新会话」）；写文件走 tmp→rename 原子写，保存后 upsert 索引并按 updatedAt 倒序；旧单文件 `session.json`（v1/v2）首次启动自动迁移到 `sessions/<id>.json`、源文件改名 `.mewcode/session.json.bak`（损坏文件只备份不覆盖源文件，重复启动不重复迁移）。`src/index.ts` 改用 `loadLatestSession` / `saveSession` 并回写会话 id 与 createdAt。未改契约 `src/types.ts`。
-- **产出/提交**：分支 `v2/V2-2-1-session-store`；分支提交 `TBD`；PR #9 待创建。
+- **产出/提交**：分支 `v2/V2-2-1-session-store`；分支提交 `4c4c9b4`；PR #9 待创建。
 - **验证（A 级）**：`npm run typecheck` 0 错；`npm test` 377（376 pass + 1 skip + 0 fail）；`npm run build` exit 0。新增/改写测试：`tests/session.test.ts` 13 例、`tests/session-store-v2.test.ts` 14 例（列表/最新/按 id、索引删除/损坏/失效引用重建、标题、v1/v2 迁移 + `.bak` + 重复启动不重复迁移、损坏只备份、摘要重启不重复摘要、原子写等），`tests/config.test.ts` 会话端到端适配新布局。B 级：无（V2-2-1 全 A 级）。
 - **当前可运行状态**：TUI / `--print` 均可用；会话写入 `.mewcode/sessions/`；`--resume` / `--list` / 选择器与 TUI header 归 V2-2-2~V2-2-4。
 - **遗留问题/坑**：仓库内仍有 58 处 `session.json` / 单会话历史描述（HANDOFF §3/§4、README.md、docs/spec.md、docs/testing.md、docs/checklist.md、MewCode-TS实施方案.md 等），均为 v0.1/S3-3 历史记录，统一在阶段验收/文档 task 收口，本 task 不改；旧文件迁移后若用户手动删除 `.bak` 不影响会话；`v2/V2-0-1-baseline` 本地分支仍需用户手动 `git branch -D`。
