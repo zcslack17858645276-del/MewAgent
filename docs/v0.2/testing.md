@@ -436,7 +436,7 @@ npx mewagent --mock --print "你好"
 
 ## 附录 B：MCP fixture 约定
 
-- 文件：`tests/fixtures/mcp-echo-server.mjs`（V2-4-2 实现）。
+- 文件：`tests/fixtures/mcp-echo-server.mjs`（V2-4-2 已实现）。
 - 传输：stdio，逐行 JSON-RPC；实现 `initialize`、`tools/list`、`tools/call`。
 - 工具：`echo`（返回输入 text）、`fail`（`isError:true`）、`slow`（用于超时）、`big`（>30KB 输出）。
 - 失败模式：环境变量 `MCP_FIXTURE_MODE=crash|hang` 控制启动即退出/不响应。
