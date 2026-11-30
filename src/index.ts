@@ -45,6 +45,8 @@ import type { RunAgentTurn } from "./ui/App.js";
 import { createApprovalController } from "./ui/approval.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
+import { startSessionPicker } from "./ui/start-session-picker.js";
+import type { SessionPickResult, StartSessionPickerOptions } from "./ui/start-session-picker.js";
 import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { probeConnection } from "./setup/probe.js";
@@ -63,6 +65,8 @@ export interface MainDeps {
   loadDotEnv?: (envPath: string) => void;
   /** 交互 TUI 启动钩子；测试注入假实现，避免真的进入 Ink 渲染。 */
   startTui?: (options: StartTuiOptions) => Promise<void>;
+  /** 会话选择器钩子（V2-2-3）；测试注入假实现，避免真的进入 Ink 渲染。 */
+  startSessionPicker?: (options: StartSessionPickerOptions) => Promise<SessionPickResult>;
   /** 首启配置向导钩子；测试注入假实现，避免真的进入 Ink 渲染。 */
   runSetupWizard?: (request: SetupWizardRequest) => Promise<SetupOutcome>;
   /** 真实 API 的 fetch 注入；测试用假 SSE 流，避免联网。 */
@@ -507,7 +511,8 @@ export async function main(
           model: config.model,
         });
     // V2-2-1：启动时恢复最近一次更新的会话（`--new` 跳过）；损坏时按新会话启动并提示原因。
-    // V2-2-2：`--resume <id>` 直接恢复指定会话；`--resume` 无 id 暂退回最近会话（选择器见 V2-2-3）。
+    // V2-2-2：`--resume <id>` 直接恢复指定会话。
+    // V2-2-3：`--resume` 无 id 时先弹会话选择器；空列表或取消则按新会话启动。
     let session: SessionLoadResult;
     let sessionNotice: string | undefined;
     if (config.resumeSessionId === undefined) {
@@ -518,9 +523,29 @@ export async function main(
         sessionNotice = `指定会话不存在，已按新会话启动（${session.id}）`;
       }
     } else if (config.resumeSessionId === "") {
-      session = loadLatestSession(config.workspace);
-      sessionNotice =
-        "（--resume 未带 id：会话选择器将在 V2-2-3 提供，本次直接进入最近会话；可先运行 mewagent --list 查看全部会话）";
+      const listed = listSessions(config.workspace);
+      if (listed.sessions.length === 0) {
+        session = loadLatestSession(config.workspace, { forceNew: true });
+        sessionNotice = "（没有可恢复的会话，已开始新会话）";
+      } else {
+        const pick = deps.startSessionPicker ?? startSessionPicker;
+        const picked = await pick({
+          version,
+          workspace: config.workspace,
+          sessions: listed.sessions,
+        });
+        if (picked.kind === "cancelled") {
+          session = loadLatestSession(config.workspace, { forceNew: true });
+          sessionNotice = "（已取消恢复会话，已开始新会话）";
+        } else {
+          session = loadSessionById(config.workspace, picked.id);
+          if (session.kind === "not_found" || session.kind === "corrupt") {
+            throw new CliError(
+              `恢复会话失败：${picked.id}（${session.kind === "not_found" ? "会话不存在" : session.reason}）\n下一步：运行 npm run dev -- --list 查看可用会话；或加 --new 开始新会话。`,
+            );
+          }
+        }
+      }
     } else {
       session = loadSessionById(config.workspace, config.resumeSessionId);
       if (session.kind === "not_found") {

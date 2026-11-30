@@ -33,6 +33,7 @@
 > **V2-1-5 证据（会话 47，2026-11-30）**：阶段验收通过——60 轮剧本 P0 关键事实 5/5（修复摘要 prompt 尾部截断前为 3/5）；P1 三时间点单次压缩 4.52s / 11.92s / 14.14s（均 <15s），摘要调用恒为 1 次/次压缩；A 级 `typecheck` 0 / `npm test` 373（372 pass + 1 skip）/ `build` 0；验收记录 `docs/v0.2/acceptance/v0.2-s1.md`；tag `v0.2-s1`。详见 HANDOFF §7 会话 47。
 > **V2-2-1 证据（会话 48，2026-11-30）**：`src/session/store.ts` 升级为多会话存储——`.mewcode/sessions/<id>.json` + `sessions/index.json`（会话文件是事实来源，索引缺失/损坏/与目录不一致时扫描重建）；原子写 tmp→rename；标题取首条 user 消息（折叠空白、按码点截断 ≤60 字，缺省「新会话」）；新增 `listSessions` / `loadLatestSession` / `loadSessionById` / `saveSession`；旧单文件 `session.json`（v1/v2）首次启动自动迁移、源文件改名 `.mewcode/session.json.bak`（损坏文件只备份不覆盖、重复启动不重复迁移）；改写 `tests/session.test.ts` 13 例 + `tests/session-store-v2.test.ts` 14 例，`tests/config.test.ts` 会话端到端适配新布局；A 级 `typecheck` 0 / `npm test` 377（376 pass + 1 skip）/ `build` 0。详见 HANDOFF §7 会话 48。
 > **V2-2-2 证据（会话 49，2026-11-30）**：`src/config.ts` 新增 `--resume [id]` / `--list` 解析、参数冲突校验与 usage 更新；`src/index.ts` 新增 `--list` 非交互分支（不加载模型、不启动 TUI）与会话表格式化，TUI 按 id 恢复会话、坏 id/坏文件抛可操作错误；新增 `tests/config-resume.test.ts` 9 例（解析/冲突/列表/恢复/无 id 降级/坏 id/坏文件）；A 级 `typecheck` 0 / `npm test` 386（385 pass + 1 skip）/ `build` 0。详见 HANDOFF §7 会话 49。
+> **V2-2-3 证据（会话 50，2026-11-30）**：新增 `src/ui/SessionPicker.tsx` 会话选择器（最近 10 条，↑↓/Enter/Esc，Esc 取消按新会话启动；标题·id·时间·条数，超 10 条只显示最近 10 条）+ `src/ui/session-picker-state.ts` 纯逻辑（`SESSION_PICKER_LIMIT` / `selectVisibleSessions` / `moveCursor` / `formatPickerTime`）+ `src/ui/start-session-picker.tsx` 渲染入口；`src/index.ts` 接线 `--resume` 无 id：空工作区直接新会话并提示、非空打开选择器，选中按 id 恢复、损坏会话报可操作错误；新增 `tests/session-picker.test.ts`（纯逻辑 3 例 + 接线 4 例），`tests/config-resume.test.ts` 适配注入选择器；A 级 `typecheck` 0 / `npm test` 393（392 pass + 1 skip）/ `build` 0；B 级 3 条待用户手测。详见 HANDOFF §7 会话 50。
 
 ## V2-2 · 多会话管理（3–4 天）
 
@@ -40,7 +41,7 @@
 |---|---|---|---|---|---|---|
 | V2-2-1 | 会话存储 v2 | `session/store.ts` + 单测 | `.mewcode/sessions/<id>.json` + `index.json`；原子写；标题取首条 user 消息（≤60 字）；索引损坏可重建；v1 自动迁移并留 `.bak` | 1–1.5 天 | V2-1-4 | done |
 | V2-2-2 | CLI 参数与选择逻辑 | `config.ts` / `index.ts` + 单测 | `--resume`（无参进选择器/带 id 直接进）、`--list`（非交互表格）、`--new`；参数冲突有明确报错；usage 更新 | 0.5–1 天 | V2-2-1 | done |
-| V2-2-3 | 启动会话选择器 | `src/ui/SessionPicker.tsx` + B 级手测 | 最近 10 条（标题/时间/条数）；↑↓ 选择、Enter 进入、Esc 取消（按新会话启动）；空列表直接新会话 | 0.5–1 天 | V2-2-2 | todo |
+| V2-2-3 | 启动会话选择器 | `src/ui/SessionPicker.tsx` + B 级手测 | 最近 10 条（标题/时间/条数）；↑↓ 选择、Enter 进入、Esc 取消（按新会话启动）；空列表直接新会话 | 0.5–1 天 | V2-2-2 | done |
 | V2-2-4 | 会话生命周期贯通 | `/clear` + header 显示 + 保存恢复 | 新会话不覆盖旧文件；header 显示 id/标题；每轮保存到正确文件；损坏会话降级提示 | 1 天 | V2-2-3 | todo |
 | V2-2-5 | 阶段验收 + tag | 验收记录；tag `v0.2-s2` | 同工作区 3 会话互不覆盖；重启恢复指定会话；迁移演练通过 | 0.5 天 | V2-2-4 | todo |
 
