@@ -704,7 +704,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：从 main@`0d823aa` 建分支 `v2/V2-1-2-compress-summary`。扩展 `src/context/compress.ts`：`CompressResult` 增 `strategy`（`drop|summary`）、`summarizedTurns`、`summary?`、`summaryChars`（只增不改）；新增 `CompressFn = (messages, contextTokens, signal?) => Promise<CompressResult>` 与 `createCompressor(client, options)` 工厂——未超预算原样返回；超预算保留最近 2 轮原文，旧轮滚动并入上一版摘要（只摘要新掉出窗口的旧轮），摘要作为 system 消息注入请求副本；摘要失败/超时/空回退 v0.1 整轮丢弃（`strategy: "drop"` + debug 警告），外部 abort 抛 `AbortError` 穿透；摘要 + 最近轮仍超预算时沿用 v0.1 截断兜底。`compressMessages` 纯函数补默认统计字段。新增 `tests/context-compress-summary.test.ts` 11 例。未改契约 `src/types.ts`、未改 `loop.ts`（V2-1-3 接入）。
 - **验证（A 级）**：`node --import tsx --test tests/context-compress-summary.test.ts` 11/11 pass（未超预算不摘要、保留最近 2 轮 + 旧轮摘要、滚动合并、抛错/超时/空回退 drop、abort 穿透、工具配对整轮移除、keepRecentTurns 可配、统计字段）；`npm run typecheck` 0 错；`npm test` 356（355 pass + 1 skip + 0 fail）；`npm run build` exit 0。B 级：无（P1 B `MEWCODE_CONTEXT_TOKENS=2000` 手工验收需 V2-1-3 把 `createCompressor` 接进 loop 后才可跑，归 V2-1-3）。
-- **产出/提交**：分支 `v2/V2-1-2-compress-summary`；分支提交 `TBD`。
+- **产出/提交**：分支 `v2/V2-1-2-compress-summary`；分支提交 `0ffeb01`。
 - **当前可运行状态**：v0.1.0 基线 + 摘要器 + 摘要压缩器模块；`loop.ts` 尚未注入异步压缩，`npm test` 356（355 pass + 1 skip）。
 - **遗留问题/坑**：`createCompressor` 有状态（内部 `previousSummary`/`coveredTurns`），跨进程复用需要 V2-1-4 把摘要与覆盖轮数落盘后再传入；摘要注入用 system 消息，若未来供应商不允许历史中间出现 system，需要改成 user 前缀（当前 OpenAI 兼容协议允许）；P1 B debug 统计等 V2-1-3 的 `onCompress` 扩展后再手动跑。
 - **下次第一步**：V2-1-3（Loop 注入异步压缩：`AgentLoopOptions.compress` 可选注入、await 期间 abort 生效、失败不中断整轮、`onCompress` 含摘要信息）。
