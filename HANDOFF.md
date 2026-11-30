@@ -758,7 +758,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 - **做了什么**：新增 `src/ui/session-picker-state.ts`（纯逻辑：`SESSION_PICKER_LIMIT = 10`、`selectVisibleSessions`、`moveCursor`、`formatPickerTime`）、`src/ui/SessionPicker.tsx`（Ink 组件：↑↓ 移动、Enter 进入、Esc/Ctrl+C 取消并按新会话启动；每行显示标题、id、时间、条数；超过 10 条只展示最近 10 条）、`src/ui/start-session-picker.tsx`（`render` + `waitUntilExit`；取消时返回 cancelled 结果）。`src/index.ts` 接线 `--resume` 无 id：列表为空直接新会话并提示；非空打开选择器；取消按新会话启动；选中按 id 恢复，损坏/缺失会话抛可操作 `CliError`。`tests/config-resume.test.ts` 适配注入选择器，新增 `tests/session-picker.test.ts`（纯逻辑 3 例 + 接线 4 例）。
 - **验证（A 级）**：`npm run typecheck` 0；`node --import tsx --test tests/session-picker.test.ts tests/config-resume.test.ts` 16/16 pass；`npm test` 393（392 pass + 1 skip + 0 fail）；`npm run build` 0；证据 `spikes/.out/v2-2-3-*.txt`。B 级 3 条待用户手测（见遗留）。
-- **产出/提交**：分支 `v2/V2-2-3-session-picker`；分支提交 `TBD`；PR #11 待创建。
+- **产出/提交**：分支 `v2/V2-2-3-session-picker`；分支提交 `38335b7`；PR #11 待创建。
 - **当前可运行状态**：`npm run dev -- --resume` 在真实 TUI 中打开会话选择器；空工作区/取消均按新会话启动；`--list` / `--resume <id>` 保持可用；选择器是纯客户端 Ink 组件，无新增依赖。
 - **遗留问题/坑**：B 级 3 条手测未做——① 造 3 个会话后 `npm run dev -- --resume` 显示最近 10 条、↑↓/Enter/Esc 生效；② 空工作区 `--resume` 提示无会话并直接新会话；③ 会话 >10 条时只显示 10 条且最新在最上；旧文档仍有 58 处 `session.json` / 单会话描述（阶段收尾统一）；本地 `v2/V2-0-1-baseline` 仍待用户手动删。
 - **下次第一步**：V2-2-4（会话生命周期贯通：`/clear` + header 显示 id/标题 + 每轮保存到正确文件 + 损坏会话降级提示）。
