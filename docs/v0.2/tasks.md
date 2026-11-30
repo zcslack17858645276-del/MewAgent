@@ -20,11 +20,13 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V2-1-1 | 摘要器 `summarize.ts` | `src/context/summarize.ts` + 单测 | 输入旧轮 + 上一版摘要 → 结构化摘要（目标/约束/决策/文件/待办）；`SUMMARY_MAX_CHARS=2000`；超时/错误分类；mock LLM 单测 | 1 天 | V2-0-3 | todo |
+| V2-1-1 | 摘要器 `summarize.ts` | `src/context/summarize.ts` + 单测 | 输入旧轮 + 上一版摘要 → 结构化摘要（目标/约束/决策/文件/待办）；`SUMMARY_MAX_CHARS=2000`；超时/错误分类；mock LLM 单测 | 1 天 | V2-0-3 | done |
 | V2-1-2 | 摘要压缩策略 | `compress.ts` 扩展 + 单测 | 保留最近 2 轮；预算 70%；旧轮走摘要；摘要失败回退 v0.1 丢弃；`strategy`/`summarizedTurns` 统计正确 | 1 天 | V2-1-1 | todo |
 | V2-1-3 | Loop 注入异步压缩 | `agent/loop.ts` 扩展 + 单测 | `AgentLoopOptions.compress` 可注入；await 期间 abort 生效；失败不中断整轮；`onCompress` 统计含摘要信息 | 0.5–1 天 | V2-1-2 | todo |
 | V2-1-4 | 摘要落盘与重启复用 | `session/store.ts` v1→v2 迁移 + 单测 | `SessionFile.summary` 保存/读取；重启后不重复摘要同一批旧轮；旧文件迁移不丢消息 | 0.5–1 天 | V2-1-3 | todo |
 | V2-1-5 | 阶段验收 + tag | 验收记录；tag `v0.2-s1` | 60 轮 B 级剧本能答关键事实；记录摘要调用次数/耗时；HANDOFF §7 回填 | 0.5 天 | V2-1-4 | todo |
+
+> **V2-1-1 证据（会话 43，2026-11-30）**：新增 `src/context/summarize.ts` + `tests/context-summarize.test.ts`（15 例：正常/空摘要/超长截断/抛错/超时/外部中断/无旧轮/别名归一）；五小节自动补齐（目标/约束/决策/文件/待办）；失败分类 `timeout|error|empty`；A 级 `typecheck` / `npm test` 345（344 pass + 1 skip） / `build` 全绿。详见 HANDOFF §7 会话 43。
 
 ## V2-2 · 多会话管理（3–4 天）
 
