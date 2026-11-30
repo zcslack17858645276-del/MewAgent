@@ -31,12 +31,13 @@
 > **V2-1-3 证据（会话 45，2026-11-30）**：`src/agent/loop.ts` 新增 `AgentLoopOptions.compress?: CompressFn`（仅设置 `contextTokens` 时调用；await 期间 abort 透传，中断收敛为 `turn_end("aborted")`，非中断失败回退规则压缩不阻断整轮）；`src/index.ts` 的 headless 与 TUI 各接一个 `createCompressor`（TUI 进程内单例滚动摘要），debug 压缩统计含 strategy / 摘要轮数 / 字符数；新增 `tests/agent-loop-compress.test.ts` 8 例；A 级 `typecheck` / `npm test` 364（363 pass + 1 skip） / `build` 全绿；B 级（用户手工，2026-11-30 通过）：mock 10 轮与真实 API 滚动摘要均出现压缩统计，真实 API 下 `摘要策略` 成功（tokens ≈130k → ≈1.2k，摘要 441→1316 字符）；证据 `spikes/.out/v2-1-3-b-clean.log`、`v2-1-3-b-real.log`。详见 HANDOFF §7 会话 45。
 > **V2-1-4 证据（会话 46，2026-11-30）**：`src/session/store.ts` 升 v2，`SessionFile` 增 `summary?` / `summarizedTurns?`（只增不改）；v1 文件读取时先备份 `session.json.bak` 再迁移（消息不丢），损坏文件只备份不覆盖；`createCompressor` 增 `initialCoveredTurns` 与 `onSummaryChange`，TUI 启动恢复摘要状态、每轮保存回写；新增 `tests/session-store-v2.test.ts` 9 例；A 级 `typecheck` / `npm test` 373（372 pass + 1 skip） / `build` 全绿；B 级（用户手工，2026-11-30 通过）：真实对话 10+ 轮退出重启后摘要仍在、未重复调用摘要。详见 HANDOFF §7 会话 46。
 > **V2-1-5 证据（会话 47，2026-11-30）**：阶段验收通过——60 轮剧本 P0 关键事实 5/5（修复摘要 prompt 尾部截断前为 3/5）；P1 三时间点单次压缩 4.52s / 11.92s / 14.14s（均 <15s），摘要调用恒为 1 次/次压缩；A 级 `typecheck` 0 / `npm test` 373（372 pass + 1 skip）/ `build` 0；验收记录 `docs/v0.2/acceptance/v0.2-s1.md`；tag `v0.2-s1`。详见 HANDOFF §7 会话 47。
+> **V2-2-1 证据（会话 48，2026-11-30）**：`src/session/store.ts` 升级为多会话存储——`.mewcode/sessions/<id>.json` + `sessions/index.json`（会话文件是事实来源，索引缺失/损坏/与目录不一致时扫描重建）；原子写 tmp→rename；标题取首条 user 消息（折叠空白、按码点截断 ≤60 字，缺省「新会话」）；新增 `listSessions` / `loadLatestSession` / `loadSessionById` / `saveSession`；旧单文件 `session.json`（v1/v2）首次启动自动迁移、源文件改名 `.mewcode/session.json.bak`（损坏文件只备份不覆盖、重复启动不重复迁移）；改写 `tests/session.test.ts` 13 例 + `tests/session-store-v2.test.ts` 14 例，`tests/config.test.ts` 会话端到端适配新布局；A 级 `typecheck` 0 / `npm test` 377（376 pass + 1 skip）/ `build` 0。详见 HANDOFF §7 会话 48。
 
 ## V2-2 · 多会话管理（3–4 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V2-2-1 | 会话存储 v2 | `session/store.ts` + 单测 | `.mewcode/sessions/<id>.json` + `index.json`；原子写；标题取首条 user 消息（≤60 字）；索引损坏可重建；v1 自动迁移并留 `.bak` | 1–1.5 天 | V2-1-4 | todo |
+| V2-2-1 | 会话存储 v2 | `session/store.ts` + 单测 | `.mewcode/sessions/<id>.json` + `index.json`；原子写；标题取首条 user 消息（≤60 字）；索引损坏可重建；v1 自动迁移并留 `.bak` | 1–1.5 天 | V2-1-4 | done |
 | V2-2-2 | CLI 参数与选择逻辑 | `config.ts` / `index.ts` + 单测 | `--resume`（无参进选择器/带 id 直接进）、`--list`（非交互表格）、`--new`；参数冲突有明确报错；usage 更新 | 0.5–1 天 | V2-2-1 | todo |
 | V2-2-3 | 启动会话选择器 | `src/ui/SessionPicker.tsx` + B 级手测 | 最近 10 条（标题/时间/条数）；↑↓ 选择、Enter 进入、Esc 取消（按新会话启动）；空列表直接新会话 | 0.5–1 天 | V2-2-2 | todo |
 | V2-2-4 | 会话生命周期贯通 | `/clear` + header 显示 + 保存恢复 | 新会话不覆盖旧文件；header 显示 id/标题；每轮保存到正确文件；损坏会话降级提示 | 1 天 | V2-2-3 | todo |
