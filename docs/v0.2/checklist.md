@@ -30,7 +30,7 @@
 | 8 | 至少一个真实 MCP server 可用 | B 级：filesystem server 列工具 + 调用 | 用户 2026-12-01 实测通过（connected / 16 工具 / read_file 成功） | ☑ |
 | 9 | MCP 失败不影响本地工具 | A 级 fixture 崩溃；B 级杀进程 | `tests/mcp-permissions.test.ts` ⑥；用户杀进程实测通过 | ☑ |
 | 10 | MCP 默认仍走权限闸 | A 级集成：interactive ask / headless deny | `tests/mcp-permissions.test.ts` ③④ | ☑ |
-| 11 | 打包产物可安装运行 | A 级：临时目录 `npm i <tarball>` + `npx mewagent --mock --print` | 命令输出 | ☐ |
+| 11 | 打包产物可安装运行 | A 级：临时目录 `npm i <tarball>` + `npx mewagent --mock --print` | 命令输出（`spikes/.out/v2-5-3-*.txt`；记录 `docs/v0.2/acceptance/v2-5-3-install-verify.md`） | ☑ |
 | 12 | 回归全绿、测试总数达标 | `npm test` ≥420，0 fail，1 skip 可接受 | `npm test` **499（498 pass + 1 skip + 0 fail）**；`spikes/.out/v2-5-1-test.txt` | ☑ |
 
 ## 2. 质量门禁（P0）

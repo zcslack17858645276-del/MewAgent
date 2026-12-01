@@ -90,13 +90,15 @@
 |---|---|---|---|---|---|---|
 | V2-5-1 | 发布配置 | `package.json` + `npm pack --dry-run` 记录 | `private:false`；license 已确认；`files` 收敛；`prepublishOnly` 跑 typecheck+test+build；版本 0.2.0；包体积有记录 | 0.5–1 天 | V2-4-5 | done |
 | V2-5-2 | 文档更新 | README / CHANGELOG / docs 索引 / HANDOFF | README 含新功能、`npx` 安装、MCP 配置与安全警告；CHANGELOG 记录 0.2.0；索引无死链 | 1 天 | V2-5-1 | done |
-| V2-5-3 | 安装验证 | 临时目录安装记录 | `npm i <tarball>` 后 `npx mewagent --mock --print` 成功；`npm link` 全局命令正常；Windows + Node 22 至少一例 | 0.5–1 天 | V2-5-2 | todo |
+| V2-5-3 | 安装验证 | 临时目录安装记录 | `npm i <tarball>` 后 `npx mewagent --mock --print` 成功；`npm link` 全局命令正常；Windows + Node 22 至少一例 | 0.5–1 天 | V2-5-2 | done |
 | V2-5-4 | 发布执行 | npm 包 + GitHub Release + tag `v0.2.0` | `npm view mewagent version`=0.2.0；`npx mewagent@0.2.0 --mock --print` 成功；Release notes 与 tag 对应 | 0.5 天 | V2-5-3 | todo |
 | V2-5-5 | 最终验收与收尾 | checklist 全勾；HANDOFF 更新 | 12 条成功标准逐条有证据；v0.1 330 回归 + 新增全绿（≥420）；知识交接完成 | 0.5–1 天 | V2-5-4 | todo |
 
 > **V2-5-1 证据（会话 64，2026-12-01）**：新增 `LICENSE`（MIT，`Copyright (c) 2026 zcslack17858645276-del`）；`package.json` → version `0.2.0`、`private:false`、`license:"MIT"`、`files` 收敛为 `["dist","README.md","mcp.example.json",".env.example"]`（`LICENSE` 由 npm 自动包含，`docs/`、`AGENTS.md` 不进包）、新增 `prepublishOnly`（typecheck+test+build）；`package-lock.json` 根版本同步 `0.2.0`；`tests/core.test.ts` 更新版本断言并新增发布配置 / LICENSE 断言。`npm pack --dry-run`：**99 files / tarball 168,205 B / unpacked 641,732 B**，不含 `.env`/`node_modules`/`tests`/`docs`/`spikes`；`dist/index.js` shebang 存在。A 级 `typecheck` 0 / `npm test` **499（498 pass + 1 skip + 0 fail）** / `build` 0 / `npm run prepublishOnly` 0。未改契约 `src/types.ts`。详见 HANDOFF §7 会话 64。
 
 > **V2-5-2 证据（会话 65，2026-12-01）**：根 `README.md` 升级到 v0.2.0 口径（npm 安装、新功能速览、Slash 命令、MCP 工具与安全警告、环境变量、多会话/恢复、文档索引与 MIT License；仓库内相对链接改为 GitHub 绝对链接以适配 npm 页面）；新增 `CHANGELOG.md`（0.2.0 Added/Changed/Fixed/Known limitations + 0.1.0，Keep a Changelog 格式）；同步 `docs/v0.2/README.md` 状态与文档地图（28 个 task）、HANDOFF §1/§7/§8、tasks/checklist #19–#21。A 级 `typecheck` 0 / `npm test` 499（498 pass + 1 skip + 0 fail）/ `build` 0；文档链接检查 0 死链（`spikes/.out/v2-5-2-links.txt`）；`npm pack`（99 files / 170.6 kB / 649.7 kB）后临时目录 `npm install <tarball>`（139 包）并运行 `mewagent.cmd --version`（0.2.0）与 `--mock --print`（0 退出）通过（真实 `npx mewagent` 待 V2-5-4）。详见 HANDOFF §7 会话 65。
+
+> **V2-5-3 证据（会话 66，2026-12-01）**：安装验证通过——`npm pack` 产出 `mewagent-0.2.0.tgz`（170,557 B）；空目录 `npm install <tarball>` 后 `npx mewagent --mock --print "你好"` exit 0（headless mock 两轮；安装包仅 `dist`/`README.md`/`LICENSE`/`mcp.example.json`/`.env.example`/`package.json`）；隔离 `npm_config_prefix` 下 `npm link` 后任意目录 `mewagent --version`=0.2.0 且 `--mock --print` exit 0；Windows + 官方 Node v22.23.5 下 `dist/index.js` 与 `npx mewagent` 均 exit 0、中文无乱码。记录见 `docs/v0.2/acceptance/v2-5-3-install-verify.md`；A 级 `typecheck` 0 / `npm test` 499（498 pass + 1 skip）/ `build` 0。详见 HANDOFF §7 会话 66。
 
 ---
 
