@@ -2,13 +2,13 @@
 
 > 终端里的个人版 CLI Coding Agent：和模型对话，让它读你的仓库、改文件、跑命令——每条写操作都先问过你。
 
-MewAgent 是一个类 Claude Code 的命令行编程助手，用 TypeScript + [Ink](https://github.com/vadimdemedes/ink) 写成。v0.1 已经能完成完整的「对话 → 调工具 → 看结果 → 继续对话」闭环，并带权限审批、会话恢复、上下文压缩和红绿 diff 展示。
+MewAgent 是一个类 Claude Code 的命令行编程助手，用 TypeScript + [Ink](https://github.com/vadimdemedes/ink) 写成。v0.2.0 在 v0.1 的「对话 → 调工具 → 看结果 → 继续对话」闭环之上，新增 LLM 摘要压缩、多会话管理、Slash 命令、MCP 工具接入，并发布到 npm（`npx mewagent` 即可试用）。
 
 - 运行环境：Windows Terminal + Node.js ≥ 22（macOS / Linux 也可用，CI 在 Ubuntu 上跑）
 - 模型：任意 OpenAI 兼容的 `/chat/completions`（DeepSeek、OpenAI、GLM、MiniMax、OpenRouter 等）
-- 状态：v0.1.0，个人自用项目，尚未发布到 npm
+- 状态：**v0.2.0**（MIT）；个人自用项目，按「够用就好」推进。安装方式见下方「安装」
 
-**导航**：特性 · 快速开始 · 配置 · 命令与参数 · 架构 · 工具 · 加工具教程 · 权限与安全 · 测试 · 已知限制
+**导航**：特性 · 安装 · 快速开始 · 配置 · MCP 工具 · 命令与参数 · 架构 · 工具 · 加工具教程 · 权限与安全 · 会话与上下文压缩 · 测试 · 已知限制 · License
 
 ---
 
@@ -18,11 +18,14 @@ MewAgent 是一个类 Claude Code 的命令行编程助手，用 TypeScript + [I
 - **6 个内置工具**：`read_file`、`write_file`、`edit_file`、`glob`、`grep`、`bash`，覆盖读、写、找、搜、跑。
 - **写操作先审批**：交互模式下每次写文件/执行命令都弹 `y / a / n`；危险命令（如 `rm -rf /`）直接硬拦，不询问。
 - **edit 显示红绿 diff**：`edit_file` 成功后显示带行号的 unified diff（删除红、新增绿），不只给一句“已替换”。
-- **会话可恢复**：每轮自动存 `.mewcode/session.json`，重开继续；`--new` 开新会话。
-- **上下文按轮压缩**：超出预算时整轮丢弃旧对话、保留 system 与最新轮，避免 50 轮后爆上下文。
+- **多会话（v0.2）**：会话存 `.mewcode/sessions/<id>.json`，`--list` 列出、`--resume [id]` 恢复（无 id 进入 ↑↓ 选择器）、`--new` 新建；索引损坏可扫描重建，v0.1 会话文件自动迁移并保留 `.bak`。
+- **LLM 摘要压缩（v0.2）**：超出预算时把旧轮滚动合并成结构化摘要（目标/约束/决策/文件/待办），保留最近 2 轮原文；摘要失败自动回退整轮丢弃、不中断本轮。
 - **统一的错误说明**：网络、HTTP、工具、权限、超步数错误都带“发生了什么 + 下一步怎么办”。
 - **两种入口**：交互 TUI，或 `--print` headless（便于脚本化/CI）；`--mock` 可完全离线跑通。
 - **工作区边界**：所有文件工具限制在 `--workspace` 内，拒绝 `../`、越界绝对路径、`%VAR%`、`~`、盘符相对路径与 junction 逃逸。
+- **Slash 命令（v0.2）**：TUI 内 `/help`、`/clear`、`/model`；输入 `/` 出现候选，↑↓ 选择、Tab/Enter 补全；命令只写历史区、不发给模型；生成中会拒绝并提示先按 Esc。
+- **MCP 工具（v0.2）**：读取 `.mewcode/mcp.json` 连接 stdio server，工具名 `mcp__<server>__<tool>`；默认走审批、`trustReadOnly` 默认关、单 server 失败不影响本地工具。
+- **npm 发布（v0.2）**：`npx mewagent` 零安装体验；MIT 许可。
 
 ## 环境要求
 
@@ -37,9 +40,24 @@ MewAgent 是一个类 Claude Code 的命令行编程助手，用 TypeScript + [I
 
 > 中文输入法提示：在 Windows Terminal + 微软拼音下可正常输入中文（候选框位置略有偏移，可接受）。详见 `spikes/RESULT.md`。
 
-## 一键安装（不需要手动 clone）
+## 安装
 
-如果你只是想用，不打算改代码，用一行安装脚本（会检查 Node ≥ 22、下载源码、安装依赖、构建并全局安装）：
+### 方式 A：npm（v0.2 起，推荐）
+
+```bash
+npx mewagent --version          # 零安装试用
+npm install -g mewagent         # 或全局安装
+mewagent --setup                # 首次运行：base-url / 模型 / API key 三步向导
+npx mewagent --mock --print "你好"   # 没有 API key 也能验证安装
+```
+
+- 升级 `npm install -g mewagent@latest`；卸载 `npm uninstall -g mewagent`。
+- 需要 Node ≥ 22；国内网络可先设置 `HTTP_PROXY`/`HTTPS_PROXY`（见「环境要求」）。
+- 只想离线玩：`npx mewagent --mock`。
+
+### 方式 B：一键安装脚本（从 GitHub 拉取源码）
+
+如果你只是想用、不打算改代码，可以用一行安装脚本（会检查 Node ≥ 22、下载源码、安装依赖、构建并全局安装）：
 
 **Windows（PowerShell）**
 
@@ -56,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/zcslack17858645276-del/MewAgent/mai
 脚本最后会打印 `mewagent --version` 供确认。装好后任意目录：
 
 ```bash
-mewagent --version        # 0.1.0
+mewagent --version        # 0.2.0
 mewagent                  # 首次运行弹出配置向导：base-url / 模型 / API key
 mewagent --mock --print "你好"   # 没有 API key 也能先验证安装
 ```
@@ -85,7 +103,7 @@ npm run dev -- --mock --print "你好"
 输出示例：
 
 ```text
-mewagent 0.1.0 · headless（mock 离线两轮）
+mewagent 0.2.0 · headless（mock 离线两轮）
 workspace: D:\work\my-project
 model: mock
 base-url: https://api.deepseek.com
@@ -109,7 +127,7 @@ npm run dev -- --mock
 示意（不是真实截图）：
 
 ```text
-┌─ MewAgent 0.1.0 ────────────────────────────────────────────┐
+┌─ MewAgent 0.2.0 ────────────────────────────────────────────┐
 │ > 帮我看看 src/index.ts 的入口逻辑                          │
 │                                                             │
 │ ⚙ 工具运行中 read_file                                     │
@@ -184,7 +202,26 @@ npm unlink -g mewagent
 
 ### 7. 3 分钟演示
 
-跟着 [`docs/demo.md`](docs/demo.md) 走一遍，可以在 3 分钟内看到：流式对话与中断 → 多工具读项目回答架构问题 → 改真实文件（红绿 diff）+ 跑测试 → 审批、危险命令拦截与会话恢复。没有 API key 时可全程加 `--mock` 离线演示。
+跟着 [`docs/demo.md`](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/demo.md) 走一遍，可以在 3 分钟内看到：流式对话与中断 → 多工具读项目回答架构问题 → 改真实文件（红绿 diff）+ 跑测试 → 审批、危险命令拦截与会话恢复。没有 API key 时可全程加 `--mock` 离线演示。
+
+### 8. v0.2 新功能速览（会话 / Slash / MCP）
+
+```bash
+mewagent --list                          # 列出当前工作区的所有会话（非交互表格）
+mewagent --resume                        # 进入 ↑↓ 会话选择器（Enter 进入 / Esc 取消并新建）
+mewagent --resume 20261201-143000-a1b2   # 直接恢复指定会话
+mewagent --new                           # 忽略历史，开新会话
+```
+
+TUI 里输入斜杠命令（输入 `/` 会弹出候选，↑↓ 选择、Tab/Enter 补全）：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 显示命令与快捷键帮助 |
+| `/clear` | 清空上下文并开启新会话（旧会话文件保留） |
+| `/model` | 查看当前模型；`/model <name>` 只切换本次运行的模型（不修改配置文件） |
+
+MCP 工具：把 `mcp.example.json` 复制为 `.mewcode/mcp.json` 并改好 server 命令即可，详见下方「MCP 工具」。
 
 ## 配置
 
@@ -239,11 +276,12 @@ MEWCODE_MODEL=deepseek-flash
 | `MEWCODE_API_KEY` | 真实 API 必填 | — | API key；`--mock` 时不需要 |
 | `MEWCODE_BASE_URL` | 否 | `https://api.deepseek.com` | OpenAI 兼容根地址；OpenAI 官方需写 `https://api.openai.com/v1` |
 | `MEWCODE_MODEL` | 真实 API 必填 | 无（mock 用内置 `mock` 模型） | 模型名；也可用 `--model` 覆盖 |
-| `MEWCODE_DEBUG` | 否 | 空 | 设为 `1` 时把请求体打到 stderr（不含 key）；压缩时打印 `[压缩] 丢弃 N 轮，tokens X → Y` |
+| `MEWCODE_DEBUG` | 否 | 空 | 设为 `1` 时把请求体打到 stderr（不含 key）；压缩时打印 `[压缩] …`（摘要策略/丢弃轮数/tokens），MCP 启动时打印连接统计 |
 | `MEWCODE_MOCK_DELAY_MS` | 否 | `0` | mock 慢速流式块间延迟（毫秒），用于观察流式/中断 |
-| `MEWCODE_CONTEXT_TOKENS` | 否 | `128000` | 上下文预算（token）× 0.7 为压缩阈值；调小（如 `300`）可观察压缩行为 |
+| `MEWCODE_CONTEXT_TOKENS` | 否 | `128000` | 上下文预算（token）× 0.7 为压缩阈值；v0.2 起优先用 LLM 摘要，摘要失败回退整轮丢弃 |
 | `MEWCODE_SHELL` | 否 | 自动 | 覆盖 `bash` 工具使用的 shell（Windows 默认 Git Bash，其次 `ComSpec`） |
 | `MEWCODE_HOME` | 否 | `~/.mewcode` | 用户级配置目录；程序读取其中的 `.env`（全局安装后跨目录共用配置，见上） |
+| `MEWCODE_MCP` | 否 | 空（启用） | 设为 `0`/`false`/`off`/`no` 时完全关闭 MCP（不读 `.mewcode/mcp.json`、不连 server） |
 
 国内网络提示：安装依赖如遇 `registry.npmjs.org` 超时，可先设置代理（开发机使用 Clash mixed-port）：
 
@@ -268,6 +306,8 @@ npm run dev -- [选项] [prompt...]
 | `--base-url <url>` | OpenAI 兼容 API 根地址（覆盖 `MEWCODE_BASE_URL`） |
 | `--workspace <dir>` | 工作区目录（默认当前目录） |
 | `--new` | 开始新会话（忽略历史会话文件） |
+| `--resume [id]` | 恢复会话：不带 id 进入 ↑↓ 选择器；带 id 直接进入指定会话 |
+| `--list` | 列出当前工作区的会话（非交互表格，列出后退出） |
 | `--mock` | 离线 mock 模型：不联网、不需要 API key |
 | `--print` | headless 模式：不启动 TUI，跑一轮后输出（prompt 取自位置参数或 stdin） |
 | `--setup` | 运行首次配置向导（base-url / 模型 / API key，保存到用户级 `config.json`）；需要交互式终端 |
@@ -285,6 +325,17 @@ mewagent --setup                                 # 重新配置 API 地址/模�
 ```
 
 > `--` 是 POSIX 的“选项结束”标记，由**紧挨着它的程序**消费。经 `npm run dev` 时 shell 先把参数传给 npm，npm 用第一个 `--` 传给脚本；如果 prompt 本身要以 `-` 开头，需要再写一个 `--`（`-- -- -rf`）。原则：包装几层，就写几个 `--`。
+
+### TUI 内的 Slash 命令
+
+输入框整行以 `/` 开头才当命令；生成过程中会拒绝并提示先按 Esc。输入 `/` 或前缀会弹出候选（↑↓ 选择、Tab/Enter 补全、Esc 关闭）。
+
+| 命令 | 说明 |
+| --- | --- |
+| `/help` | 命令与快捷键帮助 |
+| `/clear` | 清空上下文并开启新会话（旧会话文件保留） |
+| `/model` | 查看当前模型 |
+| `/model <name>` | 只切换本次运行的模型，不修改用户配置文件；下一条请求生效 |
 
 ## 架构
 
@@ -320,18 +371,21 @@ mewagent --setup                                 # 重新配置 API 地址/模�
 辅助模块：
   src/agent/messages.ts     消息 ↔ OpenAI 格式
   src/agent/prompt.ts       系统提示词
-  src/session/store.ts      会话持久化（.mewcode/session.json）
+  src/session/store.ts      多会话持久化（.mewcode/sessions/<id>.json + 可重建索引 + v1 迁移）
   src/context/tokens.ts     上下文 token 估算
-  src/context/compress.ts   按轮压缩
+  src/context/summarize.ts  滚动结构化摘要（目标/约束/决策/文件/待办）
+  src/context/compress.ts   压缩策略（摘要优先，失败回退整轮丢弃）
+  src/mcp/                  MCP 配置 / 客户端 / 工具适配 / 运行时装配
   src/errors.ts             错误 →「发生了什么 + 下一步」统一描述
+  src/ui/commands.ts        Slash 解析/执行器与候选补全
   src/ui/diff-view.ts       edit diff 解析与渲染
 ```
 
 数据流（一次对话）：
 
 1. 用户输入 → `runAgent(messages, options)`；
-2. Loop 把消息（必要时先压缩）发给 `LlmClient.chat()`，SSE 增量文本通过 `assistant_text` 事件推给 UI；
-3. 模型返回 `tool_calls` → Loop 对每个调用先过 Gate（读工具自动放行，写工具弹审批），再交给 `ToolRegistry.run()`；
+2. Loop 把消息（超预算时先摘要压缩）发给 `LlmClient.chat()`，SSE 增量文本通过 `assistant_text` 事件推给 UI；
+3. 模型返回 `tool_calls` → Loop 对每个调用先过 Gate（读工具自动放行，写工具弹审批），再交给 `ToolRegistry.run()`（含本地 6 个工具与 MCP 工具）；
 4. 工具结果作为 `tool` 消息回填，继续下一轮；工具失败/被拒也会回填，模型能看到原因；
 5. 达到 `stop`、`max_steps` 或中断时发 `turn_end`；UI 更新历史并持久化会话。
 
@@ -363,10 +417,11 @@ MewAgent/
 │   ├── safety/
 │   │   ├── danger.ts       危险命令识别
 │   │   └── permissions.ts  权限闸（白名单、审批、headless 只读）
-│   ├── session/store.ts    会话持久化与恢复
-│   ├── context/            token 估算 + 按轮压缩
-│   └── ui/                 Ink TUI（App、输入框、历史、审批、diff 渲染）
-├── tests/                  node:test 单元/集成测试（30 个文件，330 例）
+│   ├── session/store.ts    多会话持久化（sessions/<id>.json + 索引 + v1 迁移）
+│   ├── context/            token 估算 + 摘要压缩（summarize / compress）
+│   ├── mcp/                MCP 配置 / 客户端 / 工具适配 / 运行时装配
+│   └── ui/                 Ink TUI（App、输入框、历史、审批、diff、会话选择器、slash）
+├── tests/                  node:test 单元/集成测试（37 个文件，499 例；含 MCP fixture）
 ├── docs/                   spec / tasks / testing / checklist / rollback / v0.2
 ├── .github/workflows/ci.yml
 ├── HANDOFF.md              交接文档（阶段状态、决策、会话记录）
@@ -392,6 +447,29 @@ MewAgent/
 ```
 
 每个工具都会把异常收敛成 `{ ok: false, output: "Error: …\n下一步：…" }`，模型和用户都能看到可操作的下一步。
+
+## MCP 工具（v0.2 新增）
+
+MewAgent 支持通过 [Model Context Protocol](https://modelcontextprotocol.io/)（stdio）接入外部工具。配置文件固定为工作区下的 `.mewcode/mcp.json`，模板见仓库根 [`mcp.example.json`](https://github.com/zcslack17858645276-del/MewAgent/blob/main/mcp.example.json)：
+
+```json
+{
+  "servers": {
+    "filesystem": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-filesystem", "D:\\work\\my-project"],
+      "env": {},
+      "trustReadOnly": false
+    }
+  }
+}
+```
+
+- **Windows 注意**：MCP 子进程不经过 shell，启动 `npx` 需要写成 `"command": "cmd", "args": ["/c", "npx", ...]`（macOS/Linux 直接写 `"command": "npx"`）。
+- 工具命名 `mcp__<server>__<tool>`；启动时在 TUI header / headless stderr 打印 `MCP：N 个 server / M 个工具`；坏配置或连接失败只降级提示，不影响本地 6 个工具。
+- **权限**：MCP 工具默认 `readOnly: false`，调用会走审批；`--print` headless 会直接拒绝。只有显式 `"trustReadOnly": true` 的 server 且工具带 `readOnlyHint` 时才自动放行（默认关闭）。
+- **安全警告**：MCP server 是**在你本机执行的任意命令**，只配置你信任的 server；MewAgent 不会自动安装 server，也不会读取除 `.mewcode/mcp.json` 以外的配置。连接超时 5s、调用超时 60s，单 server 失败不影响其它工具。
+- 关闭：设置环境变量 `MEWCODE_MCP=0`。
 
 ## 加工具教程
 
@@ -521,13 +599,13 @@ npm run dev -- --mock --print "用 hello 工具向 Ada 问好"
 
 ```bash
 npm run typecheck     # tsc --noEmit（strict）
-npm test              # node:test，30 个测试文件 / 330 个用例
+npm test              # node:test，37 个测试文件 / 499 个用例（498 pass + 1 skip）
 npm run build         # 输出 dist/
 ```
 
-- 测试覆盖：SSE 解析、OpenAI 客户端、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话、diff 生成与解析、TUI 组件辅助函数等。
+- 测试覆盖：SSE 解析、OpenAI 客户端、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话与多会话迁移、摘要压缩、Slash 解析/执行/候选补全、MCP 配置/客户端/适配器/权限集成、diff 生成与解析、TUI 组件辅助函数等。
 - CI：`.github/workflows/ci.yml`，Ubuntu + Node 22，执行 `npm ci` → `npm run typecheck` → `npm test`；每次 push 全绿。
-- 分级验收与手工清单见 `docs/testing.md`（A 级自动化、B 级手工）与 `docs/checklist.md`（10 条成功标准）。
+- 分级验收见 `docs/v0.2/testing.md`（A 级自动化 / B 级手工）；发布门禁见 `docs/v0.2/checklist.md`（37 项）；阶段验收记录在 `docs/v0.2/acceptance/`。
 
 ## Windows 注意事项
 
@@ -537,14 +615,15 @@ npm run build         # 输出 dist/
 4. **重定向**：PowerShell 5.1 的 `>` 会写 UTF-16LE；保存程序输出请用 `cmd /c`，或用 `Get-Content -Encoding UTF8` 读。
 5. **`--` 规则**：经 `npm run dev` 传参时，npm 会吃掉第一个 `--`；prompt 以 `-` 开头时要再加一个 `--`。
 6. **shell**：`bash` 工具默认优先 Git Bash；没有 Git Bash 时退回 `cmd.exe`，可用 `MEWCODE_SHELL` 指定。
+7. **MCP**：子进程不经过 shell，Windows 上启动 `npx` 需写成 `"command": "cmd", "args": ["/c", "npx", ...]`；连接超时 5s，首次 `npx` 下载慢时可能失败，可先手动预热或全局安装 server。
 
 ## 已知限制与 Roadmap
 
 当前限制：
 
-- 一个工作区同一时间只有**一个会话**（多会话需要不同 `--workspace`）；
-- 无 MCP、无子 Agent、无插件系统、无图片/多模态输入；
-- 上下文压缩是“整轮丢弃”，没有 LLM 摘要；
+- 多会话已支持 `--resume`/`--list`/`--new` 与启动选择器，但暂不支持跨机器同步或分页（v0.2 单索引）；
+- MCP 仅支持 stdio transport（不做 HTTP/SSE server）；Windows 上需用 `cmd /c npx` 启动；
+- 摘要压缩需要额外一次 LLM 调用：首次压缩可能耗时 10s+（`SUMMARY_TIMEOUT_MS=15s`，超时会回退整轮丢弃，不中断对话）；
 - TUI 为纯文本渲染，没有 Markdown 语法高亮；
 - 工具单次输出上限 30KB、glob 200 条、grep 100 条；
 - 主要在 Windows 上开发与验收，macOS/Linux 仅保证 CI 单测通过；
@@ -552,13 +631,13 @@ npm run build         # 输出 dist/
 - `.env` 只在两处查找：**当前工作目录**与用户级配置目录（`~/.mewcode/.env`，可用 `MEWCODE_HOME` 改）；从项目子目录启动时不会自动向上查找仓库根目录的 `.env`（可改用 `--workspace` 或用户级配置）。
 - 首次配置向导只在**交互式终端**弹出；`--print`、管道、CI 等非交互场景不会弹（仍可用环境变量 / `.env` 配置）。
 
-v0.2 计划（2026-11-26 已排期，见 `docs/v0.2/plan.md`）：
+v0.2.0 已完成（2026-12-01，见 [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md)）：
 
-- LLM 摘要压缩（替代整轮丢弃）；
-- 多会话管理与会话切换（`--resume`）；
-- Slash 命令（`/help` `/clear` `/model`）；
-- MCP 工具接入（stdio）；
-- 发布到 npm（`npx mewagent`）。
+- LLM 摘要压缩（滚动合并、失败回退、重启复用）；
+- 多会话管理（`.mewcode/sessions/` + 可重建索引 + v1 迁移）；
+- Slash 命令（`/help` `/clear` `/model`）与输入候选补全；
+- MCP 工具接入（stdio、权限闸、失败隔离、TUI 状态行）；
+- npm 发布配置（0.2.0、MIT、`npx mewagent`）。
 
 不做：多模型路由、SubAgent、Skill/Hook、Agent Teams、桌面 GUI。
 
@@ -566,17 +645,25 @@ v0.2 计划（2026-11-26 已排期，见 `docs/v0.2/plan.md`）：
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/spec.md](docs/spec.md) | 规格说明：架构、模块、CLI、TUI、工具、安全、测试 |
-| [docs/tasks.md](docs/tasks.md) | 任务看板与验收标准（唯一任务列表） |
-| [docs/testing.md](docs/testing.md) | 分级验收（A 自动化 / B 手工）与各任务结果 |
-| [docs/demo.md](docs/demo.md) | 3 分钟演示脚本（可复现） |
-| [docs/checklist.md](docs/checklist.md) | 10 条成功标准与阶段回归清单 |
-| [docs/rollback.md](docs/rollback.md) | v0.1.0 冻结锚点、快速回滚脚本、v0.2 多模型工作流 |
-| [docs/v0.2/README.md](docs/v0.2/README.md) | v0.2 文档入口：范围、27 个 task、测试手册、执行规范、发布清单（2026-11-26 规划） |
-| [HANDOFF.md](HANDOFF.md) | 交接文档：当前状态、已定决策、关键文件、会话记录 |
-| [MewCode-TS实施方案.md](MewCode-TS实施方案.md) | 总体实施方案（S0~S4 拆分与风险） |
-| [MewAgent-v0.1.0-开发复盘.md](MewAgent-v0.1.0-开发复盘.md) | v0.1.0 收尾复盘：规划、执行、设计取舍、踩坑与复现指南 |
+| [docs/v0.2/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/README.md) | v0.2 文档入口：范围、28 个 task（含 1 个计划外）、测试手册、执行规范、发布清单 |
+| [docs/v0.2/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/plan.md) | v0.2 方案：五件事、D1–D10 决策、契约变更、风险 |
+| [docs/v0.2/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/tasks.md) | v0.2 任务看板（唯一状态来源） |
+| [docs/v0.2/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/testing.md) | v0.2 分级验收步骤与阶段回归 |
+| [docs/v0.2/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/playbook.md) | 单模型执行规则：开工/分支/提交/DoD/停止条件 |
+| [docs/v0.2/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/checklist.md) | v0.2.0 发布前 37 项验收门 |
+| [docs/v0.2/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.2/acceptance) | 阶段验收记录（v0.2-s1 ~ v0.2-s4） |
+| [docs/adr/0001-dependency-policy.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/adr/0001-dependency-policy.md) | ADR-0001：依赖策略与 MCP SDK 选型 |
+| [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) | 版本变更记录（0.1.0 / 0.2.0） |
+| [docs/spec.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/spec.md) | v0.1 规格说明（历史，回归依据） |
+| [docs/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/tasks.md) | v0.1 任务看板（历史） |
+| [docs/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/testing.md) | v0.1 分级验收（历史） |
+| [docs/demo.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/demo.md) | 3 分钟演示脚本 |
+| [docs/rollback.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/rollback.md) | 回滚手册（tag 锚点、unpublish/deprecate 预案） |
+| [HANDOFF.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/HANDOFF.md) | 交接文档：当前状态、决策、会话记录 |
+| [MewCode-TS实施方案.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewCode-TS实施方案.md) | 总体实施方案（S0~S4 拆分与风险） |
+| [MewAgent-v0.1.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.1.0-开发复盘.md) | v0.1.0 收尾复盘 |
+| [LICENSE](https://github.com/zcslack17858645276-del/MewAgent/blob/main/LICENSE) | MIT 许可 |
 
 ## License
 
-仓库已于 2026-11-24 由 private 转为 **public**（便于在不同机器上 `git clone`）；代码 `UNLICENSED`（未授予使用/分发许可，仅个人使用）；仓库内不要提交真实 API key 或 `.env`（`.env` 已被 `.gitignore` 忽略，只有 `.env.example` 会入库）。
+本项目采用 [MIT License](https://github.com/zcslack17858645276-del/MewAgent/blob/main/LICENSE)：可以自由使用、修改、分发（保留版权声明与免责声明）。仓库为 public；仓库内不要提交真实 API key 或 `.env`（`.env` 已被 `.gitignore` 忽略，只有 `.env.example` 会入库）。
