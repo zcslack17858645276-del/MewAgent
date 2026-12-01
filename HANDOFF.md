@@ -887,7 +887,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 ### 2026-12-01 · 会话 65（V2-5-2：文档更新）
 - 做了什么：重写根 `README.md` 到 v0.2.0 口径（npm 安装 / 新功能速览 / Slash / MCP 配置与安全警告 / 环境变量 / 多会话与恢复 / 文档索引与 MIT）；新增 `CHANGELOG.md`；同步 `docs/v0.2/README.md` 状态与文档地图（28 个 task）、HANDOFF §1/§8、tasks/checklist #19–#21。
 - 验证（A 级）：`npm run typecheck` 0；`npm test` 499（498 pass + 1 skip + 0 fail）；`npm run build` 0；文档链接检查 0 死链（`spikes/.out/v2-5-2-links.txt`）；`npm pack`（99 files / 170.6 kB tarball / 649.7 kB unpacked）后临时目录 `npm install <tarball>`（139 包，9s）并运行 `mewagent.cmd --version`（0.2.0）与 `--mock --print`（0 退出）通过；真实 `npx mewagent` 待 V2-5-4 发布后验证。
-- 产出/提交：分支提交 `TBD`；PR #25 待创建。
+- 产出/提交：分支提交 `b36a6c4`；PR #25 待创建。
 - 当前可运行状态：v0.2.0 代码 + 文档齐全，可进入 V2-5-3 安装验证。
 - 遗留问题/坑：npm 包内不含 `docs/`，README 链接已改 GitHub 绝对链接；`npx mewagent` 需发布后可用。
 - 下次第一步：V2-5-3（临时目录安装验证）。
