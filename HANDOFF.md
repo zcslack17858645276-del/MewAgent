@@ -828,7 +828,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 ### 2026-11-30 · 会话 58（V2-3-4：v0.2-s3 阶段验收）
 
-- **做了什么**：按 testing §4 的 v0.2-s3 回归清单跑阶段验收——全量测试 + commands 测试 + v0.1/v0.2-s1/s2 用例回归；产出 `docs/v0.2/acceptance/v0.2-s3.md`（A 级表、B 级用户实测记录、费用、风险、结论）；在 `tasks.md` 补 V2-3-4 证据并把 V2-3-2 / 计划外 V2-3-3b 的 B 级状态改为「用户已通过」；勾选 checklist #6/#7/#36；更新 README 状态与 acceptance 索引；squash 合并 PR #18 后在 `main` 打 annotated tag `v0.2-s3` 并推送（合并哈希 `TBD`）。
+- **做了什么**：按 testing §4 的 v0.2-s3 回归清单跑阶段验收——全量测试 + commands 测试 + v0.1/v0.2-s1/s2 用例回归；产出 `docs/v0.2/acceptance/v0.2-s3.md`（A 级表、B 级用户实测记录、费用、风险、结论）；在 `tasks.md` 补 V2-3-4 证据并把 V2-3-2 / 计划外 V2-3-3b 的 B 级状态改为「用户已通过」；勾选 checklist #6/#7/#36；更新 README 状态与 acceptance 索引；squash 合并 PR #18 后在 `main` 打 annotated tag `v0.2-s3` 并推送（合并哈希 `2226bcd`）。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/ui-commands.test.ts` 43/43 pass；`npm test` **443（442 pass + 1 skip + 0 fail，约 4.76s）**；`npm run build` exit 0。证据 `spikes/.out/v2-3-4-{typecheck,test,build,commands-tests}.txt`。
 - **产出/提交**：分支 `v2/V2-3-4-acceptance`；分支提交 `ff21a12`（squash 后 main 为 `2226bcd`，PR #18 由 agent 按 §5.8 创建并 squash 合并）。
 - **当前可运行状态**：TUI 三条 slash 命令（`/help` `/clear` `/model`）+ 候选补全可用；`v0.2-s3` tag 已在合并后推送；下一阶段 MCP 尚未开工，V2-4-1 需安装 `@modelcontextprotocol/sdk@1.32.2`。
