@@ -895,7 +895,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 ### 2026-12-01 · 会话 66（V2-5-3：安装验证）
 - 做了什么：按 tasks.md L93 / testing.md V2-5-3 做安装验证——`npm pack` 出 `mewagent-0.2.0.tgz`（170,557 B），空目录 `npm install <tarball>` 后 `npx mewagent --mock --print "你好"` 通过；隔离 `npm_config_prefix` 下 `npm link` 后任意目录 `mewagent --version`/`--mock --print` 正常；Windows 上改用官方 Node v22.23.5 二进制复测，`dist/index.js` 与 `npx mewagent` 均通过、中文无乱码。
 - 验证（A 级）：`npm run typecheck` 0；`npm test` 499（498 pass + 1 skip + 0 fail）；`npm run build` 0；安装/链接/Node 22 证据见 `spikes/.out/v2-5-3-*.txt`，记录见 `docs/v0.2/acceptance/v2-5-3-install-verify.md`。
-- 产出/提交：分支 `v2/V2-5-3-install-verify`；分支提交 `TBD`；PR #26 待创建。
+- 产出/提交：分支 `v2/V2-5-3-install-verify`；分支提交 `ad50543`；PR #26 待创建。
 - 当前可运行状态：main 基线 `66a9c17`；本 task 只新增验证记录与文档，未改代码/契约。
 - 遗留问题/坑：真实 `npx mewagent`（registry）待 V2-5-4 发布后验证；本机 `npx node@22` 不生效，改用官方二进制；`npm unlink` 在 npm 12 需显式包名（临时前缀目录直接删除）。
 - 下次第一步：V2-5-4（发布执行）。
