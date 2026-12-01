@@ -871,7 +871,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：S4「MCP 工具接入」阶段验收——核对 V2-4-1 ~ V2-4-4 交付（SDK 1.32.2 + `.mewcode/mcp.json` 校验、客户端连接/超时/失败隔离、`mcp__<server>__<tool>` 适配器与 30KB 截断、权限闸 + TUI header 状态行）；新增 `docs/v0.2/acceptance/v0.2-s4.md`（A 级表 + B 级用户实测记录 + 风险 / 结论）；用与产品同链路的脚本 `spikes/.out/mcp-b-probe.mts` 预验证真实 filesystem server（connected、16 工具、`read_file` 成功、`close` 后无孤儿进程）；同步 tasks / README / checklist / HANDOFF；未改代码与契约。
 - **验证（A 级）**：`npm run typecheck` exit 0；`npm test` **497（496 pass + 1 skip + 0 fail）**；`npm run build` exit 0；MCP 四套件 **54/54**（config 18 / client 12 / adapter 14 / permissions 10）。证据 `spikes/.out/v2-4-5-*`。B 级：真实 filesystem server 3 条已由用户 2026-12-01 实机通过（真实 API 调用 + 审批；坏配置降级；退出无孤儿进程）。
-- **产出/提交**：分支 `v2/V2-4-5-acceptance`；分支提交 `TBD`；PR #23 待创建；tag `v0.2-s4` 于合并 `TBD` 后推送。
+- **产出/提交**：分支 `v2/V2-4-5-acceptance`；分支提交 `a5d0d6f`；PR #23 待创建；tag `v0.2-s4` 于合并 `TBD` 后推送。
 - **当前可运行状态**：v0.2 前四个阶段（压缩 / 多会话 / Slash / MCP）均已验收通过；MCP 工具默认走审批、headless 默认拒绝非只读；下一阶段为 npm 发布配置。
 - **遗留问题/坑**：Windows 下 MCP 必须 `cmd /c npx ...`（子进程无 shell，`8fbb3e1` 已修模板）；连接超时 5s 对首次 `npx` 下载偏紧（建议预热或全局安装）；`trustReadOnly` 正向路径仅单测覆盖，留 V2-5 演示确认；`ca0680a` 历史提交信息乱码保持现状（用户选 A）。
 - **下次第一步**：V2-5-1（发布配置：`private:false`、license、`files` 收敛、`prepublishOnly`、version 0.2.0，`npm pack --dry-run` 体积记录）。
