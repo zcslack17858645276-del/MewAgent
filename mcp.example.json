@@ -1,8 +1,8 @@
 {
   "servers": {
     "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\path\\to\\your\\workspace"],
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\path\\to\\your\\workspace"],
       "env": {},
       "trustReadOnly": false
     }
