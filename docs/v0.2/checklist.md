@@ -27,9 +27,9 @@
 | 5 | `--resume`/`--list`/`--new` 可用 | A 级解析 + B 级选择器 | `tests/config-resume.test.ts` 9 例 + `tests/session-picker.test.ts` 7 例；B 级选择器用户 2026-11-30 实机通过 | ☑ |
 | 6 | `/help` `/clear` `/model` 可用 | B 级三条命令 + 未知命令 | `docs/v0.2/acceptance/v0.2-s3.md` §2.1（用户 2026-11-30 实机通过） | ☑ |
 | 7 | `/model` 切换真实生效 | B 级真实 API 一轮 + debug 请求体 | 用户 2026-11-30 真实 API 验证 `/model` 切换后对话正常（见 v0.2-s3.md §2.1） | ☑ |
-| 8 | 至少一个真实 MCP server 可用 | B 级：filesystem server 列工具 + 调用 | 记录 | ☐ |
-| 9 | MCP 失败不影响本地工具 | A 级 fixture 崩溃；B 级杀进程 | 测试名/记录 | ☐ |
-| 10 | MCP 默认仍走权限闸 | A 级集成：interactive ask / headless deny | 测试名 | ☐ |
+| 8 | 至少一个真实 MCP server 可用 | B 级：filesystem server 列工具 + 调用 | 用户 2026-12-01 实测通过（connected / 16 工具 / read_file 成功） | ☑ |
+| 9 | MCP 失败不影响本地工具 | A 级 fixture 崩溃；B 级杀进程 | `tests/mcp-permissions.test.ts` ⑥；用户杀进程实测通过 | ☑ |
+| 10 | MCP 默认仍走权限闸 | A 级集成：interactive ask / headless deny | `tests/mcp-permissions.test.ts` ③④ | ☑ |
 | 11 | 打包产物可安装运行 | A 级：临时目录 `npm i <tarball>` + `npx mewagent --mock --print` | 命令输出 | ☐ |
 | 12 | 回归全绿、测试总数达标 | `npm test` ≥420，0 fail，1 skip 可接受 | 输出摘要 | ☐ |
 
@@ -58,8 +58,8 @@
 
 | # | 检查项 | 结果 |
 |---|---|---|
-| 24 | 新增 MCP 工具默认不绕过 gate；`trustReadOnly` 默认 false | ☐ |
-| 25 | headless 模式下未知/MCP 工具默认拒绝，行为有测试 | ☐ |
+| 24 | 新增 MCP 工具默认不绕过 gate；`trustReadOnly` 默认 false | `tests/mcp-adapter.test.ts` + `tests/mcp-permissions.test.ts` ② | ☑ |
+| 25 | headless 模式下未知/MCP 工具默认拒绝，行为有测试 | `tests/mcp-permissions.test.ts` ④ | ☑ |
 | 26 | 启动/退出无孤儿进程（fixture + 真实 server 各验一次） | ☐ |
 | 27 | 密钥不落盘/不回显（config/session/log 检查） | ☐ |
 
