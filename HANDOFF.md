@@ -879,7 +879,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：新增 `LICENSE`（MIT，`Copyright (c) 2026 zcslack17858645276-del`）；`package.json` 改为 version `0.2.0`、`private:false`、`license:"MIT"`、`files` 收敛为 `dist` / `README.md` / `mcp.example.json` / `.env.example`（`LICENSE` 由 npm 自动包含；`docs`、`AGENTS.md` 不进包），新增 `prepublishOnly`（typecheck+test+build）；`package-lock.json` 根版本同步；`tests/core.test.ts` 更新版本断言并新增「发布配置」「LICENSE」两条断言。文档同步：tasks / HANDOFF / plan 决策表与 §12 / v0.2 README 关键前提 / checklist #12–#16。
 - **验证（A 级）**：`npm run typecheck` exit 0；`npm test` **499（498 pass + 1 skip + 0 fail）**；`npm run build` exit 0；`npm run prepublishOnly` exit 0；`npm pack --dry-run`：99 files / tarball 168,205 B / unpacked 641,732 B，内容仅 `dist`、`README.md`、`LICENSE`、`mcp.example.json`、`.env.example`、`package.json`，无 `.env`/`node_modules`/`tests`/`docs`/`spikes`；`dist/index.js` 首行 shebang 存在。证据 `spikes/.out/v2-5-1-*`。
-- **产出/提交**：分支 `v2/V2-5-1-publish-config`；分支提交 `TBD`；PR #24 待创建。
+- **产出/提交**：分支 `v2/V2-5-1-publish-config`；分支提交 `a736115`；PR #24 待创建。
 - **当前可运行状态**：包配置已满足 npm 发布前提（0.2.0 / MIT / prepublishOnly / 收敛 files）；尚未执行 `npm publish`（V2-5-4）。
 - **遗留问题/坑**：`files` 去掉 `docs`/`AGENTS.md` 后，npm 页面 README 的相对文档链接会失效 → V2-5-2 改为绝对链接；包名实际占用需 V2-5-4 发布前再查；`private:false` 后谨防误发布（`prepublishOnly` 已加门禁）。
 - **下次第一步**：V2-5-2（文档更新：README 新功能/`npx` 安装/MCP 配置与安全警告、CHANGELOG 0.2.0、docs 索引、HANDOFF）。
