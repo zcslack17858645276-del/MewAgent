@@ -31,16 +31,16 @@
 | 9 | MCP 失败不影响本地工具 | A 级 fixture 崩溃；B 级杀进程 | `tests/mcp-permissions.test.ts` ⑥；用户杀进程实测通过 | ☑ |
 | 10 | MCP 默认仍走权限闸 | A 级集成：interactive ask / headless deny | `tests/mcp-permissions.test.ts` ③④ | ☑ |
 | 11 | 打包产物可安装运行 | A 级：临时目录 `npm i <tarball>` + `npx mewagent --mock --print` | 命令输出 | ☐ |
-| 12 | 回归全绿、测试总数达标 | `npm test` ≥420，0 fail，1 skip 可接受 | 输出摘要 | ☐ |
+| 12 | 回归全绿、测试总数达标 | `npm test` ≥420，0 fail，1 skip 可接受 | `npm test` **499（498 pass + 1 skip + 0 fail）**；`spikes/.out/v2-5-1-test.txt` | ☑ |
 
 ## 2. 质量门禁（P0）
 
 | # | 检查项 | 命令/方式 | 结果 |
 |---|---|---|---|
-| 13 | 类型检查 | `npm run typecheck` | ☐ |
-| 14 | 构建 | `npm run build` | ☐ |
-| 15 | 全量测试 | `npm test` | ☐ |
-| 16 | 打包预检 | `npm pack --dry-run`，无 `.env`/测试数据/密钥 | ☐ |
+| 13 | 类型检查 | `npm run typecheck` | exit 0；`spikes/.out/v2-5-1-typecheck.txt` | ☑ |
+| 14 | 构建 | `npm run build` | exit 0；`spikes/.out/v2-5-1-build.txt` | ☑ |
+| 15 | 全量测试 | `npm test` | 499（498 pass + 1 skip + 0 fail）；`spikes/.out/v2-5-1-test.txt` | ☑ |
+| 16 | 打包预检 | `npm pack --dry-run`，无 `.env`/测试数据/密钥 | 99 files / 168,205 B / unpacked 641,732 B；无 `.env`/`node_modules`/`tests`/`docs`/`spikes` | ☑ |
 | 17 | v0.1 回归 | v0.1 的 330 例仍全绿 | ☐ |
 | 18 | 无 `any` 逃逸（新增代码） | grep/走查 `src/`；契约文件无 `any` | ☐ |
 

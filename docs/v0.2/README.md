@@ -49,8 +49,8 @@
 
 - Node ≥ 22；本机 Node 26 可开发，CI 固定 22。
 - 代理 `http://127.0.0.1:7890` 可用（MCP 真实 server 的 `npx` 下载、npm 发布需要）。
-- `mewagent` 包名 2026-11-26 查询为未注册（404）；发布前再确认一次。
-- license 当前是 `UNLICENSED`，发布前需拍板（建议 MIT）。
+- `mewagent` 包名 2026-11-26 查询为未注册（404），2026-12-01 用户确认使用；V2-5-4 发布前再确认一次。
+- license 已拍板 **MIT**（2026-12-01，用户确认）；`LICENSE` 与 `package.json` 已同步。
 - MCP SDK 计划精确使用 `@modelcontextprotocol/sdk@1.32.2`（engines ≥18；选型/许可/体积证据见 [ADR-0001](../adr/0001-dependency-policy.md)，实测体积在 V2-4-1 回填）。
 
 ## 更新约定

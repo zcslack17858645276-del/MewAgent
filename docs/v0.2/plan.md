@@ -298,8 +298,8 @@ v0.2 不再扩"大而全"，只做五件事，把 v0.1 从"能演示"推进到"�
 | MCP SDK | `@modelcontextprotocol/sdk@1.32.2`（精确版本） | 2026-11-26 查询 npm 最新；engines >=18；间接依赖较多，V2-4-1 已记录 `npm ls` 与打包体积（新增 95 包 / 16.66 MiB，见 `docs/adr/0001-dependency-policy.md` §D-2/§6） |
 | 摘要模型 | 复用当前 `LlmClient` | 不引入第二个供应商；摘要 prompt 约 1.5k 输入 + 300 输出 token，仅在触发压缩时产生 |
 | LangChain/LangGraph | 不引入 | 沿用"核心自研、周边用库"；见 `docs/adr/0001-dependency-policy.md` |
-| npm 包名 | `mewagent`（当前未注册，2026-11-26 查询 404） | 发布前再确认一次；被占用则回退 `@zcslack/mewagent` |
-| license | 建议 MIT（当前 `UNLICENSED`） | 发布前由维护者拍板；改 license 要同步 README 与 package.json |
+| npm 包名 | `mewagent`（2026-12-01 用户确认；V2-5-4 发布前再查一次占用） | 被占用则回退 `@zcslack/mewagent` |
+| license | MIT（2026-12-01 用户拍板） | `LICENSE` 与 `package.json` 已同步（V2-5-1）；README 同步见 V2-5-2 |
 | Node | >=22（不变） | CI 固定 22，开发机 26 也可 |
 
 ---
@@ -351,3 +351,4 @@ v0.2 不再扩"大而全"，只做五件事，把 v0.1 从"能演示"推进到"�
 |---|---|---|
 | 2026-11-26 | 初稿 | v0.2 启动；范围定为"精简版 + MCP"；不做多模型协同 |
 | 2026-11-30 | 补记实现期契约增量 | 审计：`SessionFile.summarizedTurns`、`CompressResult.strategy/summarizedTurns/summary/summaryChars`、`SessionSaveResult.title`、`SessionIndexEntry.corrupt`（运行时标记）已落地，文档同步 |
+| 2026-12-01 | license 拍板 MIT、包名确认 `mewagent` | V2-5-1 发布配置：新增 `LICENSE`，`package.json` 同步 license/version/private/files/prepublishOnly |
