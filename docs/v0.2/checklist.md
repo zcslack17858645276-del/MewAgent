@@ -52,7 +52,7 @@
 | 20 | CHANGELOG 记录 0.2.0（新增/变化/修复/已知限制） | `CHANGELOG.md`（0.2.0 四类齐全） | ☑ |
 | 21 | `docs/v0.2/` 索引无死链；HANDOFF §1/§8 已更新 | `spikes/.out/v2-5-2-links.txt`（0 死链）；HANDOFF §1/§8 已同步 | ☑ |
 | 22 | `tasks.md` 全部 task 为 done（计划外任务有记录） | 文件 | ☐ |
-| 23 | 提交历史可回溯：每阶段有 tag，发布提交明确 | `git log --oneline` | ☐ |
+| 23 | 提交历史可回溯：每阶段有 tag，发布提交明确 | `git tag --list`（v0.2-s1~s4 与 v0.2.0）；GitHub Release `v0.2.0` = `e54801e`（2026-12-04） | ☑ |
 
 ## 4. 安全与权限（P0）
 
