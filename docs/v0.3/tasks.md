@@ -1,0 +1,61 @@
+# MewAgent v0.3 任务看板
+
+> **唯一状态来源**：本文件。状态只允许 `todo` / `doing` / `blocked` / `done`，一次只有一个 task 处于 `doing`。
+> 估时口径：一个"会话"≈ 半个工作日（v0.2 实测 29 会话 / 28 task）。0.5 天的小 task 允许与同阶段相邻 task 合并到一个会话，但状态与证据仍按 task 分开记。
+> 依赖列写 task ID；`—` 表示可立即开工。开工时把对应行置 `doing` 并在 `HANDOFF.md` §7 记一行；完成时贴证据（命令/退出码/关键输出）到本文件对应 task 的证据块。
+
+## V3-0 · 基线与剧本（1–1.5 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V3-0-1 | 基线核对与契约变更方案 | `HANDOFF.md` §7 基线记录；`docs/v0.3/plan.md` §5.2 定稿；`docs/v0.3/testing.md` §2.1 基线表 | `v0.2.0` tag 存在且指向 `e54801e`；`main` = `c30fb44`；`npm test` 499 全绿；Node/npm/代理版本记录；契约变更清单（`LlmChatResult.usage?`、session v3、`McpServerConfig.url/headers/timeoutMs`）逐条确认，确认 `AgentEvent` 不动 | 0.5 天 | — | todo |
+| V3-0-2 | 故障与夹具剧本 | `tests/fixtures/mcp-http-server.mjs`（假 Streamable HTTP / SSE server，`node:http`，可注入 401/断流/慢响应/坏 JSON）；`testing.md` 附录 B 夹具约定 | 夹具能被 Node 22 直接 `import` 启动并在 0.5s 内监听随机端口；`tools/list`、`tools/call` 两个方法可用；4 种故障注入开关可用；关停无句柄泄漏（进程能自然退出） | 0.5–1 天 | V3-0-1 | todo |
+
+## V3-1 · 网络错误重试（1.5 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V3-1-1 | 重试与退避实现 | 新增 `src/llm/retry.ts`；改 `src/llm/openai.ts`（接线 + `onRetry`）；改 `src/index.ts`（状态行提示）；`tests/retry.test.ts` | 可重试类（网络错误/408/409/425/429/5xx）在零输出时重试；400/401/403/404/422 不重试；首个 delta 后断流不重试；429 读 `Retry-After`；指数退避 `min(2^n×500ms,8s)`±20%；`MEWCODE_RETRY_MAX=0` 可关；退避中 abort 立即退出；`typecheck` 0 错 | 1 天 | V3-0-1 | todo |
+| V3-1-2 | 重试验收与阶段 tag | `tests/retry.test.ts` 补 8 例；`docs/v0.3/acceptance/v0.3-s1.md`；tag `v0.3-s1` | testing V3-1-1 的 6 个 A 级用例 + V3-1-2 的 2 个手工用例全过；真实 429/超时各手工复现一次；回归 `npm test` 全绿；tag 指向验收提交 | 0.5 天 | V3-1-1 | todo |
+
+## V3-2 · 真实 token 与成本、压缩可见（3.5–4 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V3-2-1 | token 契约与 SSE usage 解析 | 改 `src/types.ts`（`Usage` + `LlmChatResult.usage?`）；改 `src/llm/sse.ts`、`src/llm/openai.ts`（`stream_options.include_usage` + 末块 usage）；`tests/usage-parse.test.ts` | 8 种 SSE 形态解析正确（正常末块、usage 为 null 的中间块、无 usage、usage 分块跨行、`[DONE]` 前无 usage、坏 JSON 跳过）；`usage` 缺失时不抛错；mock client 不返回 usage 时现有测试不破 | 1 天 | V3-1-2 | todo |
+| V3-2-2 | 成本聚合与 `/cost` | 改 `src/agent/loop.ts`（聚合 → `AgentLoopResult.usage?`）；改 `src/ui/commands.ts`（`/cost` + help）；改 `src/index.ts`；`tests/cost.test.ts` | 每步 usage 累加正确；无 usage 时估算并标 `estimated`；`/cost` 显示输入/输出/累计/估算轮次；配了 `MEWCODE_PRICE_INPUT`+`MEWCODE_PRICE_OUTPUT` 才显示金额；`/cost` 不进消息历史 | 1 天 | V3-2-1 | todo |
+| V3-2-3 | 会话 v3 迁移 | 改 `src/session/store.ts`（`SESSION_VERSION=3` + `usage` 汇总 + v1/v2 迁移留 `.bak`）；`tests/session-v3.test.ts` | v2 会话读入后升 v3、写 `.bak`、`usage` 补空汇总；v1 双跳迁移；损坏/未知版本文件不崩且原因可读；0.2.0 逻辑读 v3 报「不支持的会话版本：3（期望 2）」；索引重建不受影响 | 1 天 | V3-2-2 | todo |
+| V3-2-4 | 压缩中状态与超时配置 | 改 `src/ui/App.tsx`（`compressing` 状态行、Esc、压缩结束系统消息、优先级合并）；改 `src/context/summarize.ts`（`MEWCODE_SUMMARY_TIMEOUT_MS` 夹取）；`tests/compress-state.test.ts` | env 合法值生效、越界夹取到 500/120000、非法值回默认并提示一次；压缩中状态行可见且与重试/MCP 提示不打架；Esc 中断后回到空闲且历史完整；超时走既有回退路径 | 0.5–1 天 | V3-1-1 | todo |
+| V3-2-5 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；checklist §2 中与 token/会话相关条目预勾 | 0.5 天 | V3-2-2, V3-2-3, V3-2-4 | todo |
+
+## V3-3 · MCP 远程传输（2.5–3 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V3-3-1 | 远程配置与 transport | 改 `src/mcp/config.ts`（`url`/`headers`/`timeoutMs` + 二选一校验）；改 `src/mcp/client.ts`（`SSEClientTransport`/`StreamableHTTPClientTransport` 选择 + 8s 连接超时 + 1 次重连 + 失败隔离）；`tests/mcp-config.test.ts` | 6 个配置用例（仅 command、仅 url、两者都有、都没有、非法协议、headers 非字符串）文案清晰；`/sse` 后缀与 `type:"sse"` 走 SSE，其余走 Streamable HTTP；连接失败只影响该 server；旧 stdio 配置行为不变 | 1 天 | V3-0-2 | todo |
+| V3-3-2 | 远程端到端与失败隔离 | 完善 `tests/fixtures/mcp-http-server.mjs`；`tests/mcp-remote.test.ts`；`docs/v0.3/acceptance/v0.3-s3.md` 初稿 | 假 server 下握手 → `listTools` → `callTool` 全链路通过（SSE 与 Streamable HTTP 各一组）；401、慢响应（>8s）、断流三例只让该 server 不可用且 `/mcp` 原因可读；其余 server 与启动不受影响；进程无句柄泄漏 | 1 天 | V3-3-1 | todo |
+| V3-3-3 | 安全收口、文档与 tag | 改 `src/mcp/config.ts`（`${ENV}` 解析与缺失报错）、`src/ui/commands.ts`（`/mcp` 脱敏）；`mcp.example.json`、根 `README.md` MCP 小节；tag `v0.3-s3` | token 不出现在日志/错误/`/mcp` 输出（grep 断言）；变量缺失时错误只含变量名；`trustReadOnly` 默认 false 且远程工具走同一权限闸；`MEWCODE_MCP=0` 完全禁用；一个真实远端 B 级通过 | 1 天 | V3-3-2 | todo |
+
+## V3-4 · 收口与发布（2.5–3 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V3-4-1 | v0.2 遗留收口 | `STATUS.md`（≤100 行）；改 `HANDOFF.md` §1/§6/§8、`AGENTS.md` §0、`CLAUDE.md`、根 `README.md` 索引；`docs/testing.md` HF-2/HF-3 8 条状态回填；npm `0.0.0-stage` 处置记录；旧分支待删清单 | `npm view mewagent versions` 只剩 `0.2.0`（或在 72h 窗口外已 deprecate 并有记录）；`STATUS.md` ≤100 行且索引可达；HF-2/3 8 条状态更新（通过/失败/仍待）；旧分支清单交用户（不自行删除）；demo 手跑一次留日志 | 0.5–1 天 | V3-3-3 | todo |
+| V3-4-2 | 发布自动化 | `.github/workflows/release.yml`；`docs/v0.3/playbook.md` §3 发布流程；README「维护者发布」小节 | workflow 语法正确（`gh workflow view` 或 YAML 校验）；trigger = `workflow_dispatch` + `v*` tag；含 typecheck/test/build/pack 校验；`id-token: write` + `npm publish --provenance`；dry-run 到 `npm pack --dry-run` 通过；Trusted Publisher 配置步骤写清（用户一次性操作） | 0.5–1 天 | V3-4-1 | todo |
+| V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 38 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥560；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | todo |
+
+## 计划外任务
+
+| ID | 任务 | 说明 |
+|---|---|---|
+| HF-2-* | v0.2 跨平台安装 8 条 B 级复核 | 由 V3-4-1 统一处理；只改 `docs/testing.md` 状态与证据，不改验证步骤 |
+| HF-3-* | 同上（PowerShell 安装脚本） | 同上 |
+| V3-X-X | 占位：实现中出现必须插入的任务 | 先记本表，经用户同意后再转正式 task，不直接开工 |
+
+## 更新规则
+
+1. 开工：对应行状态 → `doing`（同时确认只有一个 `doing`），`HANDOFF.md` §7 记「会话 N：V3-x-y 开始」。
+2. 完成：贴证据（命令、退出码、关键输出、失败路径用例名）到本文件对应 task 的 `> **V3-x-y 证据（会话 N，日期）**：` 块，状态 → `done`。
+3. 阻塞：状态 → `blocked`，并在证据块写清卡点与"需要谁做什么"（区分：等用户授权 / 等外部服务 / 等前序 task）。
+4. 阶段结束：跑 `docs/v0.3/testing.md` §4 对应回归 → 写 `acceptance/v0.3-sN.md` → 打 tag → 回填 `HANDOFF.md` §7 与 §1（v3 之后改 `STATUS.md`）。
+5. 新需求：先判断属于 plan §4（记一行，不排期）还是必须做（记入"计划外任务"，等用户拍板），**不要直接改代码**。

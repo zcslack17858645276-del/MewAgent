@@ -623,7 +623,7 @@ npm run build         # 输出 dist/
 当前限制：
 
 - 多会话已支持 `--resume`/`--list`/`--new` 与启动选择器，但暂不支持跨机器同步或分页（v0.2 单索引）；
-- MCP 仅支持 stdio transport（不做 HTTP/SSE server）；Windows 上需用 `cmd /c npx` 启动；
+- MCP 仅支持 stdio transport（不做 HTTP/SSE server，v0.3 规划支持远程 HTTP/SSE 客户端，见 `docs/v0.3/plan.md` §3.4）；Windows 上需用 `cmd /c npx` 启动；
 - 摘要压缩需要额外一次 LLM 调用：首次压缩可能耗时 10s+（`SUMMARY_TIMEOUT_MS=15s`，超时会回退整轮丢弃，不中断对话）；
 - TUI 为纯文本渲染，没有 Markdown 语法高亮；
 - 工具单次输出上限 30KB、glob 200 条、grep 100 条；
@@ -640,6 +640,12 @@ v0.2.0 已完成（2026-12-01，见 [CHANGELOG.md](https://github.com/zcslack178
 - MCP 工具接入（stdio、权限闸、失败隔离、TUI 状态行）；
 - npm 发布配置（0.2.0、MIT、`npx mewagent`）。
 
+v0.3 规划中（2026-12-04 定稿，见 [docs/v0.3/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/plan.md)）：
+
+- 网络错误重试与退避、真实 token 计数与 `/cost`、压缩过程可见；
+- MCP 远程传输（仅出站客户端）、v0.2 遗留收口、发布自动化（trusted publishing）；
+- 明确不做：把 MewAgent 作为 MCP server 供他人接入（自用多设备连自己的远端，用同一份 `url` 配置即可）。
+
 不做：多模型路由、SubAgent、Skill/Hook、Agent Teams、桌面 GUI。
 
 ## 文档索引
@@ -653,6 +659,12 @@ v0.2.0 已完成（2026-12-01，见 [CHANGELOG.md](https://github.com/zcslack178
 | [docs/v0.2/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/playbook.md) | 单模型执行规则：开工/分支/提交/DoD/停止条件 |
 | [docs/v0.2/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/checklist.md) | v0.2.0 发布前 37 项验收门 |
 | [docs/v0.2/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.2/acceptance) | 阶段验收记录（v0.2-s1 ~ v0.2-s4） |
+| [docs/v0.3/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/README.md) | v0.3 文档入口：六件事范围、15 个 task、5 个阶段 tag、开工前提 |
+| [docs/v0.3/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/plan.md) | v0.3 方案：范围与验收、D1–D11 决策、契约变更（token/会话 v3/MCP 远程）、风险 |
+| [docs/v0.3/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/tasks.md) | v0.3 任务看板（唯一状态来源，V3-0-1 起） |
+| [docs/v0.3/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/testing.md) | v0.3 分级验收：15 个 task 的 A/B 步骤、阶段回归、MCP 假 server 夹具约定 |
+| [docs/v0.3/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/playbook.md) | v0.3 执行规则：口径、分支、DoD、停止条件、发布与回滚 |
+| [docs/v0.3/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/checklist.md) | v0.3.0 发布前 38 项验收门 |
 | [docs/adr/0001-dependency-policy.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/adr/0001-dependency-policy.md) | ADR-0001：依赖策略与 MCP SDK 选型 |
 | [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) | 版本变更记录（0.1.0 / 0.2.0） |
 | [docs/spec.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/spec.md) | v0.1 规格说明（历史，回归依据） |
