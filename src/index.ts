@@ -621,13 +621,16 @@ export async function main(
     // V3-1：重试提示需要跨客户端重建（/model）保留，因此控制器在 Client 之外创建。
     const retryStatus = createRetryStatusController();
     const retryMax = readRetryMax(env);
-    // V3-2-2：/cost 的用量聚合在进程内累计（口径「本次运行」；/clear 不清零，避免用户误以为省了钱）。
-    let costTotals: UsageSummary = {
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      estimatedTurns: 0,
-    };
+    // V3-2-3：用量口径改为「本会话累计」——恢复会话时从文件里的 usage 续算，新会话从零开始。
+    let costTotals: UsageSummary =
+      session.kind === "loaded" && session.usage !== undefined
+        ? { ...session.usage }
+        : {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            estimatedTurns: 0,
+          };
     const priceInput = readPricePerMillion(env, "MEWCODE_PRICE_INPUT");
     const priceOutput = readPricePerMillion(env, "MEWCODE_PRICE_OUTPUT");
     // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
@@ -701,7 +704,7 @@ export async function main(
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
       });
-      // V3-2-2：把本轮用量累加进「本次运行」总量；纯中断（无 usage）不计。
+      // V3-2-2：把本轮用量累加进会话总量；纯中断（无 usage）不计。
       const usage = result.usage;
       if (usage !== undefined) {
         costTotals = {
@@ -723,6 +726,8 @@ export async function main(
               summarizedTurns: summaryState.summarizedTurns,
             }
           : {}),
+        // V3-2-3：会话级用量随每轮落盘；恢复会话时 /cost 能接着显示历史累计。
+        usage: costTotals,
       });
       if (!saved.ok) {
         writeError(`警告：会话保存失败：${saved.reason}\n`);
@@ -734,10 +739,12 @@ export async function main(
       return { id: saved.id, title: saved.title };
     };
     // V2-2-4：/clear 清空上下文并开新会话（旧会话文件保留；下一次保存写到新文件）。
+    // V3-2-3：新会话是新账本，用量归零（旧会话累计已写在旧文件里）。
     const startNewSession = (): SessionHeaderInfo => {
       sessionId = createSessionId();
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
+      costTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
       compress = buildCompressor(summaryState, client);
       return { id: sessionId, title: "新会话" };
     };
