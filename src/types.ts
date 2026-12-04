@@ -73,6 +73,20 @@ export interface LlmChatOptions {
   onText?: (delta: string) => void;
 }
 
+/**
+ * 一次 LLM 调用的 token 用量（V3-2-1）。
+ *
+ * 供应商在流末块返回 `usage` 时原样换算；没返回时字段缺省为 undefined，
+ * 由上层决定是否按字符数估算（`estimated` 留给估算结果标记）。
+ */
+export interface Usage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  /** 供应商没给 usage、由客户端按字符数估算时为 true。 */
+  estimated?: boolean;
+}
+
 /** `LlmClient.chat` 的返回值；tool_calls 已完成增量聚合。 */
 export interface LlmChatResult {
   /** 本轮文本（可能为空字符串，例如只返回工具调用）。 */
@@ -81,6 +95,8 @@ export interface LlmChatResult {
   toolCalls: ToolCall[];
   /** 供应商返回的 finish_reason，如 "stop" / "tool_calls" / "length"。 */
   finishReason: string;
+  /** V3-2-1：供应商返回的 token 用量；没返回时整个字段缺省（不是 0）。 */
+  usage?: Usage;
 }
 
 /** LLM 客户端：只负责协议（OpenAI 兼容 chat/completions），不管工具执行。 */

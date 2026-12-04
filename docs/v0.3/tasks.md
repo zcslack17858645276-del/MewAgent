@@ -50,7 +50,7 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V3-2-1 | token 契约与 SSE usage 解析 | 改 `src/types.ts`（`Usage` + `LlmChatResult.usage?`）；改 `src/llm/sse.ts`、`src/llm/openai.ts`（`stream_options.include_usage` + 末块 usage）；`tests/usage-parse.test.ts` | 8 种 SSE 形态解析正确（正常末块、usage 为 null 的中间块、无 usage、usage 分块跨行、`[DONE]` 前无 usage、坏 JSON 跳过）；`usage` 缺失时不抛错；mock client 不返回 usage 时现有测试不破 | 1 天 | V3-1-2 | todo |
+| V3-2-1 | token 契约与 SSE usage 解析 | 改 `src/types.ts`（`Usage` + `LlmChatResult.usage?`）；改 `src/llm/sse.ts`、`src/llm/openai.ts`（`stream_options.include_usage` + 末块 usage）；`tests/usage-parse.test.ts` | 8 种 SSE 形态解析正确（正常末块、usage 为 null 的中间块、无 usage、usage 分块跨行、`[DONE]` 前无 usage、坏 JSON 跳过）；`usage` 缺失时不抛错；mock client 不返回 usage 时现有测试不破 | 1 天 | V3-1-2 | done |
 | V3-2-2 | 成本聚合与 `/cost` | 改 `src/agent/loop.ts`（聚合 → `AgentLoopResult.usage?`）；改 `src/ui/commands.ts`（`/cost` + help）；改 `src/index.ts`；`tests/cost.test.ts` | 每步 usage 累加正确；无 usage 时估算并标 `estimated`；`/cost` 显示输入/输出/累计/估算轮次；配了 `MEWCODE_PRICE_INPUT`+`MEWCODE_PRICE_OUTPUT` 才显示金额；`/cost` 不进消息历史 | 1 天 | V3-2-1 | todo |
 | V3-2-3 | 会话 v3 迁移 | 改 `src/session/store.ts`（`SESSION_VERSION=3` + `usage` 汇总 + v1/v2 迁移留 `.bak`）；`tests/session-v3.test.ts` | v2 会话读入后升 v3、写 `.bak`、`usage` 补空汇总；v1 双跳迁移；损坏/未知版本文件不崩且原因可读；0.2.0 逻辑读 v3 报「不支持的会话版本：3（期望 2）」；索引重建不受影响 | 1 天 | V3-2-2 | todo |
 | V3-2-4 | 压缩中状态与超时配置 | 改 `src/ui/App.tsx`（`compressing` 状态行、Esc、压缩结束系统消息、优先级合并）；改 `src/context/summarize.ts`（`MEWCODE_SUMMARY_TIMEOUT_MS` 夹取）；`tests/compress-state.test.ts` | env 合法值生效、越界夹取到 500/120000、非法值回默认并提示一次；压缩中状态行可见且与重试/MCP 提示不打架；Esc 中断后回到空闲且历史完整；超时走既有回退路径 | 0.5–1 天 | V3-1-1 | todo |
@@ -58,6 +58,13 @@
 | V3-2-6 | `/compact` `/init` `/memory` | 改 `src/ui/commands.ts`（三条命令 + help）；改 `src/index.ts`（命令接线）；`tests/commands-compact.test.ts` | `/compact` 触发压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错；`/init` 生成四节模板 + 3–5 条建议；已存在时不覆盖、只提示路径；`/memory` 显示来源/字符数/截断/开关；三条命令均不进消息历史 | 1 天 | V3-2-4 | todo |
 | V3-2-7 | TUI 打磨（markdown / 折叠 / 主题） | 新增 `src/ui/markdown.ts`、`src/ui/theme.ts`；改 `src/ui/tool-display.ts`（折叠 + `Ctrl+O`）、`src/ui/App.tsx`（resize 监听、主题）；`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 行级渲染 8 例（标题/列表/引用/代码块/行内 code/未知语言/中文/超长行）；>8 行折叠为前 3 行且 `Ctrl+O` 可切换；`MEWCODE_THEME=plain` 输出无 ANSI；`NO_COLOR` 自动 plain；80/120/40 列不崩不叠字（B 级手工） | 1–1.5 天 | V3-2-6 | todo |
 | V3-2-8 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；`/compact` `/init` `/memory` 手工通过；memory 注入在新会话可见；三种宽度 TUI 手工通过；checklist 相关条目预勾 | 0.5–1 天 | V3-2-2, V3-2-3, V3-2-5, V3-2-6, V3-2-7 | todo |
+
+> **V3-2-1 证据（会话 73，2026-12-04）**：
+> - 契约：`src/types.ts` 新增 `Usage{promptTokens, completionTokens, totalTokens, estimated?}` 与 `LlmChatResult.usage?: Usage`（只增可选字段，`AgentEvent`/`LlmChatOptions` 未动）。
+> - 实现：`src/llm/openai.ts` 请求体加 `stream_options: { include_usage: true }`；`readDeltaChunk` 在 `choices` 判空**之前**解析 `parsed.usage`（空 choices 的独立末块才能取到）；`toUsage()` 宽松解析（类型错/负数/缺字段 → `null`，`total_tokens` 缺失用输入+输出补）；结果用条件展开，**缺省时不写 `usage` 键**（避免污染既有 `deepEqual` 与 JSON）。
+> - 测试：新增 `tests/usage-parse.test.ts` 13 例，覆盖验收要求的 8 种流形态 + `toUsage` 边界矩阵 + 请求体断言；13/13 通过。
+> - 回归：`npm run typecheck` exit 0；`npm test` → **543（542 pass + 1 skip + 0 fail）**，530 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-1-{typecheck,test,build}.txt`。
+> - 零新增依赖；`src/llm/sse.ts` 未改（payload 原样交给 `readDeltaChunk`，无需知道 usage）。
 
 ## V3-3 · MCP 远程传输（2.5–3 天）
 
