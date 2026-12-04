@@ -22,7 +22,7 @@
 - 上下文压缩从「整轮丢弃」升级为「摘要优先、丢弃回退」；`AgentLoopOptions` 新增可选 `compress` 注入。
 - 契约只增不改：`CompressResult` 新增 `summary` / `strategy` / `summarizedTurns` / `summaryChars`；`SessionLoadResult` 新增 `id` / `title` / `summary` / `summarizedTurns`；`SessionSaveResult` 新增 `title`。
 - CLI 新增 `--resume` / `--list`，参数冲突给出明确报错与「下一步」。
-- 测试从 330 例增至 499 例（498 pass + 1 skip，37 个文件），覆盖摘要 / 多会话 / Slash / MCP。
+- 测试从 330 例增至 499 例（498 pass + 1 skip，42 个文件），覆盖摘要 / 多会话 / Slash / MCP。
 
 ### Fixed
 

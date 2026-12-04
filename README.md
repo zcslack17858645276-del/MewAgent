@@ -421,7 +421,7 @@ MewAgent/
 │   ├── context/            token 估算 + 摘要压缩（summarize / compress）
 │   ├── mcp/                MCP 配置 / 客户端 / 工具适配 / 运行时装配
 │   └── ui/                 Ink TUI（App、输入框、历史、审批、diff、会话选择器、slash）
-├── tests/                  node:test 单元/集成测试（37 个文件，499 例；含 MCP fixture）
+├── tests/                  node:test 单元/集成测试（42 个文件，499 例；含 MCP fixture）
 ├── docs/                   spec / tasks / testing / checklist / rollback / v0.2
 ├── .github/workflows/ci.yml
 ├── HANDOFF.md              交接文档（阶段状态、决策、会话记录）
@@ -599,7 +599,7 @@ npm run dev -- --mock --print "用 hello 工具向 Ada 问好"
 
 ```bash
 npm run typecheck     # tsc --noEmit（strict）
-npm test              # node:test，37 个测试文件 / 499 个用例（498 pass + 1 skip）
+npm test              # node:test，42 个测试文件 / 499 个用例（498 pass + 1 skip）
 npm run build         # 输出 dist/
 ```
 
