@@ -57,7 +57,7 @@
 | V3-2-5 | 跨会话记忆 `memory.md` | 新增 `src/context/memory.ts`；改 `src/agent/prompt.ts`（注入「## 项目约定」）；改 `src/index.ts`（接线 + 截断提示）；`tests/memory.test.ts` | 无文件→无注入段；项目级存在→注入且含来源；项目级 + 用户级拼接顺序正确；>4096 字符截断并标记 `truncated`；`MEWCODE_MEMORY=0` 完全不注入；`typecheck` 0 错 | 1 天 | V3-0-1 | done |
 | V3-2-6 | `/compact` `/init` `/memory` | 改 `src/ui/commands.ts`（三条命令 + help）；改 `src/index.ts`（命令接线）；`tests/commands-compact.test.ts` | `/compact` 触发压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错；`/init` 生成四节模板 + 3–5 条建议；已存在时不覆盖、只提示路径；`/memory` 显示来源/字符数/截断/开关；三条命令均不进消息历史 | 1 天 | V3-2-4 | done |
 | V3-2-7 | TUI 打磨（markdown / 折叠 / 主题） | 新增 `src/ui/markdown.ts`、`src/ui/theme.ts`；改 `src/ui/tool-display.ts`（折叠 + `Ctrl+O`）、`src/ui/App.tsx`（resize 监听、主题）；`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 行级渲染 8 例（标题/列表/引用/代码块/行内 code/未知语言/中文/超长行）；>8 行折叠为前 3 行且 `Ctrl+O` 可切换；`MEWCODE_THEME=plain` 输出无 ANSI；`NO_COLOR` 自动 plain；80/120/40 列不崩不叠字（B 级手工） | 1–1.5 天 | V3-2-6 | done |
-| V3-2-8 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；`/compact` `/init` `/memory` 手工通过；memory 注入在新会话可见；三种宽度 TUI 手工通过；checklist 相关条目预勾 | 0.5–1 天 | V3-2-2, V3-2-3, V3-2-5, V3-2-6, V3-2-7 | todo |
+| V3-2-8 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；`/compact` `/init` `/memory` 手工通过；memory 注入在新会话可见；三种宽度 TUI 手工通过；checklist 相关条目预勾 | 0.5–1 天 | V3-2-2, V3-2-3, V3-2-5, V3-2-6, V3-2-7 | done |
 
 > **V3-2-1 证据（会话 73，2026-12-04）**：
 > - 契约：`src/types.ts` 新增 `Usage{promptTokens, completionTokens, totalTokens, estimated?}` 与 `LlmChatResult.usage?: Usage`（只增可选字段，`AgentEvent`/`LlmChatOptions` 未动）。
@@ -122,6 +122,15 @@
 > - 测试：新增 `tests/markdown.test.ts` 12 例（标题/列表/引用/代码块高亮/行内 code/未知语言/中文与超长行/plain 无样式/plain 与 default 的文本一致/语言别名/`resolveThemeMode` 优先级/`createTheme`）与 `tests/tool-fold.test.ts` 6 例（≤8 原样、>8 折叠为 3 行 + 提示、展开、末尾换行与空输出、阈值边界 9 行、中文与制表符）。首跑修掉三处 plain 模式仍输出 `false` 样式位的问题（`dim`/`bold`/`inverse` 改回 `undefined`）。
 > - 回归：`npm run typecheck` exit 0；`node --import tsx --test tests/markdown.test.ts tests/tool-fold.test.ts` → 18/18；`npm test` → **627（626 pass + 1 skip + 0 fail）**，609 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-7-{typecheck,ui,full,build}.txt`。
 > - 未覆盖的 B 级：80/120/40 列窄终端手工目测（中文 + 代码块不叠字）、真实工具输出 >8 行时 Ctrl+O 展开/折叠手感、default 与 v0.2 观感对比——留 testing §3 V3-2-7 手工项与 V3-2-8 阶段验收。已知边界：启动向导与会话选择器仍用固定颜色，不参与 plain 主题（它们在主 TUI 之前运行，留 P2 跟进）。
+
+> **V3-2-8 证据（会话 81，2026-12-04）**：
+> - 阶段回归（testing §4「v0.3-s2」）：`npm run typecheck` exit 0、`error TS` 0 处（`spikes/.out/v3-2-8-typecheck.txt`）；`npm test` → **627（626 pass + 1 skip + 0 fail + 0 cancelled）**，26 suites（`v3-2-8-full.txt`）；十个 S2 相关测试文件（retry、retry-status、usage-parse、cost、session-v3、compress-state、memory、commands-compact、markdown、tool-fold）一起跑 → **117 例全过**（`v3-2-8-suite.txt`）；`npm run build` exit 0（`v3-2-8-build.txt`）。
+> - 产物与开发冒烟：`node dist/index.js --mock --print "你好"` 两轮正常、`npm run dev -- --mock --print "读取 README.md"` 工具链路正常（`v3-2-8-smoke.txt`）；`src` 内 `\bany\b` 命中 0；`git diff v0.2.0 -- package.json` 为空（运行时依赖仍 4 个）。
+> - plain 主题真实渲染：`FORCE_COLOR=3` 下用 Ink 渲染 `HistoryItem`（临时脚本 `spikes/.out/plain-render.ts`，gitignore），测到 `plainSgr = 0`、`coloredSgr = 62`，确认 plain 输出不含任何 SGR；顺带修掉状态行硬编码的 `<Text dimColor>`（改为 `dimColor={theme.dim}`）。
+> - 验收记录：新增 `docs/v0.3/acceptance/v0.3-s2.md`（五节：A 级表、S2 能力覆盖表、B 级逐项、费用、风险、结论）；B 级 2.2–2.6（真实 `/cost`、长会话压缩 + Esc、三条命令手工、memory 注入可见、三种宽度 + Ctrl+O）按 v0.3-s1 口径标「⏳ 待用户」，不阻塞 tag。
+> - checklist 预勾：`docs/v0.3/checklist.md` 的 #1–7、#10–12、#15–19、#21–24、#30、#33、#40–44 已填结果与证据（#10、#11、#24、#44 记 `⚠️` 并注明剩余手工项；#8、#9、#13、#14、#20、#25–29、#31、#32、#34–38 留空待后续阶段）。
+> - tag：`v0.3-s2` 已**本地**创建（annotated，指向本阶段合并提交）；gh token 失效（HTTP 401）且用户指示暂不上传，待重新登录后 `git push origin main --tags`。
+> - 结论：S2 全绿达成；v0.2 的 499 例全部保留，v0.3 累计新增 128 例。
 
 ## V3-3 · MCP 远程传输（2.5–3 天）
 

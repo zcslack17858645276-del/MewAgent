@@ -827,7 +827,7 @@ export function App({
         />
       </Box>
 
-      <Text dimColor>{statusLine}</Text>
+      <Text dimColor={theme.dim}>{statusLine}</Text>
     </Box>
   );
 }
