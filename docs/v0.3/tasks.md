@@ -175,7 +175,7 @@
 |---|---|---|---|---|---|---|
 | V3-4-1 | v0.2 遗留收口 | `STATUS.md`（≤100 行）；改 `HANDOFF.md` §1/§6/§8、`AGENTS.md` §0、`CLAUDE.md`、根 `README.md` 索引；`docs/testing.md` HF-2/HF-3 8 条状态回填；npm `0.0.0-stage` 处置记录；旧分支待删清单 | `npm view mewagent versions` 只剩 `0.2.0`（或在 72h 窗口外已 deprecate 并有记录）；`STATUS.md` ≤100 行且索引可达；HF-2/3 8 条状态更新（通过/失败/仍待）；旧分支清单交用户（不自行删除）；demo 手跑一次留日志 | 0.5–1 天 | V3-3-3 | done |
 | V3-4-2 | 发布自动化 | `.github/workflows/release.yml`；`docs/v0.3/playbook.md` §3 发布流程；README「维护者发布」小节 | workflow 语法正确（`gh workflow view` 或 YAML 校验）；trigger = `workflow_dispatch` + `v*` tag；含 typecheck/test/build/pack 校验；`id-token: write` + `npm publish --provenance`；dry-run 到 `npm pack --dry-run` 通过；Trusted Publisher 配置步骤写清（用户一次性操作） | 0.5–1 天 | V3-4-1 | done |
-| V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 44 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥580；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | todo |
+| V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 44 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥580；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | done |
 
 > **V3-4-1 证据（会话 85，2026-12-04）**：
 > - `STATUS.md`：仓库根新增，**61 行**（≤100），含版本/阶段表、tag 表、下一步（V3-4-2 / V3-4-3）、6 条待用户阻塞、9 个文档入口、更新约定；`HANDOFF.md` §1 顶部加「只看 STATUS.md」指针、§6 看板行、§8 文档索引均指向它。
@@ -196,6 +196,14 @@
 > - 本地模拟：`npx tsc -p tsconfig.json` exit 0（`error TS` 0 处）；`npm test` → **665（664 pass + 1 skip + 0 fail）**；`npm run build` exit 0；`npm pack --dry-run` → **111 files / 210.9 kB**，4 个必需文件齐全、无 `src/`/`tests/`（`v3-4-2-pack.txt`）。证据：`spikes/.out/v3-4-2-{typecheck,test,build,pack,yaml}.txt`。
 > - 文档：`docs/v0.3/playbook.md` §3.3 重写为 8 步流程（Trusted Publisher 一次性前置：repo/workflow/environment 留空；应急手工 `npm publish --access public` + OTP）；根 `README.md` 新增「维护者发布（Trusted Publishing）」小节，并把「测试与 CI」的统计从 v0.2 的 42 文件/499 用例更新为 55 文件/665 用例、门禁链接改指 `docs/v0.3/`。
 > - 未覆盖（B 级，需用户）：npmjs.com 上配置 Trusted Publisher 并做一次真实 tag 发布/`workflow_dispatch` 校验（`docs/v0.3/testing.md:237-241`）。
+
+> **V3-4-3 证据（会话 87，2026-12-04）**：
+> - 版本：`package.json` 0.3.0；`package-lock.json` 两个根 `version` 0.3.0（其余依赖版本未动，`git diff` 仅 2 行）；`tests/core.test.ts` 版本断言同步；`src/mcp/client.ts` 默认 `clientVersion` 0.3.0。`dist/index.js --version` → `0.3.0`。
+> - A 级回归：`npx tsc -p tsconfig.json --noEmit` exit 0（`error TS` 0 处）；`npm test` → **665（664 pass + 1 skip + 0 fail），26 suites**；`npm run build` exit 0；`--mock --print "你好"` 与 `"读取 README.md"` 两轮正常。证据 `spikes/.out/v3-4-3-{typecheck,test,build,smoke,pack.json,pack.txt,any,deps}.txt`。
+> - 打包/依赖：`npm pack --dry-run` → **0.3.0 / 111 files / 210.9 kB**（unpacked 813.8 kB），必需 4 文件齐全、无 `src/`/`tests/`；`git diff v0.2.0 -- package.json` 仅 version；`src` 内 `any` 命中 0。体积超规划上限 10.9 kB（sourcemap），已在 checklist #35 标 ⚠️ 待签字。
+> - 文档：`CHANGELOG.md` 新增 `[0.3.0] - 2026-12-04`（Added/Changed/Fixed/Upgrade notes/Known limitations）；新增 `docs/v0.3/acceptance/v0.3.0-release.md`（A 级 8 行 + 44 项逐条 + B 级 8 项待用户，统计 34 ✅ / 6 ⚠️ / 4 ⏳）与 `v0.3.0-final.md`（交付表、量化结果、质量门禁、发布 5 步、回滚、限制）；`docs/v0.3/checklist.md` 44 项全部回填；根 `README.md` 版本/特性/限制/Roadmap/文档索引更新；`STATUS.md` 改为发布候选。
+> - tag：本地 annotated `v0.3.0` 指向发布候选提交（未推送）；`v0.3-s2`/`v0.3-s3` 仍为本机 tag。本地 `main` 领先 origin 13 个提交（v0.2.0 之后共 32 个）。
+> - 未覆盖（需用户，已在 release 记录 §3 列明）：真实 API `/cost` 对照、价格配置、旧会话打开、长会话压缩观感、memory 真实注入、40/80/120 列与 `Ctrl+O`、`git push` + `release.yml` + `npm view` 发布复核。
 
 ## 计划外任务
 

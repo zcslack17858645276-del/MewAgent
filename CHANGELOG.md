@@ -2,6 +2,49 @@
 
 本项目从 0.2.0 起按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 记录；版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-04
+
+主题：**稳定性 + 可观测性 + MCP 远程**——让日常使用更抗抖动、成本可见、能连远端 MCP。
+
+### Added
+
+- **网络错误重试与断流恢复**（V3-1-1，`src/llm/retry.ts`）：5xx / 429 / ECONNRESET 等可重试错误自动退避重试（指数退避 + jitter，429 遵循 `Retry-After`，默认最多 3 次）；**只在收到首个 delta 前重试**，已输出文本不重复；abort 立即退出；`MEWCODE_RETRY_MAX` / `MEWCODE_RETRY_BASE_MS` 可调；状态行显示「第 N 次重试（X 秒后）」。
+- **真实 token 用量与成本统计**（V3-2-1 ~ V3-2-3）：请求带 `stream_options.include_usage`，解析末块 `usage`；供应商不返回或中断时按字符估算并标注 `≈`；`/cost` 显示本会话输入/输出/累计 token、估算轮次与金额（配置 `MEWCODE_PRICE_INPUT` / `MEWCODE_PRICE_OUTPUT` 后）。
+- **会话 v3**：会话文件持久化 `usage` 汇总，`--resume` 后 `/cost` 接着累计；v1/v2 自动迁移并保留 `.bak`。
+- **压缩可见与超时配置**（V3-2-4）：压缩时状态行「正在压缩上下文（Esc 取消）」，结束追加「已压缩 N 轮（≈X token 已释放）」；`MEWCODE_SUMMARY_TIMEOUT_MS` 可调（夹取 500–120000ms，非法值回落默认并提示一次）。
+- **跨会话记忆 `memory.md`**（V3-2-5）：项目级 `<workspace>/.mewcode/memory.md` 与用户级 `~/.mewcode/memory.md` 按序注入 system prompt 的「## 项目约定」；单文件 4096 字符上限，超限截断并提示一次；`MEWCODE_MEMORY=0` 完全关闭。
+- **新 Slash 命令**（V3-2-6）：`/compact`（立即压缩并显示保留轮次）、`/init`（生成四节 `memory.md` 模板 + 3–5 条建议，不覆盖已有文件）、`/memory`（来源、字符数、截断、开关）。
+- **TUI 打磨**（V3-2-7）：行级 Markdown 渲染（标题/列表/引用/代码块/行内 code/粗高亮）、工具输出 >8 行折叠且 `Ctrl+O` 展开最近一条、`MEWCODE_THEME=plain` 与 `NO_COLOR` 去色、终端 resize 自适应。
+- **MCP 远程传输**（V3-3-1 ~ V3-3-3）：server 支持 `url` / `headers` / `timeoutMs`，按 `/sse` 后缀或 `"type":"sse"` 选 SSE、其余走 Streamable HTTP（均用官方 SDK，未加依赖）；连接超时默认 8s、失败重试 1 次、单 server 失败不影响其它 server；`headers` 与 `url` 支持 `${ENV}` 展开（`$$` 转义），缺失变量整份配置报 invalid 且错误不含明文；`/mcp` 列出各 server 的 transport、工具数、失败原因与脱敏后的凭据名。
+- **发布自动化**（V3-4-2）：`.github/workflows/release.yml` 走 npm Trusted Publishing + provenance，`guard` 任务确保只有 `vX.Y.Z` 发布 tag 才发版；README 新增维护者发布说明。
+- **状态入口与清理**（V3-4-1）：新增 `STATUS.md`（当前状态单一入口）、`docs/v0.3/branch-cleanup.md`（待删分支清单）、`demo/log-2026-12-04.txt`。
+
+### Changed
+
+- 会话格式 v2 → v3（增加 `usage` 汇总）；打开旧会话时自动升级并复制 `.bak`，0.2.0 读 v3 会报「不支持的会话版本：3（期望 2）」。
+- `/cost` 口径从「本次运行」改为「本会话」（含恢复前历史）。
+- MCP 配置解析结果内部改为判别联合（多一个 `kind` 字段），**`mcp.json` 的 JSON 形状不变**；远程 server 新增可选 `type` / `timeoutMs`。
+- 测试从 499 例增至 **665 例（664 pass + 1 skip，55 个文件）**。
+
+### Fixed
+
+- 5xx / 429 / 连接重置不再直接终止本轮对话（可重试错误自动重试；不可重试错误仍立即报错并给下一步）。
+- 长会话首次压缩可能 10s+ 且无任何反馈——现在有状态行且可 Esc 取消。
+- 长工具输出挤压屏幕——默认折叠，按需展开。
+
+### Upgrade notes
+
+- 0.2.0 → 0.3.0 无需手工迁移：旧会话首次打开自动升级（留 `.bak`），`.env` 与用户配置兼容。
+- 重试**默认开启**；如需旧行为可设 `MEWCODE_RETRY_MAX=0`。
+- 发布改为 Trusted Publishing：仓库不需要 `NPM_TOKEN`，但需在 npmjs.com 为 `mewagent` 配置 Trusted Publisher（见 README「维护者发布」）。
+
+### Known limitations
+
+- 重试只覆盖「首个 delta 之前」；已经输出部分文本后断流，需要用户重新发送。
+- 供应商不返回 `usage` 或响应中断时，`/cost` 的数字是估算值（带 `≈`）。
+- 远程 MCP 暂不支持 OAuth / 企业代理认证；凭据请用 `${ENV}` 引用，避免写进配置文件。
+- 仍以 Windows + Windows Terminal 为主要验收环境；macOS/Linux 主要保证 CI 单测。
+
 ## [0.2.0] - 2026-12-04
 
 首个 npm 发布版本。主题：**精简版 + MCP**（不做多模型协同）。

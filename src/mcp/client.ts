@@ -223,7 +223,7 @@ async function connectServer(
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const transport = createServerTransport(config, options);
     const client = new Client(
-      { name: options.clientName ?? "mewagent", version: options.clientVersion ?? "0.2.0" },
+      { name: options.clientName ?? "mewagent", version: options.clientVersion ?? "0.3.0" },
       { capabilities: {} },
     );
     try {
