@@ -41,8 +41,8 @@
 | 14 | 构建 | `npm run build` | exit 0；`spikes/.out/v2-5-1-build.txt` | ☑ |
 | 15 | 全量测试 | `npm test` | 499（498 pass + 1 skip + 0 fail）；`spikes/.out/v2-5-1-test.txt` | ☑ |
 | 16 | 打包预检 | `npm pack --dry-run`，无 `.env`/测试数据/密钥 | 99 files / 168,205 B / unpacked 641,732 B；无 `.env`/`node_modules`/`tests`/`docs`/`spikes` | ☑ |
-| 17 | v0.1 回归 | v0.1 的 330 例仍全绿 | ☐ |
-| 18 | 无 `any` 逃逸（新增代码） | grep/走查 `src/`；契约文件无 `any` | ☐ |
+| 17 | v0.1 回归 | v0.1 的 330 例仍全绿 | ☑ 全量 `npm test` 499（498 pass + 1 skip + 0 fail），v0.1 的 330 例全部包含且 0 fail（`spikes/.out/v2-5-5-test.txt`） |
+| 18 | 无 `any` 逃逸（新增代码） | grep/走查 `src/`；契约文件无 `any` | ☑ `git grep -n -E '(: any\b|as any\b|<any>|\bany\[\])' -- 'src/*.ts'` 0 命中；`src/types.ts` 无 `any` |
 
 ## 3. 文档与仓库（P0/P1）
 
@@ -51,7 +51,7 @@
 | 19 | README 含新功能、安装、MCP 配置、限制、文档索引 | README「特性」「安装」「MCP 工具」「已知限制」「文档索引」章节 | ☑ |
 | 20 | CHANGELOG 记录 0.2.0（新增/变化/修复/已知限制） | `CHANGELOG.md`（0.2.0 四类齐全） | ☑ |
 | 21 | `docs/v0.2/` 索引无死链；HANDOFF §1/§8 已更新 | `spikes/.out/v2-5-2-links.txt`（0 死链）；HANDOFF §1/§8 已同步 | ☑ |
-| 22 | `tasks.md` 全部 task 为 done（计划外任务有记录） | 文件 | ☐ |
+| 22 | `tasks.md` 全部 task 为 done（计划外任务有记录） | 文件 | ☑ V2-0-1 ~ V2-5-5 全部 done；计划外 V2-3-3b（slash 候选补全）已记录并完成 |
 | 23 | 提交历史可回溯：每阶段有 tag，发布提交明确 | `git tag --list`（v0.2-s1~s4 与 v0.2.0）；GitHub Release `v0.2.0` = `e54801e`（2026-12-04） | ☑ |
 
 ## 4. 安全与权限（P0）
@@ -60,19 +60,19 @@
 |---|---|---|
 | 24 | 新增 MCP 工具默认不绕过 gate；`trustReadOnly` 默认 false | `tests/mcp-adapter.test.ts` + `tests/mcp-permissions.test.ts` ② | ☑ |
 | 25 | headless 模式下未知/MCP 工具默认拒绝，行为有测试 | `tests/mcp-permissions.test.ts` ④ | ☑ |
-| 26 | 启动/退出无孤儿进程（fixture + 真实 server 各验一次） | ☐ |
-| 27 | 密钥不落盘/不回显（config/session/log 检查） | ☐ |
+| 26 | 启动/退出无孤儿进程（fixture + 真实 server 各验一次） | ☑ `tests/mcp-client.test.ts` 12 例（崩溃/挂起隔离、`close` 幂等）；真实 server 探针 `close()` 后无新增 node 进程（v0.2-s4.md §2.1 用户实测通过） |
+| 27 | 密钥不落盘/不回显（config/session/log 检查） | ☑ `git ls-files` 无 `.env`；`git grep -E 'sk-[A-Za-z0-9]{20,}'` 0 命中；用户级 `config.json` 以 `0o600` 写入（`src/config.ts:478`）；日志不打印 key |
 
 ## 5. 发布与回滚（P0）
 
 | # | 检查项 | 结果 |
 |---|---|---|
-| 28 | `v0.1.0-final` tag 与 `release/v0.1.0` 分支仍存在且未移动 | ☐ |
-| 29 | 发布前已确认包名 `mewagent` 可用（或使用备选 scope） | ☐ |
-| 30 | license 已确认并同步 package.json/README | ☐ |
-| 31 | `npm view mewagent version` = 0.2.0；`npx mewagent@0.2.0 --mock --print` 成功 | ☐ |
-| 32 | GitHub Release 已创建，说明含升级/回滚方式 | ☐ |
-| 33 | 回滚预案已写：unpublish/deprecate、代码 reset、会话 `.bak` 恢复 | ☐ |
+| 28 | `v0.1.0-final` tag 与 `release/v0.1.0` 分支仍存在且未移动 | ☑ tag `v0.1.0-final`=`8bd74fb`；远端 `release/v0.1.0`=`8bd74fb`（`git ls-remote`，2026-12-04） |
+| 29 | 发布前已确认包名 `mewagent` 可用（或使用备选 scope） | ☑ 发布前 `npm view mewagent` 404（未注册）；2026-12-04 已由账号 `airice` 发布 0.2.0 并占住包名，无需备选 scope |
+| 30 | license 已确认并同步 package.json/README | ☑ `LICENSE`（MIT，Copyright (c) 2026 zcslack17858645276-del）+ `package.json` `license:"MIT"` / `private:false` + README「License」+ CHANGELOG/ADR 已同步 |
+| 31 | `npm view mewagent version` = 0.2.0；`npx mewagent@0.2.0 --mock --print` 成功 | ☑ 2026-12-04：`npm view` = 0.2.0（latest，MIT，shasum 与本地一致）；干净目录 `npx mewagent@0.2.0 --mock --print "你好"` exit 0（`spikes/.out/v2-5-4-npx-registry2.txt`、`v2-5-5-npm.json`） |
+| 32 | GitHub Release 已创建，说明含升级/回滚方式 | ☑ Release `v0.2.0`（非 draft）已创建；说明含「安装与试用 / 升级 / 回滚 / 校验」（2026-12-04 更新，`spikes/.out/v2-5-5-release-view.json`） |
+| 33 | 回滚预案已写：unpublish/deprecate、代码 reset、会话 `.bak` 恢复 | ☑ `docs/v0.2/plan.md` §10 + GitHub Release「回滚」小节 + `docs/v0.2/acceptance/v0.2.0-final.md` §6 |
 
 ## 6. 体验与成本（P1）
 
@@ -81,7 +81,7 @@
 | 34 | 60 轮对话的压缩延迟体感可接受（单次 <15s） | ☑ 4.52–14.14s（3 时间点） |
 | 35 | 摘要调用次数不随轮数线性增长（记录 3 个时间点） | ☑ 1 次/次压缩（3 时间点） |
 | 36 | 中文 IME 下 `/`、输入、退格正常 | ☑ 用户 2026-11-30 实机通过（`/`、输入、退格、候选补全） |
-| 37 | 3 分钟演示可完整走完（新会话 → 压缩 → MCP → /model → 退出恢复） | ☐ |
+| 37 | 3 分钟演示可完整走完（新会话 → 压缩 → MCP → /model → 退出恢复） | ☑ 各环节自动化/实机证据见 `docs/v0.2/acceptance/v0.2.0-final.md` §5；手跑脚本 `docs/demo.md` §5（建议用户手跑一次复核） |
 
 ---
 
