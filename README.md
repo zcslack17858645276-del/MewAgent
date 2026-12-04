@@ -336,6 +336,11 @@ mewagent --setup                                 # 重新配置 API 地址/模�
 | `/clear` | 清空上下文并开启新会话（旧会话文件保留） |
 | `/model` | 查看当前模型 |
 | `/model <name>` | 只切换本次运行的模型，不修改用户配置文件；下一条请求生效 |
+| `/cost` | 本会话累计 token 用量与估算金额（真实 usage 优先，缺失时按字符估算并标 `≈`） |
+| `/compact` | 手动压缩早期对话（摘要后保留最近 2 轮原文） |
+| `/init` | 生成项目级 `.mewcode/memory.md` 模板（已存在不覆盖） |
+| `/memory` | 查看 memory.md 的来源、字符数与截断/开关状态 |
+| `/mcp` | 查看 MCP server 状态：传输方式、工具数/工具名、失败原因（headers 只显示变量名） |
 
 ## 架构
 
@@ -464,24 +469,26 @@ MewAgent 支持通过 [Model Context Protocol](https://modelcontextprotocol.io/)
     },
     "remote-tools": {
       "url": "https://mcp.example.com/mcp",
-      "headers": { "Authorization": "Bearer <token>" },
+      "headers": { "Authorization": "Bearer ${MCP_TOKEN}" },
       "timeoutMs": 8000
     }
   }
 }
 ```
 
-- 模板里同时保留了 stdio 与远程两个示例 server：实际使用时删掉不需要的那个（留着会尝试连接、失败只在状态行提示，不影响本地工具）。
+- 模板里同时保留了 stdio 与远程示例 server：实际使用时删掉不需要的（留着会尝试连接、失败只在状态行提示，不影响本地工具）。
 - **stdio server**：`command` 必填，`args` / `env` / `trustReadOnly` 可选。
 - **远程 server（v0.3）**：`url` 必填，`headers` / `timeoutMs` / `type` / `trustReadOnly` 可选。`command` 与 `url` 只能二选一，同现或都不写都会在加载时报错。
   - 传输方式：URL 以 `/sse` 结尾 → SSE（旧式端点）；其余 http/https → Streamable HTTP；也可用 `"type": "sse"` / `"type": "http"` 显式指定。
   - 超时：stdio 连接 5s、调用 60s；远程连接默认 8s（`timeoutMs` 可覆盖，上限 600000），调用仍 60s；远程连接失败会自动重试一次。
-  - `headers` 里可以放鉴权头；**不要把长期密钥提交进仓库**（`.mewcode/` 已被 `.gitignore` 忽略）。
+  - `headers` / `url` 的值支持 `${ENV}` 展开（如 `"Authorization": "Bearer ${MCP_TOKEN}"`）：真实密钥放环境变量，不落文件；`$$` 转义为字面 `$`。**任一变缺失会让整份 `mcp.json` 失效并指出变量名**（避免半可用状态掩盖配置错误）；不需要 MCP 时可 `MEWCODE_MCP=0` 整体关闭。
+  - `headers` 不会被打印：`/mcp` 只显示 `Authorization=${MCP_TOKEN}` 或 `***`，错误信息里也只出现变量名。
 - **Windows 注意**：stdio 子进程不经过 shell，启动 `npx` 需要写成 `"command": "cmd", "args": ["/c", "npx", ...]`（macOS/Linux 直接写 `"command": "npx"`）。
 - 工具命名 `mcp__<server>__<tool>`；启动时在 TUI header / headless stderr 打印 `MCP：N 个 server / M 个工具`；坏配置或连接失败只降级提示，不影响本地 6 个工具。
+- TUI 里输入 **`/mcp`** 可随时查看每个 server 的名称、传输方式（stdio / SSE / HTTP）、工具数/工具名与失败原因；关闭时显示恢复方式。
 - **权限**：MCP 工具默认 `readOnly: false`，调用会走审批；`--print` headless 会直接拒绝。只有显式 `"trustReadOnly": true` 的 server 且工具带 `readOnlyHint` 时才自动放行（默认关闭）。
 - **安全警告**：stdio server 是**在你本机执行的任意命令**，只配置你信任的 server；远程 server 只会收到你配置里指定的请求，但同样要确认地址可信。MewAgent 不会自动安装 server，也不会读取除 `.mewcode/mcp.json` 以外的配置。
-- 关闭：设置环境变量 `MEWCODE_MCP=0`。
+- 关闭：设置环境变量 `MEWCODE_MCP=0`（只是开关，不能用来指定配置文件路径；配置位置固定为工作区 `.mewcode/mcp.json`）。
 
 ## 加工具教程
 

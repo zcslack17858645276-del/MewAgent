@@ -293,12 +293,12 @@ describe("/memory（V3-2-6）", () => {
 });
 
 describe("命令表与 help（V3-2-6）", () => {
-  it("七条命令按 help 顺序出现，候选与 help 一致", () => {
+  it("命令按 help 顺序出现，候选与 help 一致", () => {
     assert.deepEqual(
       [...SLASH_COMMAND_NAMES],
-      ["help", "clear", "model", "cost", "compact", "init", "memory"],
+      ["help", "clear", "model", "cost", "compact", "init", "memory", "mcp"],
     );
-    for (const name of ["compact", "init", "memory"]) {
+    for (const name of ["compact", "init", "memory", "mcp"]) {
       assert.ok(SLASH_HELP_TEXT.includes(`/${name}`), `help 缺少 /${name}`);
       assert.ok(
         SLASH_SUGGESTIONS.some((suggestion) => suggestion.name === name),

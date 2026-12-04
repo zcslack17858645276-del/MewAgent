@@ -216,10 +216,10 @@ describe("帮助文本", () => {
     assert.ok(SLASH_HELP_TEXT.includes("Shift+Enter"));
   });
 
-  it("命令名为七条且顺序稳定（V3-2-6 扩到 /compact /init /memory）", () => {
+  it("命令名为八条且顺序稳定（V3-3-3 扩到 /mcp）", () => {
     assert.deepEqual(
       [...SLASH_COMMAND_NAMES],
-      ["help", "clear", "model", "cost", "compact", "init", "memory"],
+      ["help", "clear", "model", "cost", "compact", "init", "memory", "mcp"],
     );
   });
 });
@@ -550,7 +550,7 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     assert.deepEqual(getSlashSuggestions("/help\nx"), []);
     assert.deepEqual(
       getSlashSuggestions("/").map((suggestion) => suggestion.name),
-      ["help", "clear", "model", "cost", "compact", "init", "memory"],
+      ["help", "clear", "model", "cost", "compact", "init", "memory", "mcp"],
     );
     assert.deepEqual(
       getSlashSuggestions("/h").map((suggestion) => suggestion.name),
@@ -566,7 +566,7 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     );
     assert.deepEqual(
       getSlashSuggestions("/m").map((suggestion) => suggestion.name),
-      ["model", "memory"],
+      ["model", "memory", "mcp"],
     );
   });
 

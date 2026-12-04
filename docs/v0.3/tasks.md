@@ -138,7 +138,7 @@
 |---|---|---|---|---|---|---|
 | V3-3-1 | 远程配置与 transport | 改 `src/mcp/config.ts`（`url`/`headers`/`timeoutMs` + 二选一校验）；改 `src/mcp/client.ts`（`SSEClientTransport`/`StreamableHTTPClientTransport` 选择 + 8s 连接超时 + 1 次重连 + 失败隔离）；`tests/mcp-config.test.ts` | 6 个配置用例（仅 command、仅 url、两者都有、都没有、非法协议、headers 非字符串）文案清晰；`/sse` 后缀与 `type:"sse"` 走 SSE，其余走 Streamable HTTP；连接失败只影响该 server；旧 stdio 配置行为不变 | 1 天 | V3-0-2 | done |
 | V3-3-2 | 远程端到端与失败隔离 | 完善 `tests/fixtures/mcp-http-server.mjs`；`tests/mcp-remote.test.ts`；`docs/v0.3/acceptance/v0.3-s3.md` 初稿 | 假 server 下握手 → `listTools` → `callTool` 全链路通过（SSE 与 Streamable HTTP 各一组）；401、慢响应（>8s）、断流三例只让该 server 不可用且 `/mcp` 原因可读；其余 server 与启动不受影响；进程无句柄泄漏 | 1 天 | V3-3-1 | done |
-| V3-3-3 | 安全收口、文档与 tag | 改 `src/mcp/config.ts`（`${ENV}` 解析与缺失报错）、`src/ui/commands.ts`（`/mcp` 脱敏）；`mcp.example.json`、根 `README.md` MCP 小节；tag `v0.3-s3` | token 不出现在日志/错误/`/mcp` 输出（grep 断言）；变量缺失时错误只含变量名；`trustReadOnly` 默认 false 且远程工具走同一权限闸；`MEWCODE_MCP=0` 完全禁用；一个真实远端 B 级通过 | 1 天 | V3-3-2 | todo |
+| V3-3-3 | 安全收口、文档与 tag | 改 `src/mcp/config.ts`（`${ENV}` 解析与缺失报错）、`src/mcp/runtime.ts`（transport/工具名/脱敏摘要）、`src/ui/commands.ts`（`/mcp` + 脱敏渲染）、`src/index.ts`（快照接线）；`mcp.example.json`、根 `README.md` MCP 小节；tag `v0.3-s3` | token 不出现在日志/错误/`/mcp` 输出（grep 断言）；变量缺失时错误只含变量名；`trustReadOnly` 默认 false 且远程工具走同一权限闸；`MEWCODE_MCP=0` 完全禁用；一个真实远端 B 级通过 | 1 天 | V3-3-2 | done |
 
 > **V3-3-1 证据（会话 82，2026-12-04）**：
 > - 配置解析：`src/mcp/config.ts` 的 `McpServerConfig` 改为判别联合——`{ kind: "stdio", command, args, env, trustReadOnly? }` 或 `{ kind: "remote", url, headers, timeoutMs?, transport?, trustReadOnly? }`；`parseServer` 校验 `command`/`url` 二选一、`http(s)` 协议（拒绝 `ftp://`）、`headers` 值必须字符串、`timeoutMs` 1–600000 整数、`type` 只允许 `"sse"`/`"http"`、远程不接受 `args`/`env`、stdio 不接受 `type`，错误信息均带 `servers.<名>.字段` 前缀。
@@ -158,6 +158,16 @@
 > - 文档：新增 `docs/v0.3/acceptance/v0.3-s3.md` **草案**（A 级全绿 7 条、B 级 6 条全部 `⏳ 待用户`、已知风险 4 条、结论「tag 待 V3-3-3」）。
 > - 未覆盖：`/mcp` 在 TUI 里的实际展示（B 级，待用户按草案 §2 执行）；真实远端 B 级（留给 V3-3-3 收口）。
 > - 坑：`connectMcpServers` 入参是 `{ servers: {...} }` 而非 server 映射本身；测试助手需包一层，否则报 `Cannot convert undefined or null to object`。
+
+> **V3-3-3 证据（会话 84，2026-12-04）**：
+> - `src/mcp/config.ts`：`expandEnvPlaceholders`（`${VAR}` 展开、`$$` 转义）、`maskHeaderValue`（整值 `${VAR}` 保留变量名，其余 `***`）；`loadMcpConfig` 在解析成功后展开远程 `url` 与 `headers`，缺失变量 → `invalid`，错误只含 `servers.<名>.headers.<头>：环境变量 <NAME> 未设置`；展开前把脱敏摘要写入 `headerMasks`；stdio 的 `env`/`args` 不展开。`src/mcp/runtime.ts`：状态增 `transport`/`toolNames`/`headerMasks`，运行时增 `configPath`。
+> - `src/ui/commands.ts`：新增 `/mcp`（命令名第八条）与 `McpSnapshot`/`formatMcpReport`（disabled/missing/invalid/empty/loaded 五种状态、`[stdio/SSE/HTTP]` 标签、失败原因、`凭据：…（值不显示）`）；`SlashContext.mcp` 未接线时给提示。`src/index.ts`：`buildMcpSnapshot` 从 runtime 组装并注入 slash 上下文。
+> - 测试：`tests/mcp-config.test.ts` +6 例（展开、缺失变量不泄露、`headerMasks`、`$$`、stdio 不展开、mask 函数）；新增 `tests/commands-mcp.test.ts` 10 例；既有命令表/候选断言同步到八条。
+> - 回归：typecheck exit 0（`error TS` 0）；`npm test` → **665（664 pass + 1 skip + 0 fail）**，26 suites；`npm run build` exit 0；受影响 8 个文件 156/156。证据 `spikes/.out/v3-3-3-{typecheck,config,cmd-mcp,suite-2,full-1,build}.txt`。
+> - dist 冒烟：`node spikes/.out/v3-3-3-smoke.mjs` → live 远程 `[HTTP] 2 个工具：echo、add`、dead server 单独失败、`secret_in_report=false`（token 未进 `/mcp` 文本）。证据 `spikes/.out/v3-3-3-smoke.txt`。
+> - 文档：`docs/v0.3/acceptance/v0.3-s3.md` 由草案改为最终记录（A 级 8 行 + 能力 13 条、B 级 7 条含 `/mcp` 与 `${ENV}`）；`docs/v0.3/testing.md` 修正 `MEWCODE_MCP=<配置文件>` 的错误写法、补 V3-3-3 A 级行、测试文件登记改 `tests/commands-mcp.test.ts`；根 `README.md` MCP 小节与 Slash 命令表更新；`mcp.example.json` 改用 `${MCP_TOKEN}`/`${MCP_API_KEY}`。
+> - tag：本地 `v0.3-s3` 打在阶段合并提交上（未推送，gh token 401 待用户重登后补）。
+> - 未覆盖：B 级 7 条全部 `⏳ 待用户`（真实远端、TUI 内 `/mcp` 展示、故障隔离手工复跑）。
 
 ## V3-4 · 收口与发布（2.5–3 天）
 

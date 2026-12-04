@@ -16,6 +16,7 @@ export const SLASH_COMMAND_NAMES = [
   "compact",
   "init",
   "memory",
+  "mcp",
 ] as const;
 
 export type SlashCommandName = (typeof SLASH_COMMAND_NAMES)[number];
@@ -29,6 +30,7 @@ export type SlashCommand =
   | { readonly kind: "compact"; readonly args: readonly string[] }
   | { readonly kind: "init"; readonly args: readonly string[] }
   | { readonly kind: "memory"; readonly args: readonly string[] }
+  | { readonly kind: "mcp"; readonly args: readonly string[] }
   | {
       readonly kind: "unknown";
       readonly raw: string;
@@ -46,6 +48,7 @@ export const SLASH_HELP_TEXT = [
   "  /compact         手动压缩早期对话（摘要后保留最近 2 轮原文）",
   "  /init            生成项目级 memory.md 模板（已存在不覆盖）",
   "  /memory          查看 memory.md 的来源、字符数与截断/开关状态",
+  "  /mcp             查看 MCP server 状态（传输方式、工具、失败原因；headers 只显示变量名）",
   "",
   "快捷键：",
   "  Esc              空闲时清空输入；生成中中断当前回答",
@@ -102,6 +105,8 @@ export function parseSlash(input: string): SlashCommand | undefined {
       return { kind: "init", args };
     case "memory":
       return { kind: "memory", args };
+    case "mcp":
+      return { kind: "mcp", args };
   }
 }
 
@@ -164,6 +169,8 @@ export interface SlashContext {
   readonly initMemory?: (() => InitMemoryResult) | undefined;
   /** `/compact`：强制压缩一次早期对话（V3-2-6，需要调用方拿到压缩器）。 */
   readonly compact?: ((messages: readonly Message[]) => Promise<CompactRunResult | undefined>) | undefined;
+  /** `/mcp`：当前 MCP 运行时状态（V3-3-3）；未接线时命令给出提示而不是崩。 */
+  readonly mcp?: (() => McpSnapshot) | undefined;
 }
 
 /**
@@ -317,6 +324,91 @@ export function formatInitReport(result: InitMemoryResult): string {
 }
 
 /**
+ * `/mcp` 的状态快照（V3-3-3，由 index.ts 从 `McpRuntime` 组装）。
+ *
+ * 这里只收展示所需字段：headers 永远只带脱敏摘要（变量名或 `***`），
+ * 真实值不进入 UI 层，避免任何途径把它们写进历史区或日志。
+ */
+export interface McpServerSummary {
+  readonly name: string;
+  readonly transport: "stdio" | "sse" | "http";
+  readonly status: "connected" | "failed";
+  readonly toolCount: number;
+  readonly toolNames?: readonly string[];
+  readonly error?: string;
+  readonly headerMasks?: readonly string[];
+}
+
+export interface McpSnapshot {
+  readonly kind: "disabled" | "missing" | "invalid" | "empty" | "loaded";
+  readonly configPath: string;
+  readonly notice?: string | undefined;
+  readonly servers: readonly McpServerSummary[];
+}
+
+const MCP_TRANSPORT_LABELS = { stdio: "stdio", sse: "SSE", http: "HTTP" } as const;
+
+/** 渲染 `/mcp` 文本：五种运行时状态都给出「下一步」，失败原因保持单行。 */
+export function formatMcpReport(snapshot: McpSnapshot): string {
+  const head = `配置文件：${snapshot.configPath}`;
+  switch (snapshot.kind) {
+    case "disabled":
+      return [
+        "MCP：已关闭（MEWCODE_MCP=0）。",
+        head,
+        "删除 MEWCODE_MCP 或设为 1 即可恢复；关闭时不会读取配置，也不会启动任何子进程。",
+      ].join("\n");
+    case "missing":
+      return [
+        "MCP：未配置（没有找到 mcp.json）。",
+        head,
+        "下一步：复制仓库里的 mcp.example.json 为 .mewcode/mcp.json，再按需启用 stdio（command）或远程（url）。",
+      ].join("\n");
+    case "invalid":
+      return [
+        "MCP：配置无效，已跳过 MCP（本地工具不受影响）。",
+        head,
+        `原因：${snapshot.notice ?? "配置解析失败"}`,
+      ].join("\n");
+    case "empty":
+      return [
+        "MCP：已配置但没有 server。",
+        head,
+        "下一步：在 servers 里至少添加一个 stdio（command）或远程（url）配置。",
+      ].join("\n");
+    case "loaded": {
+      const connected = snapshot.servers.filter((server) => server.status === "connected");
+      const toolCount = connected.reduce((total, server) => total + server.toolCount, 0);
+      const lines = [
+        connected.length === 0
+          ? "MCP：没有可用的 server（全部连接失败）；本地工具不受影响。"
+          : `MCP：${connected.length} 个 server 已连接 / ${toolCount} 个工具`,
+        head,
+      ];
+      for (const server of snapshot.servers) {
+        const label = MCP_TRANSPORT_LABELS[server.transport];
+        if (server.status === "failed") {
+          const reason = server.error === undefined ? "未知原因" : server.error;
+          lines.push(`- ${server.name} [${label}] 失败：${reason}`);
+          continue;
+        }
+        const names = server.toolNames ?? [];
+        const detail = names.length === 0 ? "0 个工具" : `${server.toolCount} 个工具：${names.join("、")}`;
+        lines.push(`- ${server.name} [${label}] ${detail}`);
+      }
+      for (const server of snapshot.servers) {
+        if (server.headerMasks === undefined || server.headerMasks.length === 0) {
+          continue;
+        }
+        lines.push(`  ${server.name} 凭据：${server.headerMasks.join("、")}（值不显示）`);
+      }
+      lines.push("提示：远程 server 的 headers 支持 ${VAR} 展开，缺失变量会让配置整体失效并指出变量名。");
+      return lines.join("\n");
+    }
+  }
+}
+
+/**
  * 执行一条已解析的 slash 命令；不会产生任何 LLM 调用（`/compact` 只调用压缩器）。
  *
  * 带 `messages` 时 `/compact` 可能返回 Promise（异步压缩）；不带 `messages` 时全部同步返回，
@@ -415,10 +507,21 @@ export function executeSlash(
       return MESSAGE(formatMemoryReport(memory()));
     }
 
+    case "mcp": {
+      if (command.args.length > 0) {
+        return MESSAGE("用法：/mcp（不带参数：查看当前 MCP server 状态与失败原因）");
+      }
+      const mcp = context.mcp;
+      if (mcp === undefined) {
+        return MESSAGE("当前环境不支持 /mcp：未接入 MCP 运行时（仅 TUI 会话可用）。");
+      }
+      return MESSAGE(formatMcpReport(mcp()));
+    }
+
     case "unknown": {
       const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
       return MESSAGE(
-        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory）。`,
+        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory /mcp）。`,
       );
     }
   }
@@ -493,7 +596,7 @@ export function createSlashContext(
   controller: SlashModelController,
   clearSession: () => SlashSessionSummary,
   cost: () => CostSnapshot,
-  extras: Pick<SlashContext, "memory" | "initMemory" | "compact"> = {},
+  extras: Pick<SlashContext, "memory" | "initMemory" | "compact" | "mcp"> = {},
 ): SlashContext {
   return {
     get currentModel() {
@@ -505,6 +608,7 @@ export function createSlashContext(
     memory: extras.memory,
     initMemory: extras.initMemory,
     compact: extras.compact,
+    mcp: extras.mcp,
   };
 }
 
@@ -530,6 +634,7 @@ export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
   { name: "compact", usage: "/compact", description: "手动压缩早期对话（保留最近 2 轮原文）" },
   { name: "init", usage: "/init", description: "生成项目级 memory.md 模板（已存在不覆盖）" },
   { name: "memory", usage: "/memory", description: "查看 memory.md 的来源、字符数与开关状态" },
+  { name: "mcp", usage: "/mcp", description: "查看 MCP server 状态、传输方式与失败原因" },
 ];
 
 /**

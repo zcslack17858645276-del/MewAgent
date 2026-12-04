@@ -199,7 +199,7 @@ npm run dev -- --print "用一句话介绍这个项目"
 
 | 级别 | 步骤 | 预期 |
 |---|---|---|
-| P0 A | 起假 server（Streamable HTTP），`MEWCODE_MCP=<临时配置文件>` 跑 `npm run dev -- --mock` | 启动后 `/mcp` 列出该 server 的工具，来源标 `remote` |
+| P0 A | 起假 server（Streamable HTTP），把打印的地址写进工作区 `.mewcode/mcp.json` 的 `url`，再跑 `npm run dev` | 启动后 `/mcp` 列出该 server 的工具，传输标 `HTTP` |
 | P0 A | 假 server 下调用一个远程工具 | `tool_start`/`tool_end` 正常，结果回到对话 |
 | P0 A | SSE 模式再跑一组 | 同上，握手走 `/sse` |
 | P0 A | `--fault=401` / `slow` / `abort` 三例 | 只有该 server 的工具不可用，`/mcp` 显示原因；其余 server 与交互不受影响 |
@@ -211,11 +211,13 @@ npm run dev -- --print "用一句话介绍这个项目"
 | 级别 | 步骤 | 预期 |
 |---|---|---|
 | P0 A | `Select-String -Path src\**\*.ts -Pattern "Bearer\|Authorization"` 抽查日志路径 | 无明文 token 拼接；错误信息只出现变量名 |
-| P0 A | `tests/mcp-redact.test.ts`（或并入 config 测试） | 注入 `headers: {Authorization: "Bearer ${T}"}`，`T=secret`；断言 `secret` 不出现在任何输出、错误、`/mcp` 文本中 |
-| P0 A | 变量缺失用例 | 报错形如 `mcp.json: server "x" 缺少环境变量 T`，不含其它 header 值 |
+| P0 A | `node --import tsx --test tests/mcp-config.test.ts` 的 V3-3-3 用例 | 注入 `headers: {Authorization: "Bearer ${T}"}`、`T=secret`；断言 `secret` 不出现在错误与 `/mcp` 文本中；`headerMasks` 只含变量名或 `***` |
+| P0 A | `node --import tsx --test tests/commands-mcp.test.ts` | `/mcp` 文本覆盖 disabled/missing/invalid/empty/loaded 五种状态，失败原因与 transport 标签正确 |
+| P0 A | 变量缺失用例 | 报错形如 `servers.<名>.headers.Authorization：环境变量 T 未设置`，不含其它 header 值 |
 | P0 A | `trustReadOnly` 缺省 | 远程写工具触发审批（与本地一致） |
-| P0 A | `MEWCODE_MCP=0` | 启动不连任何 server，`/mcp` 显示已禁用 |
-| P0 B | 根 README MCP 小节、`mcp.example.json` | 示例可直接用（把 url 换成真实值）；说明远程需自担认证风险 |
+| P0 A | `MEWCODE_MCP=0` | 启动不连任何 server，`/mcp` 显示已关闭并给出恢复方式 |
+| P0 B | 根 README MCP 小节、`mcp.example.json` | 示例可直接用（把 url 换成真实值、`${VAR}` 换成自己的变量名）；说明远程需自担认证风险 |
+| P0 B | 一个真实远端 MCP（自备 url + token） | `/mcp` 能看到 `N 个 server 已连接 / M 个工具`，`listTools` + 一次 `callTool` 成功 |
 
 ### V3-4-1 v0.2 遗留收口
 
@@ -255,7 +257,7 @@ npm run dev -- --print "用一句话介绍这个项目"
 |---|---|---|
 | `v0.3-s1`（重试） | `npm run typecheck`、`npm test`、`tests/retry.test.ts` | 断网重试观感、真实 429 一次 |
 | `v0.3-s2`（token/成本/压缩/记忆/命令/TUI） | 同上 + `tests/usage-parse.test.ts`、`tests/cost.test.ts`、`tests/session-v3.test.ts`、`tests/compress-state.test.ts`、`tests/memory.test.ts`、`tests/commands-compact.test.ts`、`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 真实一轮 `/cost`、长会话触发压缩 + Esc、`/compact` `/init` `/memory` 手工过、memory 注入可见、三种宽度 TUI + `Ctrl+O` |
-| `v0.3-s3`（MCP 远程） | 同上 + `tests/mcp-config.test.ts`、`tests/mcp-remote.test.ts`、redact 断言、旧 stdio 回归 | 一个真实远端 `listTools`+`callTool` |
+| `v0.3-s3`（MCP 远程） | 同上 + `tests/mcp-config.test.ts`、`tests/mcp-remote.test.ts`、`tests/commands-mcp.test.ts`、旧 stdio 回归 | 一个真实远端 `listTools`+`callTool` |
 | `v0.3.0`（发布） | 全部 + v0.1 330 / v0.2 499 回归 + `npm pack --dry-run` | checklist §1–§7 全跑、发布后 24h |
 
 回归判定：任一 A 级失败即阻塞打 tag；B 级「⏳ 待用户」不阻塞开发，但阻塞 `v0.3.0` 发布（checklist 会卡）。
@@ -364,7 +366,7 @@ $env:MEWCODE_MCP="1"; npm run dev
 | V3-2-5 | `tests/memory.test.ts` |
 | V3-2-6 | `tests/commands-compact.test.ts` |
 | V3-2-7 | `tests/markdown.test.ts`、`tests/tool-fold.test.ts` |
-| V3-3-1/V3-3-3 | `tests/mcp-config.test.ts`、`tests/mcp-redact.test.ts` |
+| V3-3-1/V3-3-3 | `tests/mcp-config.test.ts`、`tests/commands-mcp.test.ts` |
 | V3-3-2 | `tests/mcp-remote.test.ts` |
 | V3-4-2 | 无新增（workflow 用 dry-run 验证） |
 

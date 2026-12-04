@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 
 import {
   MCP_CONFIG_RELATIVE_PATH,
+  expandEnvPlaceholders,
   isMcpDisabled,
   loadMcpConfig,
+  maskHeaderValue,
   parseMcpConfigFile,
   resolveMcpConfigPath,
   selectServerTransport,
@@ -371,3 +373,112 @@ test("V3-3-1 createServerTransport：按配置创建对应的 SDK transport", ()
   assert.ok(createServerTransport(stdioConfig) instanceof StdioClientTransport);
 });
 
+
+test("V3-3-3 ${ENV} 展开：url 与 headers 的值都替换为环境变量", () => {
+  const workspace = makeWorkspace();
+  writeMcpConfig(
+    workspace,
+    JSON.stringify({
+      servers: {
+        remote: {
+          url: "https://${HOST}/mcp",
+          headers: { Authorization: "Bearer ${TOKEN}", "X-Env": "${MCP_ENV}" },
+        },
+      },
+    }),
+  );
+
+  const config = expectLoaded(
+    loadMcpConfig(workspace, { HOST: "example.com", TOKEN: "s3cret", MCP_ENV: "prod" }),
+  );
+  const remote = config.servers["remote"];
+  assert.ok(remote !== undefined);
+  assert.equal(remote.kind, "remote");
+  if (remote.kind !== "remote") return;
+  assert.equal(remote.url, "https://example.com/mcp");
+  assert.equal(remote.headers["Authorization"], "Bearer s3cret");
+  assert.equal(remote.headers["X-Env"], "prod");
+});
+
+test("V3-3-3 缺失变量：报错只含变量名，不泄露其它 header 的值", () => {
+  const workspace = makeWorkspace();
+  writeMcpConfig(
+    workspace,
+    JSON.stringify({
+      servers: {
+        remote: {
+          url: "https://example.com/mcp",
+          headers: { Authorization: "Bearer ${MISSING_TOKEN}", "X-Secret": "plain-value" },
+        },
+      },
+    }),
+  );
+
+  const error = expectInvalid(loadMcpConfig(workspace, {}));
+  assert.match(error, /环境变量 MISSING_TOKEN 未设置/);
+  assert.ok(!error.includes("plain-value"), error);
+  assert.ok(!error.includes("Bearer"), error);
+});
+
+test("V3-3-3 headerMasks：整值是 ${VAR} 时保留变量名，其余显示 ***", () => {
+  const workspace = makeWorkspace();
+  writeMcpConfig(
+    workspace,
+    JSON.stringify({
+      servers: {
+        remote: {
+          url: "https://example.com/mcp",
+          headers: {
+            Authorization: "${GITHUB_TOKEN}",
+            "X-Api-Version": "2025-01-01",
+            "X-Bearer": "Bearer ${TOKEN}",
+          },
+        },
+      },
+    }),
+  );
+
+  const config = expectLoaded(loadMcpConfig(workspace, { GITHUB_TOKEN: "ghp_x", TOKEN: "t" }));
+  const remote = config.servers["remote"];
+  assert.ok(remote !== undefined && remote.kind === "remote");
+  if (remote === undefined || remote.kind !== "remote") return;
+  assert.deepEqual(remote.headerMasks, [
+    "Authorization=${GITHUB_TOKEN}",
+    "X-Api-Version=***",
+    "X-Bearer=***",
+  ]);
+  assert.equal(remote.headers["Authorization"], "ghp_x");
+});
+
+test("V3-3-3 $$ 转义为字面 $，普通文本原样保留", () => {
+  assert.deepEqual(expandEnvPlaceholders("cost=$$5", {}), { ok: true, value: "cost=$5" });
+  assert.deepEqual(expandEnvPlaceholders("plain", {}), { ok: true, value: "plain" });
+  assert.deepEqual(expandEnvPlaceholders("${A}-${B}", { A: "1", B: "2" }), {
+    ok: true,
+    value: "1-2",
+  });
+  assert.deepEqual(expandEnvPlaceholders("${A}", {}), { ok: false, missing: "A" });
+});
+
+test("V3-3-3 maskHeaderValue：只暴露变量名，不暴露值", () => {
+  assert.equal(maskHeaderValue("${GITHUB_TOKEN}"), "${GITHUB_TOKEN}");
+  assert.equal(maskHeaderValue("  ${TOKEN}  "), "${TOKEN}");
+  assert.equal(maskHeaderValue("Bearer ${TOKEN}"), "***");
+  assert.equal(maskHeaderValue("plain-secret"), "***");
+});
+
+test("V3-3-3 stdio server 的 env 不做 ${ENV} 展开（保持字面值）", () => {
+  const workspace = makeWorkspace();
+  writeMcpConfig(
+    workspace,
+    JSON.stringify({
+      servers: { local: { command: "npx", env: { TOKEN: "${TOKEN}" } } },
+    }),
+  );
+
+  const config = expectLoaded(loadMcpConfig(workspace, { TOKEN: "expanded" }));
+  const local = config.servers["local"];
+  assert.ok(local !== undefined && local.kind === "stdio");
+  if (local === undefined || local.kind !== "stdio") return;
+  assert.equal(local.env["TOKEN"], "${TOKEN}");
+});

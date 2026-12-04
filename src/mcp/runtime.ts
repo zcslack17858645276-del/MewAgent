@@ -11,7 +11,13 @@ import { adaptMcpTools } from "./adapter.js";
 import type { AdaptedMcpTools } from "./adapter.js";
 import { connectMcpServers } from "./client.js";
 import type { McpClientManager, McpServerState } from "./client.js";
-import { isMcpDisabled, loadMcpConfig } from "./config.js";
+import {
+  isMcpDisabled,
+  loadMcpConfig,
+  resolveMcpConfigPath,
+  selectServerTransport,
+} from "./config.js";
+import type { McpServerConfig, McpTransportKind } from "./config.js";
 
 /** 运行时状态：loaded 表示至少连上了一个 server（可能部分失败）；其余为降级形态。 */
 export type McpRuntimeKind = "disabled" | "missing" | "invalid" | "empty" | "loaded";
@@ -19,8 +25,13 @@ export type McpRuntimeKind = "disabled" | "missing" | "invalid" | "empty" | "loa
 export interface McpServerRuntimeStatus {
   readonly name: string;
   readonly status: "connected" | "failed";
+  readonly transport: McpTransportKind;
   readonly toolCount: number;
+  /** 工具原名列表（`/mcp` 展示用；不是注册到 registry 的 `mcp__…` 全名）。 */
+  readonly toolNames: readonly string[];
   readonly error?: string;
+  /** 远程 server 的 headers 脱敏摘要（只含头名与 `${VAR}` / `***`）。 */
+  readonly headerMasks?: readonly string[];
 }
 
 export interface McpRuntime {
@@ -29,6 +40,8 @@ export interface McpRuntime {
   readonly notice: string | undefined;
   readonly tools: readonly ToolDefinition[];
   readonly servers: readonly McpServerRuntimeStatus[];
+  /** 配置文件绝对路径（`/mcp` 展示用；未配置时也指向期望位置）。 */
+  readonly configPath: string;
   /** 关闭所有 server 子进程；幂等（V2-4-5 会检查退出后无孤儿进程）。 */
   close(): Promise<void>;
 }
@@ -55,24 +68,35 @@ function describeError(error: unknown): string {
   return clip(error instanceof Error ? error.message : String(error));
 }
 
-function emptyRuntime(kind: McpRuntimeKind, notice?: string): McpRuntime {
+function emptyRuntime(kind: McpRuntimeKind, configPath: string, notice?: string): McpRuntime {
   return {
     kind,
     notice,
     tools: [],
     servers: [],
+    configPath,
     close: async () => {
       // 没有建立任何连接，无需清理。
     },
   };
 }
 
-function toServerStatus(server: McpServerState): McpServerRuntimeStatus {
+function toServerStatus(
+  server: McpServerState,
+  config: McpServerConfig | undefined,
+): McpServerRuntimeStatus {
+  const transport: McpTransportKind =
+    config === undefined ? "stdio" : selectServerTransport(config);
+  const headerMasks =
+    config !== undefined && config.kind === "remote" ? config.headerMasks : undefined;
   return {
     name: server.name,
     status: server.status,
+    transport,
     toolCount: server.tools.length,
+    toolNames: server.tools.map((tool) => tool.name),
     ...(server.error !== undefined ? { error: server.error } : {}),
+    ...(headerMasks === undefined ? {} : { headerMasks }),
   };
 }
 
@@ -102,27 +126,29 @@ function formatNotice(servers: readonly McpServerRuntimeStatus[], toolCount: num
  */
 export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRuntime> {
   const env = options.env ?? process.env;
+  const configPath = resolveMcpConfigPath(options.workspace);
   if (isMcpDisabled(env)) {
-    return emptyRuntime("disabled");
+    return emptyRuntime("disabled", configPath);
   }
 
   const loaded = loadMcpConfig(options.workspace, env);
   if (loaded.kind === "disabled") {
-    return emptyRuntime("disabled");
+    return emptyRuntime("disabled", configPath);
   }
   if (loaded.kind === "missing") {
-    return emptyRuntime("missing");
+    return emptyRuntime("missing", configPath);
   }
   if (loaded.kind === "invalid") {
     return emptyRuntime(
       "invalid",
+      configPath,
       `MCP 配置无效：${loaded.path}（${clip(loaded.error)}）；已跳过 MCP，本地工具不受影响。`,
     );
   }
 
   const config = loaded.config;
   if (Object.keys(config.servers).length === 0) {
-    return emptyRuntime("empty");
+    return emptyRuntime("empty", configPath);
   }
 
   let manager: McpClientManager;
@@ -136,6 +162,7 @@ export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRun
   } catch (error) {
     return emptyRuntime(
       "invalid",
+      configPath,
       `MCP 启动失败：${describeError(error)}；已跳过 MCP，本地工具不受影响。`,
     );
   }
@@ -150,17 +177,19 @@ export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRun
     await manager.close();
     return emptyRuntime(
       "invalid",
+      configPath,
       `MCP 工具注册失败：${describeError(error)}；已跳过 MCP，本地工具不受影响。`,
     );
   }
 
-  const servers = manager.servers.map(toServerStatus);
+  const servers = manager.servers.map((server) => toServerStatus(server, config.servers[server.name]));
   const notice = formatNotice(servers, adapted.tools.length);
   return {
     kind: "loaded",
     notice,
     tools: adapted.tools,
     servers,
+    configPath,
     close: () => manager.close(),
   };
 }

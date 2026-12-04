@@ -54,7 +54,7 @@ import {
   executeSlash,
   parseSlash,
 } from "./ui/commands.js";
-import type { CompactRunResult, CostSnapshot, SlashOutcome } from "./ui/commands.js";
+import type { CompactRunResult, CostSnapshot, McpSnapshot, SlashOutcome } from "./ui/commands.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
 import { startSessionPicker } from "./ui/start-session-picker.js";
@@ -820,10 +820,25 @@ export async function main(
         messages: result.messages.filter((message) => message.role !== "system"),
       };
     };
+    const buildMcpSnapshot = (): McpSnapshot => ({
+      kind: mcp.kind,
+      configPath: mcp.configPath,
+      ...(mcp.notice === undefined ? {} : { notice: mcp.notice }),
+      servers: mcp.servers.map((server) => ({
+        name: server.name,
+        transport: server.transport,
+        status: server.status,
+        toolCount: server.toolCount,
+        toolNames: server.toolNames,
+        ...(server.error === undefined ? {} : { error: server.error }),
+        ...(server.headerMasks === undefined ? {} : { headerMasks: server.headerMasks }),
+      })),
+    });
     const slashContext = createSlashContext(modelController, startNewSession, buildCostSnapshot, {
       memory: () => loadMemory(config.workspace, env),
       initMemory: () => initMemoryFile(config.workspace, env),
       compact: compactMessages,
+      mcp: buildMcpSnapshot,
     });
     const handleSlash = (
       line: string,

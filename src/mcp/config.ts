@@ -18,7 +18,8 @@ export type McpRemoteTransport = "sse" | "http";
 
 /**
  * V3-3-1：远程 MCP server（HTTP / SSE），无需本地子进程。
- * headers 原样透传（`${ENV}` 展开在 V3-3-3 实现）。
+ * headers 里的 `${ENV}` 在加载时展开（V3-3-3）；`headerMasks` 是给 `/mcp` 展示用的脱敏串，
+ * 永远只含「头名 + `${变量}` 或 `***`」，不含真实值。
  */
 export interface McpRemoteServerConfig {
   readonly kind: "remote";
@@ -27,6 +28,8 @@ export interface McpRemoteServerConfig {
   readonly timeoutMs?: number;
   readonly transport?: McpRemoteTransport;
   readonly trustReadOnly?: boolean;
+  /** 脱敏后的 headers 摘要（如 `Authorization=${GITHUB_TOKEN}`），仅用于 `/mcp`。 */
+  readonly headerMasks?: readonly string[];
 }
 
 /** 一个 MCP server：本地子进程（stdio）或远程地址（HTTP/SSE），二者只能选一。 */
@@ -162,7 +165,100 @@ export function loadMcpConfig(
   if (!result.ok) {
     return { kind: "invalid", path: filePath, error: result.error };
   }
-  return { kind: "loaded", path: filePath, config: result.config };
+
+  // V3-3-3：加载时展开 `${ENV}`，并把脱敏摘要附在配置上供 `/mcp` 展示。
+  const expanded = expandServerPlaceholders(result.config, env);
+  if (!expanded.ok) {
+    return { kind: "invalid", path: filePath, error: expanded.error };
+  }
+  return { kind: "loaded", path: filePath, config: expanded.config };
+}
+
+const ENV_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu;
+
+type ExpandResult =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly missing: string };
+
+/**
+ * 展开单个字符串里的 `${VAR}`（`$$` 转义为字面 `$`）。
+ * 缺失变量只返回变量名，不泄露上下文里的其它内容。
+ */
+export function expandEnvPlaceholders(
+  raw: string,
+  env: Readonly<Record<string, string | undefined>>,
+): ExpandResult {
+  const escaped = raw.replace(/\$\$/gu, "\u0000");
+  let missing: string | null = null;
+  const value = escaped.replace(ENV_PLACEHOLDER, (_match, name: string) => {
+    const found = env[name];
+    if (found === undefined) {
+      missing ??= name;
+      return "";
+    }
+    return found;
+  });
+  if (missing !== null) {
+    return { ok: false, missing };
+  }
+  return { ok: true, value: value.replace(/\u0000/gu, "$") };
+}
+
+/**
+ * `/mcp` 用的 header 脱敏：整值是 `${VAR}` 时保留变量名，其余一律 `***`。
+ * 注意必须在展开之前算，展开后就没有变量名可展示了。
+ */
+export function maskHeaderValue(raw: string): string {
+  const trimmed = raw.trim();
+  const exact = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u.exec(trimmed);
+  if (exact !== null) {
+    return `\${${exact[1]}}`;
+  }
+  return "***";
+}
+
+function expandServerPlaceholders(
+  config: McpConfigFile,
+  env: Readonly<Record<string, string | undefined>>,
+): { readonly ok: true; readonly config: McpConfigFile } | { readonly ok: false; readonly error: string } {
+  const servers: Record<string, McpServerConfig> = {};
+  for (const [name, server] of Object.entries(config.servers)) {
+    if (server.kind === "stdio") {
+      servers[name] = server;
+      continue;
+    }
+    const masks = Object.entries(server.headers).map(
+      ([headerName, raw]) => `${headerName}=${maskHeaderValue(raw)}`,
+    );
+
+    const urlResult = expandEnvPlaceholders(server.url, env);
+    if (!urlResult.ok) {
+      return {
+        ok: false,
+        error: `servers.${name}.url：环境变量 ${urlResult.missing} 未设置（支持 \${VAR} 语法；不需要 MCP 时可设置 MEWCODE_MCP=0 关闭）。`,
+      };
+    }
+
+    const headers: Record<string, string> = {};
+    for (const [headerName, raw] of Object.entries(server.headers)) {
+      const headerResult = expandEnvPlaceholders(raw, env);
+      if (!headerResult.ok) {
+        return {
+          ok: false,
+          error: `servers.${name}.headers.${headerName}：环境变量 ${headerResult.missing} 未设置（支持 \${VAR} 语法；不需要 MCP 时可设置 MEWCODE_MCP=0 关闭）。`,
+        };
+      }
+      headers[headerName] = headerResult.value;
+    }
+
+    servers[name] = {
+      ...server,
+      url: urlResult.value,
+      headers,
+      ...(masks.length === 0 ? {} : { headerMasks: masks }),
+    };
+  }
+  return { ok: true, config: { servers } };
 }
 
 function parseServer(name: string, value: unknown): ParseServerResult {
