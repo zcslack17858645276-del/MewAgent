@@ -12,6 +12,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runAgent } from "./agent/loop.js";
+import type { UsageSummary } from "./agent/loop.js";
 import { buildSystemPrompt } from "./agent/prompt.js";
 import {
   DEFAULT_BASE_URL,
@@ -51,7 +52,7 @@ import {
   executeSlash,
   parseSlash,
 } from "./ui/commands.js";
-import type { SlashOutcome } from "./ui/commands.js";
+import type { CostSnapshot, SlashOutcome } from "./ui/commands.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
 import { startSessionPicker } from "./ui/start-session-picker.js";
@@ -202,6 +203,18 @@ function readRetryMax(env: NodeJS.ProcessEnv): number {
   if (raw === undefined || raw.trim() === "") return DEFAULT_RETRY_POLICY.maxRetries;
   const value = Number(raw);
   return Number.isFinite(value) ? clampRetryMax(value) : DEFAULT_RETRY_POLICY.maxRetries;
+}
+
+/**
+ * 读取每百万 token 的单价（`MEWCODE_PRICE_INPUT` / `MEWCODE_PRICE_OUTPUT`，单位美元）。
+ *
+ * V3-2-2 / D5：不内置供应商价格，只认用户显式配置；必须为正的有限数，否则视为未配置。
+ */
+function readPricePerMillion(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /**
@@ -608,6 +621,15 @@ export async function main(
     // V3-1：重试提示需要跨客户端重建（/model）保留，因此控制器在 Client 之外创建。
     const retryStatus = createRetryStatusController();
     const retryMax = readRetryMax(env);
+    // V3-2-2：/cost 的用量聚合在进程内累计（口径「本次运行」；/clear 不清零，避免用户误以为省了钱）。
+    let costTotals: UsageSummary = {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      estimatedTurns: 0,
+    };
+    const priceInput = readPricePerMillion(env, "MEWCODE_PRICE_INPUT");
+    const priceOutput = readPricePerMillion(env, "MEWCODE_PRICE_OUTPUT");
     // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
     // mock 与真实客户端走同一工厂，/model 切换时由 onModelChanged 重建压缩器。
     const createClient = (model: string): LlmClient =>
@@ -665,8 +687,8 @@ export async function main(
       mode: "interactive",
       ask: approvals.ask,
     });
-    const runTurn: RunAgentTurn = (messages, { signal, emit }) =>
-      runAgent({
+    const runTurn: RunAgentTurn = async (messages, { signal, emit }) => {
+      const result = await runAgent({
         llm: client,
         tools,
         workspace: config.workspace,
@@ -679,6 +701,18 @@ export async function main(
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
       });
+      // V3-2-2：把本轮用量累加进「本次运行」总量；纯中断（无 usage）不计。
+      const usage = result.usage;
+      if (usage !== undefined) {
+        costTotals = {
+          promptTokens: costTotals.promptTokens + usage.promptTokens,
+          completionTokens: costTotals.completionTokens + usage.completionTokens,
+          totalTokens: costTotals.totalTokens + usage.totalTokens,
+          estimatedTurns: costTotals.estimatedTurns + usage.estimatedTurns,
+        };
+      }
+      return result;
+    };
     const persistMessages = (messages: readonly Message[]): SessionHeaderInfo | undefined => {
       const saved = saveSession(config.workspace, modelController.currentModel, messages, {
         ...(sessionId !== undefined ? { id: sessionId } : {}),
@@ -708,7 +742,13 @@ export async function main(
       return { id: sessionId, title: "新会话" };
     };
     // V2-3-2：slash 执行器。V2-3-3 起 App 在提交前调用；命中时不会进入 runTurn。
-    const slashContext = createSlashContext(modelController, startNewSession);
+    // V3-2-2：/cost 只读快照；金额只在两个价格都配置时才显示（D5）。
+    const buildCostSnapshot = (): CostSnapshot => ({
+      ...costTotals,
+      ...(priceInput !== undefined ? { priceInputPerMillion: priceInput } : {}),
+      ...(priceOutput !== undefined ? { priceOutputPerMillion: priceOutput } : {}),
+    });
+    const slashContext = createSlashContext(modelController, startNewSession, buildCostSnapshot);
     const handleSlash = (line: string): SlashOutcome | undefined => {
       const parsed = parseSlash(line);
       return parsed === undefined ? undefined : executeSlash(parsed, slashContext);

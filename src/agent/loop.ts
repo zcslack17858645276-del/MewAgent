@@ -28,6 +28,7 @@ import type {
 import type { ToolRegistry } from "../tools/registry.js";
 import { compressMessages } from "../context/compress.js";
 import type { CompressFn, CompressResult } from "../context/compress.js";
+import { estimateMessagesTokens, estimateTextTokens } from "../context/tokens.js";
 import { withSystemPrompt } from "./prompt.js";
 
 /** 默认最大步数（§4：单 Agent startLoop maxSteps=30）。 */
@@ -73,6 +74,21 @@ export interface AgentLoopOptions {
   readonly compress?: CompressFn;
 }
 
+/**
+ * 一次 Loop 的用量汇总（V3-2-2，D4/D5 的数据基础）。
+ *
+ * 不进 `types.ts`：它只描述 Agent Loop 的统计结果，不是 LLM 协议的一部分。
+ * 供应商返回 usage 的步计入真值；缺失的步用 `context/tokens.ts` 的字符估算顶上，
+ * 并让 `estimatedTurns` 记录有几轮是估算——UI/`/cost` 据此决定是否加「≈」。
+ */
+export interface UsageSummary {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  /** 累加过程中走估算的步数；全为供应商数据时为 0。 */
+  readonly estimatedTurns: number;
+}
+
 /** `runAgent` 的返回值：消息历史 + 结束原因，便于调用方持久化/展示。 */
 export interface AgentLoopResult {
   readonly messages: Message[];
@@ -84,6 +100,13 @@ export interface AgentLoopResult {
   /** 实际执行的工具调用次数。 */
   readonly toolCallCount: number;
   readonly durationMs: number;
+  /**
+   * V3-2-2：本轮的 token 用量汇总。
+   *
+   * 至少有一轮 LLM 真正返回时才存在；纯中断（第一轮请求前/请求中被打断）不附带，
+   * 保持 v0.2 时代的返回形状（可选的「只增」字段，不改契约）。
+   */
+  readonly usage?: UsageSummary;
 }
 
 /** 工具阶段被中断时的回填内容：既保证 assistant/tool 配对，又让模型知道发生了什么。 */
@@ -171,30 +194,68 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
   const toolCtx: ToolRunContext = { workspace: options.workspace };
   let toolCallCount = 0;
 
+  // V3-2-2：用量聚合。`recordedSteps` 只数「LLM 真正返回」的步，决定返回值是否带 `usage`。
+  const usageTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
+  let recordedSteps = 0;
+
+  /**
+   * 记录一步用量（V3-2-2，D4）。
+   *
+   * 规则：`response.usage` 存在则按供应商真值累加；缺失（abort 之外的断流、供应商不返回）
+   * 时按字符估算并 `estimatedTurns += 1`——估算不是账单，调用方必须能区分。
+   */
+  const recordUsage = (requestMessages: readonly Message[], response: LlmChatResult): void => {
+    recordedSteps += 1;
+    const usage = response.usage;
+    if (usage !== undefined) {
+      usageTotals.promptTokens += usage.promptTokens;
+      usageTotals.completionTokens += usage.completionTokens;
+      usageTotals.totalTokens += usage.totalTokens;
+      return;
+    }
+
+    const estimatedPrompt = estimateMessagesTokens(requestMessages);
+    let estimatedCompletion = estimateTextTokens(response.content);
+    for (const call of response.toolCalls) {
+      estimatedCompletion +=
+        estimateTextTokens(call.id) +
+        estimateTextTokens(call.name) +
+        estimateTextTokens(call.arguments);
+    }
+    usageTotals.promptTokens += estimatedPrompt;
+    usageTotals.completionTokens += estimatedCompletion;
+    usageTotals.totalTokens += estimatedPrompt + estimatedCompletion;
+    usageTotals.estimatedTurns += 1;
+  };
+
+  /** 只在至少一步完成后附带 `usage`，其余情况保持旧形状（避免 `usage: undefined` 键）。 */
+  const withUsage = (result: Omit<AgentLoopResult, "usage">): AgentLoopResult =>
+    recordedSteps === 0 ? result : { ...result, usage: { ...usageTotals } };
+
   /** 中断收敛：不抛错，以 turn_end(aborted) 返回已产生的历史（V2-1-3 压缩中断也走这里）。 */
   const finishAborted = (steps: number): AgentLoopResult => {
     emit({ type: "turn_end", reason: "aborted" });
-    return {
+    return withUsage({
       messages,
       stopReason: "aborted",
       finishReason: "aborted",
       steps,
       toolCallCount,
       durationMs: Date.now() - startedAt,
-    };
+    });
   };
 
   for (let step = 1; step <= maxSteps; step += 1) {
     if (isAborted(options.signal)) {
       emit({ type: "turn_end", reason: "aborted" });
-      return {
+      return withUsage({
         messages,
         stopReason: "aborted",
         finishReason: "aborted",
         steps: step - 1,
         toolCallCount,
         durationMs: Date.now() - startedAt,
-      };
+      });
     }
 
     // S3-4：请求前按轮压缩（§3 架构流 L238）。只把压缩副本发给模型，
@@ -240,17 +301,19 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
     } catch (error) {
       if (isAbortError(error)) {
         emit({ type: "turn_end", reason: "aborted" });
-        return {
+        return withUsage({
           messages,
           stopReason: "aborted",
           finishReason: "aborted",
           steps: step,
           toolCallCount,
           durationMs: Date.now() - startedAt,
-        };
+        });
       }
       throw error;
     }
+
+    recordUsage(requestMessages, response);
 
     // 非流式 provider 可能不调 onText：补发差额，保证 UI 不丢文本；流式时此处为空。
     if (response.content.length > 0 && response.content !== streamed) {
@@ -271,14 +334,14 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
     if (response.toolCalls.length === 0) {
       const finishReason = response.finishReason === "" ? "stop" : response.finishReason;
       emit({ type: "turn_end", reason: finishReason });
-      return {
+      return withUsage({
         messages,
         stopReason: "stop",
         finishReason,
         steps: step,
         toolCallCount,
         durationMs: Date.now() - startedAt,
-      };
+      });
     }
 
     for (const call of response.toolCalls) {
@@ -331,24 +394,24 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
 
     if (isAborted(options.signal)) {
       emit({ type: "turn_end", reason: "aborted" });
-      return {
+      return withUsage({
         messages,
         stopReason: "aborted",
         finishReason: "aborted",
         steps: step,
         toolCallCount,
         durationMs: Date.now() - startedAt,
-      };
+      });
     }
   }
 
   emit({ type: "turn_end", reason: "max_steps" });
-  return {
+  return withUsage({
     messages,
     stopReason: "max_steps",
     finishReason: "max_steps",
     steps: maxSteps,
     toolCallCount,
     durationMs: Date.now() - startedAt,
-  };
+  });
 }

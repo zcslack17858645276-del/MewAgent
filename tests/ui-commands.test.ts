@@ -60,6 +60,13 @@ function makeContextStub(): StubContext {
       calls.clearSession += 1;
       return { id: "20261130-120000-abcd", title: "新会话" };
     },
+    // V3-2-2：/cost 只读快照；这里给全零，便于断言不影响其它命令。
+    cost: () => ({
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      estimatedTurns: 0,
+    }),
   };
   return { context, calls };
 }
@@ -197,7 +204,7 @@ describe("parseSlash：边界与确定性", () => {
 });
 
 describe("帮助文本", () => {
-  it("包含三条命令", () => {
+  it("包含四条命令", () => {
     for (const name of SLASH_COMMAND_NAMES) {
       assert.ok(SLASH_HELP_TEXT.includes(`/${name}`), `缺少 /${name}`);
     }
@@ -209,8 +216,8 @@ describe("帮助文本", () => {
     assert.ok(SLASH_HELP_TEXT.includes("Shift+Enter"));
   });
 
-  it("命令名为 help/clear/model 且顺序稳定", () => {
-    assert.deepEqual([...SLASH_COMMAND_NAMES], ["help", "clear", "model"]);
+  it("命令名为 help/clear/model/cost 且顺序稳定", () => {
+    assert.deepEqual([...SLASH_COMMAND_NAMES], ["help", "clear", "model", "cost"]);
   });
 });
 
@@ -324,6 +331,7 @@ describe("executeSlash：执行层", () => {
       },
       switchModel: () => ({ ok: false, reason: "接口不支持该模型" }),
       clearSession: () => ({ id: "unused", title: "unused" }),
+      cost: () => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 }),
     };
     const outcome = executeSlash(parsedCommand("/model other"), failing);
     assert.equal(outcome.kind, "message");
@@ -436,12 +444,17 @@ describe("createSlashModelController：模型切换", () => {
       initialModel: "mock",
       createClient: (model) => fakeClient(model),
     });
-    const context = createSlashContext(controller, () => ({ id: "new-id", title: "新会话" }));
+    const context = createSlashContext(
+      controller,
+      () => ({ id: "new-id", title: "新会话" }),
+      () => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 }),
+    );
 
     assert.equal(context.currentModel, "mock");
     assert.deepEqual(context.switchModel("deepseek-chat"), { ok: true, model: "deepseek-chat" });
     assert.equal(context.currentModel, "deepseek-chat");
     assert.deepEqual(context.clearSession(), { id: "new-id", title: "新会话" });
+    assert.equal(context.cost().totalTokens, 0);
   });
 });
 
@@ -527,7 +540,7 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     assert.deepEqual(getSlashSuggestions("/help\nx"), []);
     assert.deepEqual(
       getSlashSuggestions("/").map((suggestion) => suggestion.name),
-      ["help", "clear", "model"],
+      ["help", "clear", "model", "cost"],
     );
     assert.deepEqual(
       getSlashSuggestions("/h").map((suggestion) => suggestion.name),
@@ -539,7 +552,7 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     );
     assert.deepEqual(
       getSlashSuggestions("/c").map((suggestion) => suggestion.name),
-      ["clear"],
+      ["clear", "cost"],
     );
     assert.deepEqual(
       getSlashSuggestions("/m").map((suggestion) => suggestion.name),

@@ -51,7 +51,7 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V3-2-1 | token 契约与 SSE usage 解析 | 改 `src/types.ts`（`Usage` + `LlmChatResult.usage?`）；改 `src/llm/sse.ts`、`src/llm/openai.ts`（`stream_options.include_usage` + 末块 usage）；`tests/usage-parse.test.ts` | 8 种 SSE 形态解析正确（正常末块、usage 为 null 的中间块、无 usage、usage 分块跨行、`[DONE]` 前无 usage、坏 JSON 跳过）；`usage` 缺失时不抛错；mock client 不返回 usage 时现有测试不破 | 1 天 | V3-1-2 | done |
-| V3-2-2 | 成本聚合与 `/cost` | 改 `src/agent/loop.ts`（聚合 → `AgentLoopResult.usage?`）；改 `src/ui/commands.ts`（`/cost` + help）；改 `src/index.ts`；`tests/cost.test.ts` | 每步 usage 累加正确；无 usage 时估算并标 `estimated`；`/cost` 显示输入/输出/累计/估算轮次；配了 `MEWCODE_PRICE_INPUT`+`MEWCODE_PRICE_OUTPUT` 才显示金额；`/cost` 不进消息历史 | 1 天 | V3-2-1 | todo |
+| V3-2-2 | 成本聚合与 `/cost` | 改 `src/agent/loop.ts`（聚合 → `AgentLoopResult.usage?`）；改 `src/ui/commands.ts`（`/cost` + help）；改 `src/index.ts`；`tests/cost.test.ts` | 每步 usage 累加正确；无 usage 时估算并标 `estimated`；`/cost` 显示输入/输出/累计/估算轮次；配了 `MEWCODE_PRICE_INPUT`+`MEWCODE_PRICE_OUTPUT` 才显示金额；`/cost` 不进消息历史 | 1 天 | V3-2-1 | done |
 | V3-2-3 | 会话 v3 迁移 | 改 `src/session/store.ts`（`SESSION_VERSION=3` + `usage` 汇总 + v1/v2 迁移留 `.bak`）；`tests/session-v3.test.ts` | v2 会话读入后升 v3、写 `.bak`、`usage` 补空汇总；v1 双跳迁移；损坏/未知版本文件不崩且原因可读；0.2.0 逻辑读 v3 报「不支持的会话版本：3（期望 2）」；索引重建不受影响 | 1 天 | V3-2-2 | todo |
 | V3-2-4 | 压缩中状态与超时配置 | 改 `src/ui/App.tsx`（`compressing` 状态行、Esc、压缩结束系统消息、优先级合并）；改 `src/context/summarize.ts`（`MEWCODE_SUMMARY_TIMEOUT_MS` 夹取）；`tests/compress-state.test.ts` | env 合法值生效、越界夹取到 500/120000、非法值回默认并提示一次；压缩中状态行可见且与重试/MCP 提示不打架；Esc 中断后回到空闲且历史完整；超时走既有回退路径 | 0.5–1 天 | V3-1-1 | todo |
 | V3-2-5 | 跨会话记忆 `memory.md` | 新增 `src/context/memory.ts`；改 `src/agent/prompt.ts`（注入「## 项目约定」）；改 `src/index.ts`（接线 + 截断提示）；`tests/memory.test.ts` | 无文件→无注入段；项目级存在→注入且含来源；项目级 + 用户级拼接顺序正确；>4096 字符截断并标记 `truncated`；`MEWCODE_MEMORY=0` 完全不注入；`typecheck` 0 错 | 1 天 | V3-0-1 | todo |
@@ -65,6 +65,14 @@
 > - 测试：新增 `tests/usage-parse.test.ts` 13 例，覆盖验收要求的 8 种流形态 + `toUsage` 边界矩阵 + 请求体断言；13/13 通过。
 > - 回归：`npm run typecheck` exit 0；`npm test` → **543（542 pass + 1 skip + 0 fail）**，530 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-1-{typecheck,test,build}.txt`。
 > - 零新增依赖；`src/llm/sse.ts` 未改（payload 原样交给 `readDeltaChunk`，无需知道 usage）。
+
+> **V3-2-2 证据（会话 74，2026-12-04）**：
+> - 聚合：`src/agent/loop.ts` 新增 `UsageSummary{promptTokens, completionTokens, totalTokens, estimatedTurns}` 与 `AgentLoopResult.usage?`；每步 LLM 返回后 `recordUsage()` 累加（有 `usage` 用真值，缺省按 `estimateMessagesTokens(requestMessages)` + 正文/工具调用估算，并 `estimatedTurns += 1`）；`withUsage()` 保证**至少一轮返回才附带 `usage`**（纯中断保持旧形状，`Object.hasOwn` 为 false）。
+> - 展示：`src/ui/commands.ts` 新增 `CostSnapshot`、`formatCostReport()`、`formatUsd()`；`/cost` 进 `SLASH_COMMAND_NAMES`（第 4 个）、`parseSlash`/`executeSlash`/`SLASH_HELP_TEXT`/`SLASH_SUGGESTIONS` 同步；`SlashContext` 增必填 `cost`，`createSlashContext` 增第 3 参；金额只在 `MEWCODE_PRICE_INPUT` 与 `MEWCODE_PRICE_OUTPUT` 都存在时计算（D5），缺一个会点名缺哪个变量；`estimatedTurns > 0` 时数据行带「≈」并注明非账单。
+> - 接线：`src/index.ts` 新增 `readPricePerMillion()`、进程内 `costTotals` 累加（`/clear` 不清零，口径「本次运行」）、`buildCostSnapshot()`，`runTurn` 改为 async 包装 `runAgent` 并累加 `result.usage`。
+> - 测试：新增 `tests/cost.test.ts` 14 例（两步真值累加、两步全估算含工具调用字节、真假混用、首轮中断不带 usage、零值样例精确匹配验收文案、双价格金额两位小数、小额六位小数、只配一个价格的缺变量提示、都没配的提示、估算「≈」、`/cost` 解析与执行、命令顺序、未知命令提示）；`tests/ui-commands.test.ts` 同步 4 命令与 `/c` 双候选。
+> - 回归：`npm run typecheck` exit 0；`npm test` → **557（556 pass + 1 skip + 0 fail）**，543 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-2-{typecheck,test,cost}.txt`。
+> - 未覆盖的 B 级：TUI 里真实输入 `/cost` 的显示与「不进消息历史」、真实 API 一轮后与供应商页面偏差 <5%——留给用户按 testing §3 V3-2-2 手工验证（阶段验收 V3-2-8 汇总）。
 
 ## V3-3 · MCP 远程传输（2.5–3 天）
 
