@@ -8,8 +8,23 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V3-0-1 | 基线核对与契约变更方案 | `HANDOFF.md` §7 基线记录；`docs/v0.3/plan.md` §5.2 定稿；`docs/v0.3/testing.md` §2.1 基线表 | `v0.2.0` tag 存在且指向 `e54801e`；`main` = `c30fb44`；`npm test` 499 全绿；Node/npm/代理版本记录；契约变更清单（`LlmChatResult.usage?`、session v3、`McpServerConfig.url/headers/timeoutMs`）逐条确认，确认 `AgentEvent` 不动 | 0.5 天 | — | todo |
-| V3-0-2 | 故障与夹具剧本 | `tests/fixtures/mcp-http-server.mjs`（假 Streamable HTTP / SSE server，`node:http`，可注入 401/断流/慢响应/坏 JSON）；`testing.md` 附录 B 夹具约定 | 夹具能被 Node 22 直接 `import` 启动并在 0.5s 内监听随机端口；`tools/list`、`tools/call` 两个方法可用；4 种故障注入开关可用；关停无句柄泄漏（进程能自然退出） | 0.5–1 天 | V3-0-1 | todo |
+| V3-0-1 | 基线核对与契约变更方案 | `HANDOFF.md` §7 基线记录；`docs/v0.3/plan.md` §5.2 定稿；`docs/v0.3/testing.md` §2.1 基线表 | `v0.2.0` tag 存在且指向 `e54801e`；`main` = `c30fb44`；`npm test` 499 全绿；Node/npm/代理版本记录；契约变更清单（`LlmChatResult.usage?`、session v3、`McpServerConfig.url/headers/timeoutMs`）逐条确认，确认 `AgentEvent` 不动 | 0.5 天 | — | done |
+| V3-0-2 | 故障与夹具剧本 | `tests/fixtures/mcp-http-server.mjs`（假 Streamable HTTP / SSE server，`node:http`，可注入 401/断流/慢响应/坏 JSON）；`testing.md` 附录 B 夹具约定 | 夹具能被 Node 22 直接 `import` 启动并在 0.5s 内监听随机端口；`tools/list`、`tools/call` 两个方法可用；4 种故障注入开关可用；关停无句柄泄漏（进程能自然退出） | 0.5–1 天 | V3-0-1 | done |
+
+> **V3-0-1 证据（会话 71，2026-12-04）**：
+> - `git rev-parse "v0.2.0^{commit}"` → `e54801e`（tag 对象 `3b94607`，`git cat-file -t v0.2.0` = `tag`）；`git tag` 共 11 个，全部未动。
+> - `git log --oneline -1 main` → `fb93a3c`（v0.3 文档提交）；`git merge-base --is-ancestor c30fb44 main` exit 0，规划起点可达。
+> - `node -v` → v26.7.0；`npm -v` → 12.0.2；运行时依赖 4 个 / 开发依赖 4 个，本轮零新增。
+> - `npm test` → tests 499 / pass 498 / fail 0 / skipped 1，exit 0。
+> - 契约核对：`src/types.ts:77-84`（`LlmChatResult` 现三字段）、`:105-110`（`AgentEvent` 四类未变）、`:69-74`（`LlmChatOptions` 未变）；`src/session/store.ts:32`（`SESSION_VERSION = 2`）、`:56-70`（`SessionFile`）；`src/mcp/config.ts:8-13`（`command` 必填）、`:122-183`（`parseServer` 只读已知键、忽略未知字段）。
+> - 产出：`plan.md` §5.2 新增「类型定稿」（`Usage` / `UsageSummary` / `SessionFile.usage` / `McpServerConfig` 新形状 + 校验规则）+ 5 条核对结论；§5.4 的 mcp 兼容问题由「待 V3-3-1 确认」改为已确认（只带 `url` 的配置在 0.2.0 报「command 必须是非空字符串」→ 单向升级）；`testing.md` §2.1 基线表填实测值（tag deref、开工 main、Node/npm、网络、契约基线）。
+
+> **V3-0-2 证据（会话 71，2026-12-04）**：
+> - 新增 `tests/fixtures/mcp-http-server.mjs`：同一进程同时提供 Streamable HTTP（`POST /mcp`）与旧式 SSE（`GET /sse` + `POST /messages`），方法 `initialize` / `ping` / `notifications/*` / `tools/list`（`echo`、`add`）/ `tools/call`；故障 `401` / `slow` / `abort` / `badjson`；CLI 与模块双入口；`close()` 结束 SSE 流 + destroy socket + 等 `server.close`。同目录 `mcp-http-server.d.mts` 提供类型声明（`.mjs` 给 node 直接跑，测试用 TS 检查）。
+> - 新增 `tests/mcp-fixture.test.ts`：`node --import tsx --test tests/mcp-fixture.test.ts` → tests 10 / pass 10 / fail 0，2.7s。覆盖 HTTP 全链路、SSE 全链路、4 种故障、10 次启停无 `MaxListeners` 警告、CLI `--port 0` 打印真实端口、真实 SDK `StreamableHTTPClientTransport`/`SSEClientTransport` 各握手一次。
+> - 全量回归：`npm test` → **509**（508 pass + 1 skip + 0 fail），exit 0；基线 499 未破，新增 10 例。
+> - 真实 SDK 探针（临时脚本，跑完删除）：HTTP → `tools: echo,add`、`echo → "sdk"`、`add(2,5) → 7`；SSE → `tools: echo,add`、`echo → "sse"`。
+> - 文档更新：testing §3 V3-0-2 表加单测行、附录 A 命令、附录 B 按实现重写（echo/add、`--slow-ms`、`/messages`、SDK 握手要求）、附录 C 矩阵加 `V3-0-2` 行。
 
 ## V3-1 · 网络错误重试（1.5 天）
 
