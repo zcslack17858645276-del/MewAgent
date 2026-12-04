@@ -6,16 +6,17 @@
 
 import type { LlmClient } from "../types.js";
 
-/** 三条内置命令名（顺序即 /help 展示顺序）。 */
-export const SLASH_COMMAND_NAMES = ["help", "clear", "model"] as const;
+/** 四条内置命令名（顺序即 /help 展示顺序）。 */
+export const SLASH_COMMAND_NAMES = ["help", "clear", "model", "cost"] as const;
 
 export type SlashCommandName = (typeof SLASH_COMMAND_NAMES)[number];
 
-/** 解析结果：三条内置命令 + 未知命令（未知命令同样返回结构化结果，便于提示且不发模型）。 */
+/** 解析结果：四条内置命令 + 未知命令（未知命令同样返回结构化结果，便于提示且不发模型）。 */
 export type SlashCommand =
   | { readonly kind: "help"; readonly args: readonly string[] }
   | { readonly kind: "clear"; readonly args: readonly string[] }
   | { readonly kind: "model"; readonly args: readonly string[] }
+  | { readonly kind: "cost"; readonly args: readonly string[] }
   | {
       readonly kind: "unknown";
       readonly raw: string;
@@ -23,12 +24,13 @@ export type SlashCommand =
       readonly args: readonly string[];
     };
 
-/** /help 的完整内容：三条命令 + 常用快捷键（不含 MCP 状态，MCP 接入后再补）。 */
+/** /help 的完整内容：四条命令 + 常用快捷键（不含 MCP 状态，MCP 接入后再补）。 */
 export const SLASH_HELP_TEXT = [
   "可用命令：",
   "  /help            显示本帮助",
   "  /clear           清空当前上下文并开始新会话（旧会话文件保留）",
   "  /model [name]    查看当前模型；带名称则切换（如 /model deepseek-chat）",
+  "  /cost            显示本次运行的 token 用量与估算成本",
   "",
   "快捷键：",
   "  Esc              空闲时清空输入；生成中中断当前回答",
@@ -77,12 +79,14 @@ export function parseSlash(input: string): SlashCommand | undefined {
       return { kind: "clear", args };
     case "model":
       return { kind: "model", args };
+    case "cost":
+      return { kind: "cost", args };
   }
 }
 
 /** V2-3-3：生成中执行 slash 的统一拒绝文案（App 在提交前拦截）。 */
 export const BUSY_SLASH_MESSAGE =
-  "生成中不能执行命令：请先按 Esc 中断当前回答，再输入 /help、/clear 或 /model。";
+  "生成中不能执行命令：请先按 Esc 中断当前回答，再输入 /help、/clear、/model 或 /cost。";
 
 /** V2-3-3：App 提交前的路由结果（纯函数，便于单测；不依赖 Ink）。 */
 export type SubmitRoute =
@@ -131,6 +135,8 @@ export interface SlashContext {
   readonly switchModel: (model: string) => SlashSwitchModelResult;
   /** 清空当前上下文并开启新会话，返回新会话信息。 */
   readonly clearSession: () => SlashSessionSummary;
+  /** 本次运行的用量快照（V3-2-2；`/cost` 只读，不清零）。 */
+  readonly cost: () => CostSnapshot;
 }
 
 /**
@@ -143,6 +149,67 @@ export type SlashOutcome =
   | { readonly kind: "clear"; readonly text: string; readonly session: SlashSessionSummary };
 
 const MESSAGE = (text: string): SlashOutcome => ({ kind: "message", text });
+
+/**
+ * `/cost` 的数据快照（V3-2-2，纯数据，由 index.ts 从 loop 的 `UsageSummary` 注入）。
+ *
+ * 这里不依赖 `AgentLoopResult`，沿用 commands.ts「只吃数据、不碰 IO」的约定。
+ */
+export interface CostSnapshot {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  /** 有多少轮走的是字符估算（>0 时数据行带「≈」）。 */
+  readonly estimatedTurns: number;
+  /** 美元/百万 token；缺任一即不显示金额（D5：不内置供应商价格）。 */
+  readonly priceInputPerMillion?: number | undefined;
+  readonly priceOutputPerMillion?: number | undefined;
+}
+
+/** 金额展示：≥0.01 两位小数；小额六位，避免「$0.00」让人误以为免费。 */
+function formatUsd(amount: number): string {
+  return amount >= 0.01 ? amount.toFixed(2) : amount.toFixed(6);
+}
+
+/**
+ * 渲染 `/cost` 文本（V3-2-2 验收：零值时必须精确显示「输入 0 / 输出 0 token（含 0 轮估算）」）。
+ *
+ * 金额只由用户配置的价格决定（D5）；估算轮次用「≈」标出，并明确「非账单」。
+ */
+export function formatCostReport(snapshot: CostSnapshot): string {
+  const approx = snapshot.estimatedTurns > 0 ? "≈" : "";
+  const lines = [
+    "成本统计（本次运行）：",
+    `输入 ${approx}${snapshot.promptTokens} / 输出 ${approx}${snapshot.completionTokens} token（含 ${snapshot.estimatedTurns} 轮估算）`,
+    `合计 ${approx}${snapshot.totalTokens} token`,
+  ];
+
+  const priceIn = snapshot.priceInputPerMillion;
+  const priceOut = snapshot.priceOutputPerMillion;
+  if (priceIn !== undefined && priceOut !== undefined) {
+    const amount = (snapshot.promptTokens * priceIn + snapshot.completionTokens * priceOut) / 1_000_000;
+    lines.push(
+      `金额：约 $${formatUsd(amount)}（按 MEWCODE_PRICE_INPUT=$${priceIn.toFixed(2)}/百万、MEWCODE_PRICE_OUTPUT=$${priceOut.toFixed(2)}/百万 计）`,
+    );
+  } else if (priceIn !== undefined) {
+    lines.push(
+      `金额：未显示——缺少 MEWCODE_PRICE_OUTPUT（已设置 MEWCODE_PRICE_INPUT=$${priceIn.toFixed(2)}/百万）；需要两个都配置才计算金额。`,
+    );
+  } else if (priceOut !== undefined) {
+    lines.push(
+      `金额：未显示——缺少 MEWCODE_PRICE_INPUT（已设置 MEWCODE_PRICE_OUTPUT=$${priceOut.toFixed(2)}/百万）；需要两个都配置才计算金额。`,
+    );
+  } else {
+    lines.push(
+      "金额：未显示——需要同时设置 MEWCODE_PRICE_INPUT 与 MEWCODE_PRICE_OUTPUT（美元/百万 token）；当前只显示 token 数。",
+    );
+  }
+
+  if (snapshot.estimatedTurns > 0) {
+    lines.push("（≈ 为字符估算，非供应商账单；接入真实 usage 后会自动去掉 ≈。）");
+  }
+  return lines.join("\n");
+}
 
 /** 执行一条已解析的 slash 命令；不会产生任何 LLM 调用。 */
 export function executeSlash(command: SlashCommand, context: SlashContext): SlashOutcome {
@@ -188,9 +255,12 @@ export function executeSlash(command: SlashCommand, context: SlashContext): Slas
       );
     }
 
+    case "cost":
+      return MESSAGE(formatCostReport(context.cost()));
+
     case "unknown": {
       const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
-      return MESSAGE(`${label}。\n输入 /help 查看可用命令（/help /clear /model）。`);
+      return MESSAGE(`${label}。\n输入 /help 查看可用命令（/help /clear /model /cost）。`);
     }
   }
 }
@@ -259,10 +329,11 @@ export function createSlashModelController(
   };
 }
 
-/** 把模型控制器与 /clear 回调组装成执行层上下文（纯数据 + 函数，不碰 IO）。 */
+/** 把模型控制器、/clear 回调与用量快照组装成执行层上下文（纯数据 + 函数，不碰 IO）。 */
 export function createSlashContext(
   controller: SlashModelController,
   clearSession: () => SlashSessionSummary,
+  cost: () => CostSnapshot,
 ): SlashContext {
   return {
     get currentModel() {
@@ -270,6 +341,7 @@ export function createSlashContext(
     },
     switchModel: (model: string) => controller.switchModel(model),
     clearSession,
+    cost,
   };
 }
 
@@ -291,6 +363,7 @@ export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
   { name: "help", usage: "/help", description: "显示帮助与快捷键" },
   { name: "clear", usage: "/clear", description: "清空上下文并开启新会话（旧会话文件保留）" },
   { name: "model", usage: "/model [name]", description: "查看当前模型；带名称则切换" },
+  { name: "cost", usage: "/cost", description: "显示本次运行的 token 用量与估算成本" },
 ];
 
 /**
