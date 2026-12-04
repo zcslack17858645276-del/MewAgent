@@ -618,13 +618,37 @@ npm run dev -- --mock --print "用 hello 工具向 Ada 问好"
 
 ```bash
 npm run typecheck     # tsc --noEmit（strict）
-npm test              # node:test，42 个测试文件 / 499 个用例（498 pass + 1 skip）
+npm test              # node:test，55 个测试文件 / 665 个用例（664 pass + 1 skip）
 npm run build         # 输出 dist/
 ```
 
-- 测试覆盖：SSE 解析、OpenAI 客户端、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话与多会话迁移、摘要压缩、Slash 解析/执行/候选补全、MCP 配置/客户端/适配器/权限集成、diff 生成与解析、TUI 组件辅助函数等。
+- 测试覆盖：SSE 解析、OpenAI 客户端（含重试与 usage）、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话 v3 迁移与多会话、摘要压缩与超时配置、Slash 解析/执行/候选补全（八条命令）、MCP 配置/客户端/远程传输/适配器/权限集成、diff 生成与解析、Markdown 渲染与工具输出折叠、TUI 组件辅助函数等。
 - CI：`.github/workflows/ci.yml`，Ubuntu + Node 22，执行 `npm ci` → `npm run typecheck` → `npm test`；每次 push 全绿。
-- 分级验收见 `docs/v0.2/testing.md`（A 级自动化 / B 级手工）；发布门禁见 `docs/v0.2/checklist.md`（37 项）；阶段验收记录在 `docs/v0.2/acceptance/`。
+- 分级验收见 `docs/v0.3/testing.md`（A 级自动化 / B 级手工）；发布门禁见 `docs/v0.3/checklist.md`；阶段验收记录在 `docs/v0.3/acceptance/`。
+
+## 维护者发布（Trusted Publishing）
+
+发布由 `.github/workflows/release.yml` 自动完成，不需要在仓库里保存 `NPM_TOKEN`：GitHub Actions 用 OIDC 换取短时 npm 令牌，`npm publish --provenance` 生成可核验的构建来源。
+
+**一次性配置（维护者，约 10 分钟）**
+
+1. 登录 npmjs.com，进入 `mewagent` 包 → **Settings → Trusted Publisher**；
+2. 选择 **GitHub Actions**，填写：
+   - Repository：`zcslack17858645276-del/MewAgent`
+   - Workflow filename：`release.yml`
+   - Environment：**留空**（workflow 未使用 GitHub Environment，填写会导致发布失败）；
+3. 保存后不需要额外令牌；如果之前配过 `NPM_TOKEN`，可以删掉。
+
+**发布步骤**
+
+1. 确认 `STATUS.md` 与 `docs/v0.3/checklist.md` 的发布门禁全绿；
+2. 合并 `release/v0.3.0`（版本号、CHANGELOG）到 `main`；
+3. 打并推送发布 tag：`git tag v0.3.0 && git push origin v0.3.0`；
+4. workflow 自动执行：判定 tag 形态 → 版本一致性 → typecheck → test → build → `npm pack` 文件清单校验 → `npm publish --provenance` → `gh release create`。
+
+**手动触发**：Actions → Release → Run workflow。`publish=false`（默认）只跑校验；`publish=true` 仅在当前 ref 是 `vX.Y.Z` tag 时真正发布。阶段 tag（如 `v0.3-s2`）不会触发发布。
+
+**应急手工发布**（Trusted Publisher 不可用时）：`npm publish --access public`（需要维护者 OTP），随后 `gh release create vX.Y.Z --generate-notes`，并在 `docs/v0.3/playbook.md` §3.3 记录原因。
 
 ## Windows 注意事项
 

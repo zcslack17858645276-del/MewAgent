@@ -81,13 +81,23 @@ Get-Content STATUS.md -TotalCount 20   # V3-4-1 之后的状态入口
 | `v0.3-s3` | MCP 远程完成 | 假 server + 真实远端通过、脱敏断言通过 |
 | `v0.3.0` | checklist 44 项全勾 | 全回归 + 发布后验证准备就绪 |
 
-发布流程（V3-4-2 之后）：
-1. 用户确认 `STATUS.md` 与 checklist 状态。
-2. 合并 `release/v0.3.0` 到 `main`（版本号 `0.2.0 → 0.3.0`、CHANGELOG 0.3.0 段）。
-3. 用户打 tag `v0.3.0` 并 push（agent 不动 tag）。
-4. `release.yml` 触发：typecheck → test → build → pack 校验 → `npm publish --provenance --access public` → `gh release create`。
-5. 失败：立刻停下报告，不重试发版；走 §8 回滚。
-6. 应急手工发布：`npm publish --access public`（需用户 OTP），步骤写进 `release/v0.3.0` 的说明里。
+发布流程（V3-4-2 起自动化，`.github/workflows/release.yml`）：
+
+1. **一次性前置（用户，约 10 分钟）**：在 npmjs.com → mewagent 包 → Settings → Trusted Publisher 添加
+   - Publisher: GitHub Actions
+   - Repository: `zcslack17858645276-del/MewAgent`
+   - Workflow filename: `release.yml`
+   - Environment: **留空**（workflow 未使用 environment，填了会校验失败）
+   - 配置后仓库不再需要 `NPM_TOKEN`；workflow 用 OIDC 换短时令牌并生成 provenance。
+2. 用户确认 `STATUS.md` 与 checklist 状态。
+3. 合并 `release/v0.3.0` 到 `main`（版本号 `0.2.0 → 0.3.0`、CHANGELOG 0.3.0 段）。
+4. 用户打 tag `v0.3.0` 并 push（agent 不动 tag）。
+5. `release.yml` 触发：
+   - `guard` 判定 tag 形态：只有 `^vX.Y.Z$` 才发布；`v0.3-s1` 这类阶段 tag 会跳过（不误发版）。
+   - `publish`：升级 npm 到 latest（Trusted Publishing 要求 ≥ 11.5.1）→ `npm ci` → 版本与 tag 一致性检查 → typecheck → test → build → `npm pack --dry-run` 文件清单校验（必须含 `dist/index.js`/README/示例，禁止 `src/`、`tests/`、`.map`）→ `npm publish --provenance --access public` → `gh release create`（已存在则跳过）。
+6. 手动触发：Actions → Release → Run workflow。默认 `publish=false` **只校验不发布**；`publish=true` 仅在当前 ref 是 `vX.Y.Z` tag 时生效，否则 guard 直接报错。
+7. 失败：立刻停下报告，不重试发版；走 §8 回滚。
+8. 应急手工发布（OIDC/Trusted Publisher 不可用时）：`npm publish --access public`（需用户 OTP），步骤写进 `release/v0.3.0` 的说明里；发布后手工补 `gh release create vX.Y.Z --generate-notes`。
 
 ## 4. 标准循环与 DoD
 

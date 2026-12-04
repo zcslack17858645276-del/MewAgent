@@ -174,7 +174,7 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V3-4-1 | v0.2 遗留收口 | `STATUS.md`（≤100 行）；改 `HANDOFF.md` §1/§6/§8、`AGENTS.md` §0、`CLAUDE.md`、根 `README.md` 索引；`docs/testing.md` HF-2/HF-3 8 条状态回填；npm `0.0.0-stage` 处置记录；旧分支待删清单 | `npm view mewagent versions` 只剩 `0.2.0`（或在 72h 窗口外已 deprecate 并有记录）；`STATUS.md` ≤100 行且索引可达；HF-2/3 8 条状态更新（通过/失败/仍待）；旧分支清单交用户（不自行删除）；demo 手跑一次留日志 | 0.5–1 天 | V3-3-3 | done |
-| V3-4-2 | 发布自动化 | `.github/workflows/release.yml`；`docs/v0.3/playbook.md` §3 发布流程；README「维护者发布」小节 | workflow 语法正确（`gh workflow view` 或 YAML 校验）；trigger = `workflow_dispatch` + `v*` tag；含 typecheck/test/build/pack 校验；`id-token: write` + `npm publish --provenance`；dry-run 到 `npm pack --dry-run` 通过；Trusted Publisher 配置步骤写清（用户一次性操作） | 0.5–1 天 | V3-4-1 | todo |
+| V3-4-2 | 发布自动化 | `.github/workflows/release.yml`；`docs/v0.3/playbook.md` §3 发布流程；README「维护者发布」小节 | workflow 语法正确（`gh workflow view` 或 YAML 校验）；trigger = `workflow_dispatch` + `v*` tag；含 typecheck/test/build/pack 校验；`id-token: write` + `npm publish --provenance`；dry-run 到 `npm pack --dry-run` 通过；Trusted Publisher 配置步骤写清（用户一次性操作） | 0.5–1 天 | V3-4-1 | done |
 | V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 44 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥580；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | todo |
 
 > **V3-4-1 证据（会话 85，2026-12-04）**：
@@ -186,6 +186,16 @@
 > - 3 分钟 demo：`demo/log-2026-12-04.txt`——离线 headless 可自动化部分已跑（`npm run dev -- --version`、两次 `--mock --print` 两轮工具链路），交互部分（审批、diff、`/mcp`、会话恢复）在 `STATUS.md` 待用户 #6 标明需人工。
 > - 回归：`npx tsc -p tsconfig.json` exit 0（`error TS` 0 处）；`npm test` → **665（664 pass + 1 skip + 0 fail）**，26 suites；`npm run build` exit 0。证据 `spikes/.out/v3-4-1-{typecheck,full,build}.txt`。
 > - 未覆盖：npm 包的最终处置（需用户 OTP）、HF-2/3 真实跨机复核、demo 交互段（均已在 STATUS.md 列明负责人/条件）。
+
+> **V3-4-2 证据（会话 86，2026-12-04）**：
+> - `guard` job：用 bash `^v[0-9]+\.[0-9]+\.[0-9]+$` 判定 `github.ref_name`，输出 `release`/`reason`。阶段 tag（`v0.3-s1` 等）落在 `release=false`，`publish` 不执行，**不会因推阶段 tag 误发版**；`workflow_dispatch` 默认 `publish=false` 只校验，`publish=true` 但 ref 不是发布 tag 时 guard 直接失败。
+> - `publish` job（`needs: guard`）：`permissions: contents: write` + `id-token: write`；`setup-node@v4` Node 22 + `cache: npm`，**不传 `registry-url`**（避免 `.npmrc` 令牌占位与 OIDC 冲突）；`npm install -g npm@latest`（Trusted Publishing 要求 npm ≥ 11.5.1，Node 22 自带 10.x）。
+> - 步骤顺序：checkout → npm 升级 → `npm ci` → tag 与 `package.json` 版本一致性（仅 tag）→ `npm run typecheck` → `npm test` → `npm run build` → `npm pack --dry-run --json` 文件清单校验 → `npm publish --provenance --access public` → `gh release create`（已存在则跳过）→ Step Summary 记录 guard 原因。
+> - pack 校验脚本：必需 `dist/index.js`、`README.md`、`mcp.example.json`、`.env.example`；禁止 `src/`、`tests/`；兼容 npm 10 的数组形态与 npm 11+ 的对象形态（本机 npm 12 实测为对象）。
+> - YAML 校验：PyYAML `safe_load` 通过，jobs = `guard`/`publish`，`on` = `push`/`workflow_dispatch`；证据 `spikes/.out/v3-4-2-yaml.txt`。
+> - 本地模拟：`npx tsc -p tsconfig.json` exit 0（`error TS` 0 处）；`npm test` → **665（664 pass + 1 skip + 0 fail）**；`npm run build` exit 0；`npm pack --dry-run` → **111 files / 210.9 kB**，4 个必需文件齐全、无 `src/`/`tests/`（`v3-4-2-pack.txt`）。证据：`spikes/.out/v3-4-2-{typecheck,test,build,pack,yaml}.txt`。
+> - 文档：`docs/v0.3/playbook.md` §3.3 重写为 8 步流程（Trusted Publisher 一次性前置：repo/workflow/environment 留空；应急手工 `npm publish --access public` + OTP）；根 `README.md` 新增「维护者发布（Trusted Publishing）」小节，并把「测试与 CI」的统计从 v0.2 的 42 文件/499 用例更新为 55 文件/665 用例、门禁链接改指 `docs/v0.3/`。
+> - 未覆盖（B 级，需用户）：npmjs.com 上配置 Trusted Publisher 并做一次真实 tag 发布/`workflow_dispatch` 校验（`docs/v0.3/testing.md:237-241`）。
 
 ## 计划外任务
 

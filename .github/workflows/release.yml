@@ -1,0 +1,162 @@
+name: Release
+
+# 发布流水线：推发布 tag（vX.Y.Z）或手动触发（默认只校验）。
+# 设计要点：
+# - 阶段 tag（v0.3-s1 等）也匹配 `v*`，但 guard 任务会把它们判为非发布 tag 并跳过，
+#   不会出现「推了阶段 tag 就误发版」的情况。
+# - 发布走 npm Trusted Publishing（OIDC + provenance），不需要在仓库里放 NPM_TOKEN；
+#   前置：npmjs.com 上为 mewagent 配置 Trusted Publisher（见 README「维护者发布」）。
+# - 手工应急发布（无 OIDC 时）仍可用 `npm publish --access public` + OTP，见 playbook §3.3。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "true = 真正发布（要求当前 ref 是 vX.Y.Z tag）；默认只做校验"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: 判定是否为发布 tag
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      reason: ${{ steps.check.outputs.reason }}
+    steps:
+      - name: Check tag shape
+        id: check
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "reason=发布 tag $REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT" == "workflow_dispatch" && "$MANUAL_PUBLISH" == "true" ]]; then
+            if [[ "$REF_TYPE" == "tag" && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "release=true" >> "$GITHUB_OUTPUT"
+              echo "reason=手动发布 tag $REF_NAME" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::手动发布要求当前 ref 是 vX.Y.Z tag（当前 $REF_TYPE/$REF_NAME）"
+              exit 1
+            fi
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "reason=非发布 tag（$REF_TYPE/$REF_NAME），只校验不发布" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    name: 校验并发布 npm
+    needs: guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 创建 GitHub Release
+      id-token: write # npm provenance（OIDC）
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      # Trusted Publishing 需要 npm >= 11.5.1；Node 22 自带 npm 10.x，这里显式升级。
+      - name: Upgrade npm
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check version matches tag
+        if: github.ref_type == 'tag'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pkg_version="$(node -p "require('./package.json').version")"
+          tag_version="${REF_NAME#v}"
+          if [[ "$pkg_version" != "$tag_version" ]]; then
+            echo "::error::package.json 版本 $pkg_version 与 tag $REF_NAME 不一致；请先改版本再打 tag"
+            exit 1
+          fi
+          echo "版本一致：$pkg_version"
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Verify package contents
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > /tmp/pack.json
+          node <<'NODE'
+          const fs = require("node:fs");
+          const raw = JSON.parse(fs.readFileSync("/tmp/pack.json", "utf8"));
+          // npm 10 输出数组，npm 11+ 输出以包名为键的对象，两种都兼容
+          const pack = Array.isArray(raw) ? raw[0] : raw[Object.keys(raw)[0]];
+          const files = pack.files.map((f) => f.path);
+          const required = ["dist/index.js", "README.md", "mcp.example.json", ".env.example"];
+          const missing = required.filter((p) => !files.includes(p));
+          const forbidden = files.filter((p) => p.startsWith("src/") || p.startsWith("tests/"));
+          if (missing.length > 0) {
+            console.error(`tarball 缺少文件：${missing.join(", ")}`);
+            process.exit(1);
+          }
+          if (forbidden.length > 0) {
+            console.error(`tarball 含不该发布的文件：${forbidden.join(", ")}`);
+            process.exit(1);
+          }
+          console.log(`tarball 校验通过：${files.length} 个文件，${(pack.size / 1024).toFixed(1)} kB`);
+          NODE
+
+      - name: Publish to npm (provenance)
+        if: needs.guard.outputs.release == 'true' || inputs.publish == true
+        run: npm publish --provenance --access public
+
+      - name: Create GitHub Release
+        if: needs.guard.outputs.release == 'true' || inputs.publish == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$REF_NAME" >/dev/null 2>&1; then
+            echo "Release $REF_NAME 已存在，跳过"
+          else
+            gh release create "$REF_NAME" --title "$REF_NAME" --generate-notes
+          fi
+
+      - name: Summary
+        if: always()
+        env:
+          GUARD_REASON: ${{ needs.guard.outputs.reason }}
+          GUARD_RELEASE: ${{ needs.guard.outputs.release }}
+        run: |
+          {
+            echo "## Release 结果"
+            echo "- guard：$GUARD_REASON"
+            echo "- 是否发布：$GUARD_RELEASE"
+          } >> "$GITHUB_STEP_SUMMARY"
