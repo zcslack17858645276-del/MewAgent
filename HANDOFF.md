@@ -904,7 +904,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：验收 npm 发布（用户 `airice` 完成 npm 登录与账号 2FA 后发布）——registry 上同时存在历史测试占位 `0.0.0-stage`（2026-12-04 09:24）与正式版 `0.2.0`（09:26），`dist-tags.latest` = `0.2.0`；`npm view mewagent version` = `0.2.0`、`dist.shasum` = `3c7cae966772829d9df0d480dfeb114078d9f744`（与本地 `npm publish --dry-run` 一致）；在干净临时目录 `npx mewagent@0.2.0 --mock --print "你好"` exit 0。打 annotated tag `v0.2.0`（指向 `e54801e`）并推送；创建 GitHub Release（`https://github.com/zcslack17858645276-del/MewAgent/releases/tag/v0.2.0`）；新增发布记录 `docs/v0.2/acceptance/v0.2.0-release.md`；CHANGELOG 日期 `2026-12-01` → `2026-12-04`；同步 tasks/README/checklist。
 - **验证（A 级）**：`npm run typecheck` exit 0；`npm test` 499（498 pass + 1 skip + 0 fail）；`npm run build` exit 0；P0 B：`npm view mewagent version` = 0.2.0、shasum 匹配、干净目录 `npx mewagent@0.2.0 --mock --print` exit 0；证据 `spikes/.out/v2-5-4-{registry2,versions2,npx-registry2,release,release-view}.*`。
-- **产出/提交**：分支 `v2/V2-5-4-release`；分支提交 `TBD`；PR #27 待创建（由 agent 按 §5.8 全自动创建并 squash 合并）。
+- **产出/提交**：分支 `v2/V2-5-4-release`；分支提交 `b1ebf1a`；PR #27 待创建（由 agent 按 §5.8 全自动创建并 squash 合并）。
 - **当前可运行状态**：main = `e54801e`；tag `v0.2.0` = `e54801e` 已推送；npm `mewagent@0.2.0` 为 `latest`；GitHub Release `v0.2.0` 已发布（非 draft）。
 - **遗留问题/坑**：① npm 发布后 registry 索引有数秒–数分钟延迟（首次 `npm view` 可能仍只看到旧版本，以 `dist-tags` 稳定后为准）；② `mewagent@0.0.0-stage` 占位版本仍在（不影响 `latest`；如需清理，用户可用 `npm deprecate mewagent@0.0.0-stage "占位版本，请使用 0.2.0"` 或 72h 内 `npm unpublish mewagent@0.0.0-stage`，需 OTP）；③ npm 发布需要账号 2FA（Auth and Writes）或带 bypass 2FA 的 granular token。
 - **下次第一步**：V2-5-5（最终验收与收尾：checklist 全勾、12 条成功标准逐条证据、v0.1 330 回归 + 新增全绿、知识交接）。
