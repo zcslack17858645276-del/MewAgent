@@ -44,11 +44,12 @@ npm run dev -- --print "用一句话介绍这个项目"
 
 | 项 | 值 |
 |---|---|
-| 基线 tag | `v0.2.0` = `e54801e` |
-| 起点提交 | `c30fb44`（main，干净同步） |
-| 本机 Node / npm | 26.x / 11.x（开发用）；CI 固定 Node 22 |
-| 代理 | `http://127.0.0.1:7890`（真实远端 MCP、GitHub 相关需带 `HTTP_PROXY`/`HTTPS_PROXY`） |
+| 基线 tag | `v0.2.0`（annotated tag `3b94607` → commit `e54801e`）；本地共 11 个 tag，全部未动 |
+| 规划起点 | `c30fb44`（写入 v0.3 plan 时的 main）；**V3-0-1 开工时 main = `fb93a3c`**（v0.3 文档提交） |
+| 本机 Node / npm | v26.7.0 / 12.0.2（2026-12-04 实测）；CI 固定 Node 22 |
+| 网络 | 全局代理 `http://127.0.0.1:7890`（2026-12-04 19:00 实测未监听）；同日 `api.github.com` 与 `git ls-remote github.com` 直连可用 → 需要代理时再开，git 可临时 `-c http.proxy= -c https.proxy=` |
 | 基线测试数 | 499（498 pass + 1 skip：POSIX 0600 用例，Windows 预期跳过） |
+| 契约基线 | `src/types.ts` 110 行；`SESSION_VERSION = 2`；`McpServerConfig` 仅 stdio |
 
 ### 2.2 v0.3 新增环境变量
 
@@ -89,9 +90,10 @@ npm run dev -- --print "用一句话介绍这个项目"
 | 级别 | 步骤 | 预期 |
 |---|---|---|
 | P0 A | `node tests/fixtures/mcp-http-server.mjs --port 0` 启动，读打印的端口 | 0.5s 内监听成功，打印真实端口 |
-| P0 A | `curl -s http://127.0.0.1:<port>/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | 返回 `{"result":{"tools":[…]}}`，含 2 个示例工具 |
-| P0 A | 分别以 `--fault=401`、`--fault=slow`、`--fault=abort`、`--fault=badjson` 起停 | 各自返回 401 / 延迟 >8s / 连接中断 / 非法 JSON，进程能 Ctrl+C 干净退出 |
+| P0 A | `curl -s http://127.0.0.1:<port>/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | 返回 `{"result":{"tools":[…]}}`，含 2 个示例工具 `echo` / `add` |
+| P0 A | 分别以 `--fault 401`、`--fault slow`、`--fault abort`、`--fault badjson` 起停 | 各自返回 401 / 延迟 `slowMs`（默认 9s）/ 连接中断 / 非法 JSON，进程能 Ctrl+C 干净退出 |
 | P0 A | 夹具启动/关停各 10 次 | 无 `MaxListenersExceededWarning`、无端口占用残留 |
+| P0 A | `node --import tsx --test tests/mcp-fixture.test.ts` | tests 10 / pass 10；含真实 SDK `StreamableHTTPClientTransport` 与 `SSEClientTransport` 各握手一次 |
 
 ### V3-1-1 重试与退避实现
 
@@ -341,17 +343,19 @@ $env:MEWCODE_MCP="1"; npm run dev
 
 ## 附录 B 夹具约定（`tests/fixtures/mcp-http-server.mjs`）
 
-- 纯 `node:http`，零依赖；`export function startFakeMcpServer(options)` 返回 `{ url, port, close }`。
-- 支持两种模式：`streamable`（POST `/mcp`）与 `sse`（GET `/sse` + POST `/message`）。
-- 方法：`initialize`、`tools/list`（2 个示例工具：`echo`、`fail`）、`tools/call`。
-- 故障：`--fault 401|slow|abort|badjson`；`slow` 默认延迟 10s（可 `--delay` 覆盖）。
-- 测试内用 `await server.close()`，禁止 `process.exit`；断言进程无残留句柄。
-- 夹具不读网络、不读仓库外文件，CI 与本地行为一致。
+- 纯 `node:http`，零依赖。两种用法：直接 `node tests/fixtures/mcp-http-server.mjs --port 0`（打印真实端口）；或 `import { startFakeMcpServer } from "./fixtures/mcp-http-server.mjs"`（测试首选，无子进程与端口竞态）。
+- `startFakeMcpServer(options)` 返回 `{ host, port, url, sseUrl, close }`；选项：`host` / `port` / `fault` / `slowMs` / `quiet` / `sseResponse`。
+- **同一进程同时提供两种传输**（不是二选一）：Streamable HTTP 走 `POST /mcp`（默认 JSON 响应，`sseResponse: true` 时用单条 `event: message` 响应）；旧式 SSE 走 `GET /sse`（先发 `event: endpoint` → `/messages?sessionId=…`，响应推回同一条流）。另有 `GET /health` 探活。
+- 方法：`initialize`（响应带 `mcp-session-id`）、`ping`、`notifications/*`（202 空 body）、`tools/list`（2 个示例工具 `echo` / `add`）、`tools/call`（未知工具返回 `isError: true`，不是 JSON-RPC error）。
+- 故障：`fault` = `401`（带 `WWW-Authenticate: Bearer`）/ `badjson`（200 但 body 非法 JSON）/ `abort`（直接 destroy 连接）/ `slow`（延迟 `slowMs` 后响应，默认 9000；单测传 300，避免拖慢）。
+- 测试内 `await server.close()` 会结束 SSE 流、destroy 全部 socket 并等待 `server.close`；禁止 `process.exit`（CLI 入口例外，由 SIGINT/SIGTERM 触发）。
+- 夹具不读网络、不读仓库外文件，CI 与本地行为一致。`tests/mcp-fixture.test.ts` 覆盖：HTTP 全链路、SSE 全链路、4 种故障、10 次启停无 `MaxListeners` 警告、CLI 启动，以及**真实 SDK** `StreamableHTTPClientTransport` / `SSEClientTransport` 各握手一次（夹具必须能被 0.3 实际使用的 transport 接受，而不只是与手写 JSON-RPC 自洽）。
 
 ## 附录 C 任务 → 测试文件矩阵
 
 | task | 新增/改动测试文件 |
 |---|---|
+| V3-0-2 | `tests/mcp-fixture.test.ts`（含真实 SDK 握手） |
 | V3-1-1/V3-1-2 | `tests/retry.test.ts` |
 | V3-2-1 | `tests/usage-parse.test.ts` |
 | V3-2-2 | `tests/cost.test.ts` |

@@ -260,12 +260,63 @@
 | `AgentEvent`（types.ts） | `assistant_text` / `tool_start` / `tool_end` / `turn_end` | **不变** | UI 契约不动，重试用注入回调而非事件 |
 | `AgentLoopResult` | `messages`/`stopReason`/`finishReason`/`steps`/`toolCallCount`/`durationMs` | **+ `usage?: UsageSummary`** | 可选字段，调用方不读也不崩 |
 | `SessionFile` | `version: 2`（`SESSION_VERSION`） | **`version: 3` + `usage` 汇总** | v1/v2 自动迁移留 `.bak`；0.2.0 读 v3 报「不支持的会话版本：3（期望 2）」 |
-| `McpServerConfig` | `command` / `args` / `env` / `trustReadOnly` | **+ `url` / `headers` / `timeoutMs`** | `command` 与 `url` 二选一；旧配置无需改 |
+| `McpServerConfig` | `command` / `args` / `env` / `trustReadOnly` | **+ `url` / `type` / `headers` / `timeoutMs`** | `command` 与 `url` 二选一；旧配置无需改 |
 | `memory.md` / 主题 / slash 命令 | — | **不改契约** | 新增 `context/memory.ts`、`ui/markdown.ts`、`ui/theme.ts`；命令沿用 `ui/commands.ts` 既有表 |
 | `ToolSpec` / `Gate` / `ToolResult` | — | **不变** | 工具与权限层零改动 |
 | `LlmChatOptions` | `signal` / `onText` | **不变** | `onRetry` 落在 `createOpenAiLlmClient` 工厂参数，不进 options |
 
 新增类型**不放进** `types.ts`（保持唯一契约文件的最小集）：`RetryPolicy`（`llm/retry.ts`）、`UsageSummary`（`agent/loop.ts` 导出）、`CompressEvent`（`context/compress.ts`）、`MemorySnapshot`（`context/memory.ts`）、`ThemeName`（`ui/theme.ts`）。
+
+#### 类型定稿（V3-0-1 核对后）
+
+```ts
+// src/types.ts —— 只动这两处，其余字段一字不改
+export interface Usage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  /** 供应商没给 usage、由客户端按字符数估算时为 true */
+  estimated?: boolean;
+}
+export interface LlmChatResult {
+  content: string;
+  toolCalls: ToolCall[];
+  finishReason: string;
+  usage?: Usage; // 新增
+}
+
+// src/agent/loop.ts —— 不进 types.ts
+export interface UsageSummary {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  /** 累加过程中走估算的步数；全为供应商数据时为 0 */
+  estimatedTurns: number;
+}
+
+// src/session/store.ts —— version 3（v2 迁移时补 { 0, 0, 0, 0 }）
+readonly usage?: UsageSummary;
+
+// src/mcp/config.ts —— command 与 url 恰有一个
+export interface McpServerConfig {
+  readonly command?: string;
+  readonly args?: string[];
+  readonly env?: Record<string, string>;
+  readonly trustReadOnly?: boolean;
+  readonly url?: string;                     // 仅 http(s)
+  readonly type?: "sse" | "http";            // 缺省按 URL /mcp 走 Streamable HTTP，/sse 或 "sse" 走 SSE
+  readonly headers?: Record<string, string>; // 支持 ${ENV}
+  readonly timeoutMs?: number;               // 调用超时，默认 60000，夹取 1000–600000；连接超时固定 8000
+}
+```
+
+核对结论（V3-0-1，按当前代码逐条比对）：
+
+- `LlmChatResult` 现为 `content` / `toolCalls` / `finishReason`（`src/types.ts:77-84`），加 `usage?` 不破 mock 与既有测试。
+- `AgentEvent` 四类未变（`src/types.ts:105-110`）；`LlmChatOptions` 未变（`src/types.ts:69-74`）→ **`onRetry` 落在 `createOpenAiLlmClient` 工厂参数，不进契约**。
+- `SessionFile.version = 2`（`src/session/store.ts:32`），v3 只加 `usage` 字段，`messages` 结构不动。
+- `McpServerConfig.command` 现为必填（`src/mcp/config.ts:8-13`），V3-3-1 改为可选并加二选一校验；`parseServer` 只读已知键、**忽略未知字段**（`src/mcp/config.ts:122-183`）。
+- 由此推出兼容性事实：0.2.0 读到只含 `url` 的配置不会报「未知字段」，而是在 `src/mcp/config.ts:133-139` 报「command 必须是非空字符串」→ 远程配置是**单向升级**，V3-3-3 的 README「从 0.2.0 升级」小节必须写清「升级到 0.3 后再把该 server 改成 `url`」。
 
 > 说明：按 v0.2 先例，`docs/spec.md` 保持冻结（v0.1 历史依据）。本次契约增量记录在本文 §5.2 与 `HANDOFF.md` §4/§7；若用户要求回写 `docs/spec.md`，在 V3-0-1 一并执行。
 
@@ -299,7 +350,7 @@
 ### 5.4 兼容与迁移
 
 - **会话**：v0.3 写 v3。读 v1/v2 时先备份 `<id>.json.bak` 再迁移；字段只增不改，`messages` 结构不动。**降级不兼容**：0.2.0 打开 v3 会话会报「不支持的会话版本：3（期望 2）」并跳过该会话（不崩、不丢文件）。
-- **mcp.json**：旧 `{command,args}` 配置继续可用；新增字段对旧版本是未知字段——V3-3-1 需确认 0.2.0 的校验是否会拒绝未知字段，若是则在 README"从 0.2.0 升级"小节写清"升级后再加 `url`"。
+- **mcp.json**：旧 `{command,args}` 配置继续可用；新增字段对旧版本是未知字段——**V3-0-1 已核对**：0.2.0 的 `parseServer` 忽略未知字段，但会在 `command` 缺失时报「command 必须是非空字符串」，所以「只带 `url`」的配置是单向升级，README「从 0.2.0 升级」小节要写清「升级后再改远程」。
 - **types.ts**：仅加可选字段，不涉及 `AgentEvent`，UI/工具层无需改动；语义版本按 minor 升到 `0.3.0`。
 - **环境变量**：全部可选，缺省行为与 v0.2 完全一致（`MEWCODE_SUMMARY_TIMEOUT_MS` / `MEWCODE_PRICE_INPUT` / `MEWCODE_PRICE_OUTPUT` / `MEWCODE_RETRY_MAX` / `MEWCODE_MEMORY` / `MEWCODE_THEME`）。
 - **`memory.md`**：纯新增文件，不读就不生效；`MEWCODE_MEMORY=0` 可完全退回 v0.2 行为。旧工作区没有 `.mewcode/memory.md` 时不注入任何内容。
