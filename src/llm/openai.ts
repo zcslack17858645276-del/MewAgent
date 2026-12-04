@@ -11,7 +11,15 @@
 // - 有 tool_calls 时 finishReason 以实际数据为准（有些供应商返回 stop）。
 
 import { toApiMessages } from "../agent/messages.js";
-import type { LlmChatOptions, LlmChatResult, LlmClient, Message, ToolCall, ToolSpec } from "../types.js";
+import type {
+  LlmChatOptions,
+  LlmChatResult,
+  LlmClient,
+  Message,
+  ToolCall,
+  ToolSpec,
+  Usage,
+} from "../types.js";
 import { isRetryableError, parseRetryAfter, withRetry } from "./retry.js";
 import type { RetryAttemptInfo, RetryPolicy } from "./retry.js";
 import { parseSseStream } from "./sse.js";
@@ -161,6 +169,30 @@ interface DeltaChunk {
   content: string;
   toolCallDeltas: ToolCallDelta[];
   finishReason: string | null;
+  /** V3-2-1：末块（或 `stream_options.include_usage` 追加块）里的用量。 */
+  usage?: Usage;
+}
+
+/** 单个 token 计数：只接受有限非负数字，其余一律视为缺失。 */
+function toTokenCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.trunc(value);
+}
+
+/**
+ * V3-2-1：把供应商的 `usage` 对象换算成契约里的 `Usage`。
+ *
+ * 只做宽松解析——字段缺失、类型不对、负数都返回 null（调用方当作"没有 usage"），
+ * 不因为用量字段有问题就中断整轮对话：文本已经产出，不该被统计字段拖垮。
+ * `total_tokens` 缺失时用输入 + 输出补上。
+ */
+export function toUsage(value: unknown): Usage | null {
+  if (!isRecord(value)) return null;
+  const promptTokens = toTokenCount(value.prompt_tokens);
+  const completionTokens = toTokenCount(value.completion_tokens);
+  if (promptTokens === null || completionTokens === null) return null;
+  const totalTokens = toTokenCount(value.total_tokens) ?? promptTokens + completionTokens;
+  return { promptTokens, completionTokens, totalTokens };
 }
 
 function toToolCallDelta(value: unknown): ToolCallDelta | null {
@@ -190,6 +222,10 @@ function readDeltaChunk(payload: string): DeltaChunk {
 
   const chunk: DeltaChunk = { content: "", toolCallDeltas: [], finishReason: null };
   if (!isRecord(parsed)) return chunk;
+
+  // usage 先解析：它通常出现在 `choices: []` 的独立末块里，不能因为 choices 为空就提前返回。
+  const usage = toUsage(parsed.usage);
+  if (usage !== null) chunk.usage = usage;
 
   const choices = parsed.choices;
   if (!Array.isArray(choices) || choices.length === 0) return chunk;
@@ -282,6 +318,9 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
         model: config.model,
         messages: toApiMessages(messages),
         stream: true,
+        // V3-2-1：让 OpenAI 兼容服务在流末块补一条 usage（DeepSeek 等支持）；
+        // 不支持的服务会忽略这个字段，此时 usage 缺省、由上层决定是否估算。
+        stream_options: { include_usage: true },
       };
       if (tools.length > 0) requestBody.tools = tools;
 
@@ -318,12 +357,14 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
 
         let content = "";
         let finishReason: string | null = null;
+        let usage: Usage | undefined;
         const toolCallDeltas: ToolCallDelta[] = [];
 
         for await (const payload of parseSseStream(response.body, { signal })) {
           throwIfAborted(signal);
 
           const chunk = readDeltaChunk(payload);
+          if (chunk.usage !== undefined) usage = chunk.usage;
           if (chunk.content !== "") {
             outputStarted = true;
             content += chunk.content;
@@ -342,6 +383,8 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
           toolCalls,
           // 方案 §6.2：以实际数据为准，避免供应商把 tool_calls 报成 stop。
           finishReason: toolCalls.length > 0 ? "tool_calls" : finishReason ?? "stop",
+          // 没 usage 时不带这个键：调用方的 deepEqual 断言与 JSON 序列化都不该被 undefined 污染。
+          ...(usage === undefined ? {} : { usage }),
         };
       };
 
