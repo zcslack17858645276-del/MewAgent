@@ -1,0 +1,56 @@
+﻿== mewagent 3 分钟 demo（离线 mock 版，2026-12-04） ==
+
+$ npm run dev -- --mock --print "你好"
+node.exe : npm notice run mewagent@0.2.0 dev
+所在位置 行:1 字符: 1
++ & "D:\nodejs/node.exe" "D:\nodejs\node_global/node_modules/npm/bin/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (npm notice run mewagent@0.2.0 dev:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+npm notice run tsx src/index.ts --mock --print 你好
+mewagent 0.2.0 · headless（mock 离线两轮）
+workspace: D:\workplace\AIAgent\MewCode
+model: deepseek-flash
+base-url: https://api.deepseek.com
+mock: true
+prompt: 你好
+--- 第 1 轮：模型 → 工具调用 ---
+tool_call: read_file {"path":"README.md"}
+
+--- 第 2 轮：模型 → 最终文本 ---
+你好！我是 MewAgent 的离线 mock。两轮链路已跑通：第一轮我请求调用 read_file，第二轮收到工具结果后给出这段总结。真实工具执行在 S2 接入。
+finish: stop
+
+$ npm run dev -- --version
+node.exe : npm notice run mewagent@0.2.0 dev
+所在位置 行:1 字符: 1
++ & "D:\nodejs/node.exe" "D:\nodejs\node_global/node_modules/npm/bin/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (npm notice run mewagent@0.2.0 dev:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+npm notice run tsx src/index.ts --version
+0.2.0
+
+$ npm run dev -- --mock --print "读 README.md 的架构一节"
+node.exe : npm notice run mewagent@0.2.0 dev
+所在位置 行:1 字符: 1
++ & "D:\nodejs/node.exe" "D:\nodejs\node_global/node_modules/npm/bin/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (npm notice run mewagent@0.2.0 dev:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+npm notice run tsx src/index.ts --mock --print 读 README.md 的架构一节
+mewagent 0.2.0 · headless（mock 离线两轮）
+workspace: D:\workplace\AIAgent\MewCode
+model: deepseek-flash
+base-url: https://api.deepseek.com
+mock: true
+prompt: 读 README.md 的架构一节
+--- 第 1 轮：模型 → 工具调用 ---
+tool_call: read_file {"path":"README.md"}
+
+--- 第 2 轮：模型 → 最终文本 ---
+你好！我是 MewAgent 的离线 mock。两轮链路已跑通：第一轮我请求调用 read_file，第二轮收到工具结果后给出这段总结。真实工具执行在 S2 接入。
+finish: stop

@@ -173,9 +173,19 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V3-4-1 | v0.2 遗留收口 | `STATUS.md`（≤100 行）；改 `HANDOFF.md` §1/§6/§8、`AGENTS.md` §0、`CLAUDE.md`、根 `README.md` 索引；`docs/testing.md` HF-2/HF-3 8 条状态回填；npm `0.0.0-stage` 处置记录；旧分支待删清单 | `npm view mewagent versions` 只剩 `0.2.0`（或在 72h 窗口外已 deprecate 并有记录）；`STATUS.md` ≤100 行且索引可达；HF-2/3 8 条状态更新（通过/失败/仍待）；旧分支清单交用户（不自行删除）；demo 手跑一次留日志 | 0.5–1 天 | V3-3-3 | todo |
+| V3-4-1 | v0.2 遗留收口 | `STATUS.md`（≤100 行）；改 `HANDOFF.md` §1/§6/§8、`AGENTS.md` §0、`CLAUDE.md`、根 `README.md` 索引；`docs/testing.md` HF-2/HF-3 8 条状态回填；npm `0.0.0-stage` 处置记录；旧分支待删清单 | `npm view mewagent versions` 只剩 `0.2.0`（或在 72h 窗口外已 deprecate 并有记录）；`STATUS.md` ≤100 行且索引可达；HF-2/3 8 条状态更新（通过/失败/仍待）；旧分支清单交用户（不自行删除）；demo 手跑一次留日志 | 0.5–1 天 | V3-3-3 | done |
 | V3-4-2 | 发布自动化 | `.github/workflows/release.yml`；`docs/v0.3/playbook.md` §3 发布流程；README「维护者发布」小节 | workflow 语法正确（`gh workflow view` 或 YAML 校验）；trigger = `workflow_dispatch` + `v*` tag；含 typecheck/test/build/pack 校验；`id-token: write` + `npm publish --provenance`；dry-run 到 `npm pack --dry-run` 通过；Trusted Publisher 配置步骤写清（用户一次性操作） | 0.5–1 天 | V3-4-1 | todo |
 | V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 44 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥580；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | todo |
+
+> **V3-4-1 证据（会话 85，2026-12-04）**：
+> - `STATUS.md`：仓库根新增，**61 行**（≤100），含版本/阶段表、tag 表、下一步（V3-4-2 / V3-4-3）、6 条待用户阻塞、9 个文档入口、更新约定；`HANDOFF.md` §1 顶部加「只看 STATUS.md」指针、§6 看板行、§8 文档索引均指向它。
+> - 索引同步：`AGENTS.md` §0 改为 5 步（STATUS.md 第一位、看板/测试手册改指 `docs/v0.3/`）；`CLAUDE.md` 开工三步与「当前状态」段更新；根 `README.md` 文档索引首行加 `STATUS.md`；`docs/v0.3/README.md` 文档地图补 `STATUS.md` 与 `branch-cleanup.md`。
+> - HF-2/HF-3 8 条（`docs/testing.md`）：状态从「⏳ 待用户」改为「⏳ 仍待（2026-12-04 复核：原因）」并各加一段复核说明——本机无可用的第二台干净机器/普通用户环境，**未声称任何通过**；执行后只需改结果单元格 + 附证据文件名。
+> - npm `0.0.0-stage` 处置记录：实测 `npm view mewagent versions` → `["0.0.0-stage","0.2.0"]`、`dist-tags.latest = 0.2.0`；`npm whoami` → **401**（本机无 npm 凭据，agent 无法 unpublish/deprecate）。72h unpublish 窗口截止 **2026-12-07T01:24Z（本地 12-07 09:24）**；给用户的命令：窗口内 `npm unpublish mewagent@0.0.0-stage`（需 OTP），过期改 `npm deprecate mewagent@0.0.0-stage "占位包，请用 0.2.0+"`。同时记入 `STATUS.md` 待用户 #2。
+> - 旧分支清单：新增 `docs/v0.3/branch-cleanup.md`——远端约 70 条（task/* 40、fix/* 7、v2/V2-* 29、v3/* 5、release/v0.1.0 1）+ 本地 9 条，附预览与 `git push origin --delete` 批量命令、本地 `git branch -D` 命令、删后自检；**本会话未删除任何分支**（策略层拦截 + 需用户确认）。
+> - 3 分钟 demo：`demo/log-2026-12-04.txt`——离线 headless 可自动化部分已跑（`npm run dev -- --version`、两次 `--mock --print` 两轮工具链路），交互部分（审批、diff、`/mcp`、会话恢复）在 `STATUS.md` 待用户 #6 标明需人工。
+> - 回归：`npx tsc -p tsconfig.json` exit 0（`error TS` 0 处）；`npm test` → **665（664 pass + 1 skip + 0 fail）**，26 suites；`npm run build` exit 0。证据 `spikes/.out/v3-4-1-{typecheck,full,build}.txt`。
+> - 未覆盖：npm 包的最终处置（需用户 OTP）、HF-2/3 真实跨机复核、demo 交互段（均已在 STATUS.md 列明负责人/条件）。
 
 ## 计划外任务
 

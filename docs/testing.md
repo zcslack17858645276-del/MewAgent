@@ -803,10 +803,12 @@ tag `v0.1-s2` 已打并 push；跑 S0–S2 全部自动化；按 §4 S2 回归�
 
 | # | 级别 | 检查项 | 预期 | 优先级 | 结果 |
 |---|---|---|---|---|---|
-| 1 | B | Windows 一行安装 | 干净 PowerShell 里 `irm https://raw.githubusercontent.com/zcslack17858645276-del/MewAgent/main/scripts/install.ps1 | iex` 完成后，新开终端 `mewagent --version` 输出 0.1.0 | P0 | ⏳ 待用户 |
-| 2 | B | macOS/Linux 一行安装 | `curl -fsSL https://raw.githubusercontent.com/zcslack17858645276-del/MewAgent/main/scripts/install.sh | bash` 后 `mewagent --version` 输出 0.1.0 | P0 | ⏳ 待用户 |
-| 3 | B | 安装后开箱可用 | 任意目录 `mewagent --mock --print "你好"` 正常；交互式首次启动会弹配置向导（HF-1） | P1 | ⏳ 待用户 |
-| 4 | B | 卸载与升级 | `npm uninstall -g mewagent` 后可干净重装；重跑安装脚本即升级到最新 `main` | P1 | ⏳ 待用户 |
+| 1 | B | Windows 一行安装 | 干净 PowerShell 里 `irm https://raw.githubusercontent.com/zcslack17858645276-del/MewAgent/main/scripts/install.ps1 | iex` 完成后，新开终端 `mewagent --version` 输出 0.1.0 | P0 | ⏳ 仍待（2026-12-04 复核：未执行） |
+| 2 | B | macOS/Linux 一行安装 | `curl -fsSL https://raw.githubusercontent.com/zcslack17858645276-del/MewAgent/main/scripts/install.sh | bash` 后 `mewagent --version` 输出 0.1.0 | P0 | ⏳ 仍待（2026-12-04 复核：无 mac/Linux 机器） |
+| 3 | B | 安装后开箱可用 | 任意目录 `mewagent --mock --print "你好"` 正常；交互式首次启动会弹配置向导（HF-1） | P1 | ⏳ 仍待（2026-12-04 复核：未执行） |
+| 4 | B | 卸载与升级 | `npm uninstall -g mewagent` 后可干净重装；重跑安装脚本即升级到最新 `main` | P1 | ⏳ 仍待（2026-12-04 复核：未执行） |
+
+> **V3-4-1 复核（2026-12-04）**：本机（Windows + Node 26 + Git Bash）在 v0.2 阶段已跑通 A 级（脚本端到端、`npm pack`、330 全绿）；上面 4 条 B 级需要**另一台干净机器**（第 2 条还需 macOS/Linux），本次会话无可用的第二台机器，状态保持「仍待」，未做任何声称通过的修改。若你在别的机器上跑过，把对应单元格改成「✅ 通过（日期 + 证据文件名）」并补一行证据即可。
 
 **A 级验收（2026-11-25）**
 
@@ -825,10 +827,12 @@ tag `v0.1-s2` 已打并 push；跑 S0–S2 全部自动化；按 §4 S2 回归�
 
 | # | 级别 | 检查项 | 预期 | 优先级 | 结果 |
 |---|---|---|---|---|---|
-| 1 | B | Windows 一行安装（`irm … | iex`） | 干净 PowerShell 执行后打印 `mewagent --version` = 0.1.0；新终端 `mewagent --version` 正常 | P0 | ⏳ 待用户 |
-| 2 | B | macOS/Linux 一行安装（`curl … | bash`） | 同上 | P0 | ⏳ 待用户 |
-| 3 | B | 无全局写权限时回退 | 用普通用户运行，全局安装失败后自动装到用户目录（`%APPDATA%\npm` / `~/.npm-global`）并打印 PATH 指引；加入 PATH 后 `mewagent --version` 正常 | P0 | ⏳ 待用户 |
-| 4 | B | 安装后开箱可用 | 任意目录 `mewagent --mock --print "你好"` 正常；交互式首次启动弹配置向导（HF-1）；重跑脚本可升级、`npm uninstall -g mewagent` 可卸载 | P1 | ⏳ 待用户 |
+| 1 | B | Windows 一行安装（`irm … | iex`） | 干净 PowerShell 执行后打印 `mewagent --version` = 0.1.0；新终端 `mewagent --version` 正常 | P0 | ⏳ 仍待（2026-12-04 复核：未在干净机器执行） |
+| 2 | B | macOS/Linux 一行安装（`curl … | bash`） | 同上 | P0 | ⏳ 仍待（2026-12-04 复核：无 mac/Linux 机器） |
+| 3 | B | 无全局写权限时回退 | 用普通用户运行，全局安装失败后自动装到用户目录（`%APPDATA%\npm` / `~/.npm-global`）并打印 PATH 指引；加入 PATH 后 `mewagent --version` 正常 | P0 | ⏳ 仍待（2026-12-04 复核：未用普通用户实测） |
+| 4 | B | 安装后开箱可用 | 任意目录 `mewagent --mock --print "你好"` 正常；交互式首次启动弹配置向导（HF-1）；重跑脚本可升级、`npm uninstall -g mewagent` 可卸载 | P1 | ⏳ 仍待（2026-12-04 复核：未执行） |
+
+> **V3-4-1 复核（2026-12-04）**：HF-3 的 A 级（iex 模拟、`-File` 参数、权限回退模拟、Git Bash 端到端）已在 2026-11-26 通过；上面 4 条 B 级依赖**干净机器 + 普通用户权限**，本机不具备，状态保持「仍待」；未执行任何「已通过」的推断。执行后请把结果单元格改成「✅ 通过」或「❌ 失败（现象）」并附证据文件名。
 
 **A 级验收（2026-11-26）**
 

@@ -671,6 +671,7 @@ v0.3 规划中（2026-12-04 定稿，见 [docs/v0.3/plan.md](https://github.com/
 
 | 文档 | 内容 |
 | --- | --- |
+| [STATUS.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/STATUS.md) | **当前状态单一入口**：版本、阶段、下一步、阻塞（≤100 行） |
 | [docs/v0.2/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/README.md) | v0.2 文档入口：范围、28 个 task（含 1 个计划外）、测试手册、执行规范、发布清单 |
 | [docs/v0.2/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/plan.md) | v0.2 方案：五件事、D1–D10 决策、契约变更、风险 |
 | [docs/v0.2/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/tasks.md) | v0.2 任务看板（唯一状态来源） |
