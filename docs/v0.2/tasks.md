@@ -92,9 +92,11 @@
 | V2-5-2 | 文档更新 | README / CHANGELOG / docs 索引 / HANDOFF | README 含新功能、`npx` 安装、MCP 配置与安全警告；CHANGELOG 记录 0.2.0；索引无死链 | 1 天 | V2-5-1 | done |
 | V2-5-3 | 安装验证 | 临时目录安装记录 | `npm i <tarball>` 后 `npx mewagent --mock --print` 成功；`npm link` 全局命令正常；Windows + Node 22 至少一例 | 0.5–1 天 | V2-5-2 | done |
 | V2-5-4 | 发布执行 | npm 包 + GitHub Release + tag `v0.2.0` | `npm view mewagent version`=0.2.0；`npx mewagent@0.2.0 --mock --print` 成功；Release notes 与 tag 对应 | 0.5 天 | V2-5-3 | done |
-| V2-5-5 | 最终验收与收尾 | checklist 全勾；HANDOFF 更新 | 12 条成功标准逐条有证据；v0.1 330 回归 + 新增全绿（≥420）；知识交接完成 | 0.5–1 天 | V2-5-4 | todo |
+| V2-5-5 | 最终验收与收尾 | checklist 全勾；HANDOFF 更新 | 12 条成功标准逐条有证据；v0.1 330 回归 + 新增全绿（≥420）；知识交接完成 | 0.5–1 天 | V2-5-4 | done |
 
 > **V2-5-4 证据（会话 67，2026-12-04）**：npm 发布 `mewagent@0.2.0` 完成——`npm view mewagent version`=0.2.0、`dist-tags.latest`=0.2.0、`dist.shasum`=`3c7cae966772829d9df0d480dfeb114078d9f744`（与本地 `npm publish --dry-run` 一致）；干净目录 `npx mewagent@0.2.0 --mock --print "你好"` exit 0；annotated tag `v0.2.0` 打在 `e54801e` 并推送，GitHub Release 已创建（`https://github.com/zcslack17858645276-del/MewAgent/releases/tag/v0.2.0`）；发布记录 `docs/v0.2/acceptance/v0.2.0-release.md`；A 级 `typecheck` 0 / `npm test` 499（498 pass + 1 skip）/ `build` 0。详见 HANDOFF §7 会话 67。
+
+> **V2-5-5 证据（会话 68，2026-12-04）**：v0.2 最终验收通过——12 条成功标准逐条证据（`docs/v0.2/acceptance/v0.2.0-final.md` §2）、checklist 37 项全勾（`docs/v0.2/checklist.md`）、3 分钟演示自动化等价 + 手跑脚本（`docs/demo.md` §5）、回滚预案（plan §10 + GitHub Release「回滚」小节）；A 级 `typecheck` 0 / `npm test` 499（498 pass + 1 skip）/ `build` 0；v0.1 330 例回归全绿；`src/` 无 `any` 逃逸；npm `mewagent@0.2.0`（latest，MIT）与 GitHub Release 已发布。详见 HANDOFF §7 会话 68。
 
 > **V2-5-1 证据（会话 64，2026-12-01）**：新增 `LICENSE`（MIT，`Copyright (c) 2026 zcslack17858645276-del`）；`package.json` → version `0.2.0`、`private:false`、`license:"MIT"`、`files` 收敛为 `["dist","README.md","mcp.example.json",".env.example"]`（`LICENSE` 由 npm 自动包含，`docs/`、`AGENTS.md` 不进包）、新增 `prepublishOnly`（typecheck+test+build）；`package-lock.json` 根版本同步 `0.2.0`；`tests/core.test.ts` 更新版本断言并新增发布配置 / LICENSE 断言。`npm pack --dry-run`：**99 files / tarball 168,205 B / unpacked 641,732 B**，不含 `.env`/`node_modules`/`tests`/`docs`/`spikes`；`dist/index.js` shebang 存在。A 级 `typecheck` 0 / `npm test` **499（498 pass + 1 skip + 0 fail）** / `build` 0 / `npm run prepublishOnly` 0。未改契约 `src/types.ts`。详见 HANDOFF §7 会话 64。
 
