@@ -32,6 +32,7 @@ import {
 import type { AppConfig, UserConfig } from "./config.js";
 import { createCompressor } from "./context/compress.js";
 import type { CompressFn, CompressResult } from "./context/compress.js";
+import { resolveSummaryTimeoutEnv } from "./context/summarize.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./context/tokens.js";
 import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFailure } from "./errors.js";
 import { createMockLlmClient } from "./llm/mock.js";
@@ -60,6 +61,7 @@ import type { SessionPickResult, StartSessionPickerOptions } from "./ui/start-se
 import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
+import { createCompressStatusController } from "./ui/compress-status.js";
 import { probeConnection } from "./setup/probe.js";
 
 /** 入口依赖（测试注入用）：默认全部走真实 `process` / 文件系统。 */
@@ -306,6 +308,8 @@ async function runRealHeadless(
   const debug = readDebugEnabled(env);
   const contextTokens = readContextTokens(env);
   const onCompress = createCompressionReporter(debug, writeError);
+  // V3-2-4：摘要超时可配（MEWCODE_SUMMARY_TIMEOUT_MS，夹取 500–120000ms）。
+  const summaryTimeout = resolveSummaryTimeoutEnv(env["MEWCODE_SUMMARY_TIMEOUT_MS"]);
   const client = createOpenAiLlmClient({
     baseUrl: config.baseUrl,
     apiKey: config.apiKey,
@@ -323,10 +327,11 @@ async function runRealHeadless(
       : undefined,
   });
   // V2-1-3：headless 也走滚动摘要（进程内只有一轮，仍复用同一个压缩器语义）。
-  const compress = createCompressor(
-    client,
-    debug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {},
-  );
+  const compress = createCompressor(client, {
+    ...(debug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
+    // V3-2-4：超时来自环境变量（已夹取）；headless 没有状态行，提示直接走 stderr。
+    summarizeTimeoutMs: summaryTimeout.timeoutMs,
+  });
 
   // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
   const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
@@ -348,6 +353,10 @@ async function runRealHeadless(
     // V2-4-4：MCP 状态（未配置/已关闭时不打印，避免噪音）。
     if (mcp.notice !== undefined) {
       writeError(`${mcp.notice}\n`);
+    }
+    // V3-2-4：摘要超时配置被夹取/非法回落时提示一次，避免"配了但没生效"。
+    if (summaryTimeout.notice !== undefined) {
+      writeError(`${summaryTimeout.notice}\n`);
     }
 
   let streamed = "";
@@ -618,6 +627,9 @@ export async function main(
     };
     // V2-1-3：压缩器在进程内只建一次，闭包里的 previousSummary 才能在多轮间滚动合并。
     const tuiDebug = readDebugEnabled(env);
+    // V3-2-4：摘要超时（MEWCODE_SUMMARY_TIMEOUT_MS）与压缩状态桥；弱网下可调大超时。
+    const summaryTimeout = resolveSummaryTimeoutEnv(env["MEWCODE_SUMMARY_TIMEOUT_MS"]);
+    const compressStatus = createCompressStatusController();
     // V3-1：重试提示需要跨客户端重建（/model）保留，因此控制器在 Client 之外创建。
     const retryStatus = createRetryStatusController();
     const retryMax = readRetryMax(env);
@@ -652,6 +664,7 @@ export async function main(
     ): CompressFn =>
       createCompressor(llm, {
         ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
+        summarizeTimeoutMs: summaryTimeout.timeoutMs,
         ...(state.summary !== "" ? { previousSummary: state.summary } : {}),
         ...(state.summarizedTurns > 0 ? { initialCoveredTurns: state.summarizedTurns } : {}),
         onSummaryChange: (next) => {
@@ -703,6 +716,14 @@ export async function main(
         contextTokens: readContextTokens(env),
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
+        // V3-2-4：压缩开始/结束驱动状态行；结束结果由 App 决定是否写成系统消息。
+        onCompressPhase: (phase, info) => {
+          if (phase === "start") {
+            compressStatus.start();
+            return;
+          }
+          compressStatus.end(info);
+        },
       });
       // V3-2-2：把本轮用量累加进会话总量；纯中断（无 usage）不计。
       const usage = result.usage;
@@ -777,6 +798,8 @@ export async function main(
         slash: handleSlash,
         mcpNotice: mcp.notice,
         retryStatus,
+        compressStatus,
+        compressNotice: summaryTimeout.notice,
       });
     } finally {
       // V2-4-4：TUI 退出（正常/异常）都关闭 MCP 子进程，避免孤儿进程。

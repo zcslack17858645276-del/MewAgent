@@ -32,6 +32,12 @@ import type { ApprovalChoice, ApprovalRequest } from "../safety/permissions.js";
 import type { AgentEvent, Message } from "../types.js";
 import type { ApprovalController } from "./approval.js";
 import { ApprovalPrompt } from "./ApprovalPrompt.js";
+import type { CompressState, CompressStatusController } from "./compress-status.js";
+import {
+  COMPRESS_STATUS_DELAY_MS,
+  COMPRESS_STATUS_TEXT,
+  formatCompressSummary,
+} from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
 import { formatRetryStatus } from "./retry-status.js";
 import type { RetryAttemptInfo } from "../llm/retry.js";
@@ -109,6 +115,13 @@ export interface AppProps {
   readonly mcpNotice?: string | undefined;
   /** V3-1：重试状态桥；存在时生成中状态行显示「第 N 次重试」。 */
   readonly retryStatus?: RetryStatusController | undefined;
+  /**
+   * V3-2-4：压缩状态桥；存在时压缩期间状态行显示「正在压缩上下文（Esc 取消）」，
+   * 压缩结束且确实丢了轮次时追加一条系统消息。
+   */
+  readonly compressStatus?: CompressStatusController | undefined;
+  /** V3-2-4：`MEWCODE_SUMMARY_TIMEOUT_MS` 被夹取/非法回落时的一次性提示。 */
+  readonly compressNotice?: string | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -141,6 +154,8 @@ export function App({
   slash,
   mcpNotice,
   retryStatus,
+  compressStatus,
+  compressNotice,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
   const { exit } = useApp();
@@ -163,6 +178,10 @@ export function App({
     // V2-4-4：MCP 状态行；未配置/已关闭时 mcpNotice 为 undefined，不显示以避免噪音。
     if (mcpNotice !== undefined) {
       pushInfo(mcpNotice);
+    }
+    // V3-2-4：摘要超时被夹取/非法回落时只提示一次（启动时，避免每轮刷屏）。
+    if (compressNotice !== undefined) {
+      pushInfo(compressNotice);
     }
     pushInfo(
       "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
@@ -203,6 +222,9 @@ export function App({
   const [queue, setQueue] = useState<readonly string[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [cursorPosition, setCursorState] = useState<CursorPosition | undefined>(undefined);
+  // V3-2-4：压缩状态行可见性。压缩本身在 runTurn 内，UI 只订阅桥的 start/end。
+  const [compressVisible, setCompressVisible] = useState(false);
+  const compressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -391,6 +413,9 @@ export function App({
         setPhase("idle");
         // V3-1：重试提示只属于本轮，成功/失败/中断都收回。
         retryStatus?.clear();
+        // V3-2-4：压缩提示同理；异常路径若没收到 end 事件，这里兜底清空。
+        compressStatus?.clear();
+        setCompressVisible(false);
         // S3-3：每轮结束落盘（含被中断的轮次）；保存失败由入口打警告，不阻塞 UI。
         const savedSession = persistMessages?.(messagesRef.current);
         if (savedSession !== undefined && savedSession.id !== savedSessionIdRef.current) {
@@ -485,6 +510,54 @@ export function App({
     return retryStatus.subscribe(syncRetry);
   }, [retryStatus]);
 
+  // V3-2-4：压缩桥 → 状态行 + 「已压缩 N 轮」系统消息。
+  //
+  // 每次请求前都会过一遍压缩器，多数时候是空操作（几十毫秒），所以状态行延迟
+  // COMPRESS_STATUS_DELAY_MS 才显示；结束事件即使没有结果也要收回提示。
+  useEffect(() => {
+    if (compressStatus === undefined) {
+      return;
+    }
+
+    const clearTimer = (): void => {
+      if (compressTimerRef.current !== null) {
+        clearTimeout(compressTimerRef.current);
+        compressTimerRef.current = null;
+      }
+    };
+
+    const syncCompress = (): void => {
+      const state: CompressState | null = compressStatus.current();
+      if (state?.running === true) {
+        if (compressTimerRef.current === null) {
+          compressTimerRef.current = setTimeout(() => {
+            compressTimerRef.current = null;
+            setCompressVisible(true);
+          }, COMPRESS_STATUS_DELAY_MS);
+        }
+        return;
+      }
+
+      clearTimer();
+      setCompressVisible(false);
+      const info = state?.running === false ? state.info : undefined;
+      if (info === undefined) {
+        return;
+      }
+      const summary = formatCompressSummary(info);
+      if (summary !== null) {
+        appendEntry("info", summary);
+      }
+    };
+
+    syncCompress();
+    const unsubscribe = compressStatus.subscribe(syncCompress);
+    return () => {
+      unsubscribe();
+      clearTimer();
+    };
+  }, [appendEntry, compressStatus]);
+
   const decideApproval = useCallback(
     (choice: ApprovalChoice) => {
       approvals?.respond(choice);
@@ -570,6 +643,11 @@ export function App({
       return "等待审批：y 允许 · a 本会话总是允许 · n/Esc 拒绝";
     }
 
+    // V3-2-4：压缩优先于重试/MCP 提示（压缩期间不会重试，但保证一行只显示一件事）。
+    if (compressVisible) {
+      return COMPRESS_STATUS_TEXT;
+    }
+
     if (phase === "tool_running") {
       return toolStatus !== null
         ? `工具运行中：${toolStatus}（Esc 中断）`
@@ -589,7 +667,7 @@ export function App({
     return mock
       ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出"
       : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
-  }, [mock, pendingApproval, phase, queue.length, retryNotice, toolStatus]);
+  }, [compressVisible, mock, pendingApproval, phase, queue.length, retryNotice, toolStatus]);
 
   return (
     <Box flexDirection="column">

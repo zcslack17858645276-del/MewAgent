@@ -18,6 +18,59 @@ export const SUMMARY_MAX_CHARS = 2_000;
 /** 摘要调用默认超时（plan D3：15s），超时回退丢弃策略。 */
 export const SUMMARY_TIMEOUT_MS = 15_000;
 
+/**
+ * `MEWCODE_SUMMARY_TIMEOUT_MS` 的可配下限（V3-2-4 / D7）。
+ * 再小会把正常但稍慢的摘要调用误判为超时，反而让压缩失效。
+ */
+export const SUMMARY_TIMEOUT_MIN_MS = 500;
+
+/** `MEWCODE_SUMMARY_TIMEOUT_MS` 的可配上限（V3-2-4 / D7）：超过 2 分钟用户会以为卡死。 */
+export const SUMMARY_TIMEOUT_MAX_MS = 120_000;
+
+/** `MEWCODE_SUMMARY_TIMEOUT_MS` 的解析结果。 */
+export interface SummaryTimeoutResolution {
+  /** 生效的超时毫秒数。 */
+  readonly timeoutMs: number;
+  /** 非 undefined 表示环境变量非法或越界被夹取，入口应提示一次。 */
+  readonly notice?: string;
+}
+
+/**
+ * 解析 `MEWCODE_SUMMARY_TIMEOUT_MS`（V3-2-4 / D7）：缺省 15s，夹取 500–120000ms。
+ *
+ * 非法值回落默认、越界值夹取到边界，并附带一次性提示——静默改值会让用户
+ * 以为"配了但没生效"，下一次排障又要重新猜一遍。
+ */
+export function resolveSummaryTimeoutEnv(raw: string | undefined): SummaryTimeoutResolution {
+  if (raw === undefined || raw.trim() === "") {
+    return { timeoutMs: SUMMARY_TIMEOUT_MS };
+  }
+
+  const value = Number(raw.trim());
+  if (!Number.isFinite(value) || value <= 0) {
+    return {
+      timeoutMs: SUMMARY_TIMEOUT_MS,
+      notice: `MEWCODE_SUMMARY_TIMEOUT_MS=${raw} 不是有效毫秒数，已回落 ${SUMMARY_TIMEOUT_MS}ms。`,
+    };
+  }
+
+  if (value < SUMMARY_TIMEOUT_MIN_MS) {
+    return {
+      timeoutMs: SUMMARY_TIMEOUT_MIN_MS,
+      notice: `MEWCODE_SUMMARY_TIMEOUT_MS=${raw} 过小，已夹取到 ${SUMMARY_TIMEOUT_MIN_MS}ms。`,
+    };
+  }
+
+  if (value > SUMMARY_TIMEOUT_MAX_MS) {
+    return {
+      timeoutMs: SUMMARY_TIMEOUT_MAX_MS,
+      notice: `MEWCODE_SUMMARY_TIMEOUT_MS=${raw} 过大，已夹取到 ${SUMMARY_TIMEOUT_MAX_MS}ms。`,
+    };
+  }
+
+  return { timeoutMs: Math.floor(value) };
+}
+
 /** 摘要被截断时追加的标记（与 v0.1 的截断风格保持一致）。 */
 export const SUMMARY_TRUNCATED_SUFFIX = "…（摘要已截断）";
 

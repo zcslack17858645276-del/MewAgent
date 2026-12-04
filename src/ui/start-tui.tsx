@@ -10,6 +10,7 @@ import { App } from "./App.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./App.js";
 import type { ApprovalController } from "./approval.js";
 import type { SlashOutcome } from "./commands.js";
+import type { CompressStatusController } from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
 import type { Message } from "../types.js";
 
@@ -45,6 +46,10 @@ export interface StartTuiOptions {
   readonly mcpNotice?: string | undefined;
   /** V3-1：重试状态桥（生成中显示「第 N 次重试」）。 */
   readonly retryStatus?: RetryStatusController | undefined;
+  /** V3-2-4：压缩状态桥（压缩中显示「正在压缩上下文（Esc 取消）」）。 */
+  readonly compressStatus?: CompressStatusController | undefined;
+  /** V3-2-4：摘要超时配置被夹取/回落时的一次性启动提示。 */
+  readonly compressNotice?: string | undefined;
 }
 
 /** 读取 Kitty 键盘协议的开关（`MEWCODE_KITTY_KEYBOARD=0/off` 可关闭）。 */
@@ -79,6 +84,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     slash,
     mcpNotice,
     retryStatus,
+    compressStatus,
+    compressNotice,
   } = options;
   const instance = render(
     <App
@@ -98,6 +105,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       slash={slash}
       mcpNotice={mcpNotice}
       retryStatus={retryStatus}
+      compressStatus={compressStatus}
+      compressNotice={compressNotice}
     />,
     {
       // Ctrl+C 由 App 自己的 useInput 处理（生成中只中断，空闲才退出）。

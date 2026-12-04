@@ -63,6 +63,14 @@ export interface AgentLoopOptions {
   /** 每次压缩后的统计回调（调试/提示用）；未设置则不回调。 */
   readonly onCompress?: (info: CompressResult) => void;
   /**
+   * V3-2-4：压缩开始/结束通知，供 UI 状态行显示「正在压缩上下文」。
+   *
+   * 与 `onCompress` 分开是因为它只在压缩**失败/中断**时也需要配对收尾；`end`
+   * 的 `info` 在中断路径上为 undefined（没有结果可显示）。不进 `AgentEvent`：
+   * 压缩是 loop 内部行为，UI 只需要一行提示（D7）。
+   */
+  readonly onCompressPhase?: (phase: "start" | "end", info?: CompressResult) => void;
+  /**
    * 可注入的异步压缩函数（V2-1-3）；仅当 `contextTokens` 设置时调用，优先于内置同步规则压缩。
    *
    * 语义（与 v0.1 规则压缩的差异只在这里）：
@@ -265,6 +273,9 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
     if (options.contextTokens !== undefined) {
       const contextTokens = options.contextTokens;
       let compressed: CompressResult;
+      // V3-2-4：状态行只在"压缩真的会发生"时才有意义，但同步/异步两条路径都得成对收尾，
+      // 所以 start 在此刻发出，end 在每条退出路径上显式补发（中断时没有 info）。
+      options.onCompressPhase?.("start");
       if (options.compress === undefined) {
         compressed = compressMessages(messages, { contextTokens });
       } else {
@@ -272,6 +283,7 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
           compressed = await options.compress(messages, contextTokens, options.signal);
         } catch (error) {
           if (isAbortError(error) || isAborted(options.signal)) {
+            options.onCompressPhase?.("end");
             return finishAborted(step - 1);
           }
           // 摘要失败/超时不能阻断整轮：回退 v0.1 规则压缩继续请求。
@@ -280,10 +292,12 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       }
       // 压缩期间按了 Esc：即使压缩函数忽略 signal 而正常返回，也不再发请求。
       if (isAborted(options.signal)) {
+        options.onCompressPhase?.("end");
         return finishAborted(step - 1);
       }
       requestMessages = compressed.messages;
       options.onCompress?.(compressed);
+      options.onCompressPhase?.("end", compressed);
     }
 
     let streamed = "";
