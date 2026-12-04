@@ -10,6 +10,7 @@ import { App } from "./App.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./App.js";
 import type { ApprovalController } from "./approval.js";
 import type { SlashOutcome } from "./commands.js";
+import type { RetryStatusController } from "./retry-status.js";
 import type { Message } from "../types.js";
 
 export interface StartTuiOptions {
@@ -42,6 +43,8 @@ export interface StartTuiOptions {
   readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
   /** V2-4-4：MCP 运行时状态行（未配置/已关闭时为 undefined）。 */
   readonly mcpNotice?: string | undefined;
+  /** V3-1：重试状态桥（生成中显示「第 N 次重试」）。 */
+  readonly retryStatus?: RetryStatusController | undefined;
 }
 
 /** 读取 Kitty 键盘协议的开关（`MEWCODE_KITTY_KEYBOARD=0/off` 可关闭）。 */
@@ -75,6 +78,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     persistMessages,
     slash,
     mcpNotice,
+    retryStatus,
   } = options;
   const instance = render(
     <App
@@ -93,6 +97,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       persistMessages={persistMessages}
       slash={slash}
       mcpNotice={mcpNotice}
+      retryStatus={retryStatus}
     />,
     {
       // Ctrl+C 由 App 自己的 useInput 处理（生成中只中断，空闲才退出）。

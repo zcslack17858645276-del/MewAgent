@@ -36,6 +36,7 @@ import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFail
 import { createMockLlmClient } from "./llm/mock.js";
 import { createOpenAiLlmClient, LlmHttpError } from "./llm/openai.js";
 import type { FetchLike } from "./llm/openai.js";
+import { DEFAULT_RETRY_POLICY, clampRetryMax } from "./llm/retry.js";
 import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
 import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
@@ -57,6 +58,7 @@ import { startSessionPicker } from "./ui/start-session-picker.js";
 import type { SessionPickResult, StartSessionPickerOptions } from "./ui/start-session-picker.js";
 import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
+import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
 import { probeConnection } from "./setup/probe.js";
 
 /** 入口依赖（测试注入用）：默认全部走真实 `process` / 文件系统。 */
@@ -192,6 +194,17 @@ function readContextTokens(env: NodeJS.ProcessEnv): number {
 }
 
 /**
+ * 读取重试次数上限（`MEWCODE_RETRY_MAX`）：0 关闭，缺省 2，上限 5。
+ * 非法值回默认；越界夹取，避免一个环境变量把等待时间放大到不可用。
+ */
+function readRetryMax(env: NodeJS.ProcessEnv): number {
+  const raw = env["MEWCODE_RETRY_MAX"];
+  if (raw === undefined || raw.trim() === "") return DEFAULT_RETRY_POLICY.maxRetries;
+  const value = Number(raw);
+  return Number.isFinite(value) ? clampRetryMax(value) : DEFAULT_RETRY_POLICY.maxRetries;
+}
+
+/**
  * 压缩统计回调：只在 `MEWCODE_DEBUG=1` 时输出，且只报告"真的发生了压缩"的情况，
  * 满足 S3-4 B 级第 3 项「观察压缩前后 token 估算」。
  */
@@ -285,6 +298,11 @@ async function runRealHeadless(
     apiKey: config.apiKey,
     model: config.model,
     fetchImpl: deps.fetchImpl,
+    retry: { maxRetries: readRetryMax(env) },
+    onRetry: (info) => {
+      // headless 的 stdout 只放模型文本，重试提示走 stderr；错误本身随后由 errors.ts 统一呈现。
+      writeError(`[重试] ${formatRetryStatus(info)}\n`);
+    },
     onRequest: debug
       ? ({ url, body }) => {
           writeError(`[debug] POST ${url}\n[debug] 请求体：${body}\n`);
@@ -587,12 +605,21 @@ export async function main(
     };
     // V2-1-3：压缩器在进程内只建一次，闭包里的 previousSummary 才能在多轮间滚动合并。
     const tuiDebug = readDebugEnabled(env);
+    // V3-1：重试提示需要跨客户端重建（/model）保留，因此控制器在 Client 之外创建。
+    const retryStatus = createRetryStatusController();
+    const retryMax = readRetryMax(env);
     // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
     // mock 与真实客户端走同一工厂，/model 切换时由 onModelChanged 重建压缩器。
     const createClient = (model: string): LlmClient =>
       config.mock
         ? createMockLlmClient({ chunkDelayMs: readMockDelayMs(env) })
-        : createOpenAiLlmClient({ baseUrl: config.baseUrl, apiKey: config.apiKey, model });
+        : createOpenAiLlmClient({
+            baseUrl: config.baseUrl,
+            apiKey: config.apiKey,
+            model,
+            retry: { maxRetries: retryMax },
+            onRetry: retryStatus.report,
+          });
     // V2-2-4：/clear 开新会话时摘要状态要一起重置，因此压缩器改为可重建。
     const buildCompressor = (
       state: { summary: string; summarizedTurns: number },
@@ -702,6 +729,7 @@ export async function main(
         persistMessages,
         slash: handleSlash,
         mcpNotice: mcp.notice,
+        retryStatus,
       });
     } finally {
       // V2-4-4：TUI 退出（正常/异常）都关闭 MCP 子进程，避免孤儿进程。

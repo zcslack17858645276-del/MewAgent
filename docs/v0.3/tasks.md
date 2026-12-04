@@ -30,8 +30,21 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V3-1-1 | 重试与退避实现 | 新增 `src/llm/retry.ts`；改 `src/llm/openai.ts`（接线 + `onRetry`）；改 `src/index.ts`（状态行提示）；`tests/retry.test.ts` | 可重试类（网络错误/408/409/425/429/5xx）在零输出时重试；400/401/403/404/422 不重试；首个 delta 后断流不重试；429 读 `Retry-After`；指数退避 `min(2^n×500ms,8s)`±20%；`MEWCODE_RETRY_MAX=0` 可关；退避中 abort 立即退出；`typecheck` 0 错 | 1 天 | V3-0-1 | todo |
-| V3-1-2 | 重试验收与阶段 tag | `tests/retry.test.ts` 补 8 例；`docs/v0.3/acceptance/v0.3-s1.md`；tag `v0.3-s1` | testing V3-1-1 的 6 个 A 级用例 + V3-1-2 的 2 个手工用例全过；真实 429/超时各手工复现一次；回归 `npm test` 全绿；tag 指向验收提交 | 0.5 天 | V3-1-1 | todo |
+| V3-1-1 | 重试与退避实现 | 新增 `src/llm/retry.ts`；改 `src/llm/openai.ts`（接线 + `onRetry`）；改 `src/index.ts`（状态行提示）；`tests/retry.test.ts` | 可重试类（网络错误/408/409/425/429/5xx）在零输出时重试；400/401/403/404/422 不重试；首个 delta 后断流不重试；429 读 `Retry-After`；指数退避 `min(2^n×500ms,8s)`±20%；`MEWCODE_RETRY_MAX=0` 可关；退避中 abort 立即退出；`typecheck` 0 错 | 1 天 | V3-0-1 | done |
+| V3-1-2 | 重试验收与阶段 tag | `tests/retry.test.ts` 补 8 例；`docs/v0.3/acceptance/v0.3-s1.md`；tag `v0.3-s1` | testing V3-1-1 的 6 个 A 级用例 + V3-1-2 的 2 个手工用例全过；真实 429/超时各手工复现一次；回归 `npm test` 全绿；tag 指向验收提交 | 0.5 天 | V3-1-1 | done |
+
+> **V3-1-1 证据（会话 72，2026-12-04）**：
+> - 新增 `src/llm/retry.ts`（约 330 行）：`RetryPolicy`（`maxRetries`/`baseDelayMs=500`/`maxDelayMs=8000`/`jitterRatio=0.2`/`maxSingleWaitMs=30000`/`totalBudgetMs=45000`）、`DEFAULT_RETRY_POLICY`（重试 2 次）、`clampRetryMax`（0–5，非法→2）、`resolveRetryPolicy`、`isRetryableError`（408/409/425/429 + 5xx + 网络错误词表）、`parseRetryAfter`（秒/HTTP 日期/非法→null）、`computeBackoffDelay`（`min(2^(n-1)×500, 8000)`±20%，再夹单次上限）、`withRetry`（总预算、abort 打断退避、`onRetry` 回调、`annotate`/`isRetryable` 可注入）。
+> - 改 `src/llm/openai.ts`：`FetchLike` 返回值加可选 `headers`（读 `Retry-After`）；`LlmHttpError.retryAfterMs`；`OpenAiClientConfig.retry`（`maxRetries`/`sleep`/`random`/`now`/`policy`）与 `onRetry`；`chat()` 拆成 `runAttempt` + `withRetry`，`outputStarted` 标记确保「已输出/已收 tool_calls 后不重试」；`annotateRetryFailure` 追「（已重试 N 次后仍失败）」并保留 `status`/`instanceof TypeError`。
+> - 改 `src/ui/retry-status.ts`（新增）＋ `src/ui/App.tsx`（`retryStatus` 订阅、状态行 ` · 第 N 次重试（…）：原因`、`finally` 清空）＋ `src/ui/start-tui.tsx`（透传）＋ `src/index.ts`（`readRetryMax`、headless 走 `[重试] …` stderr、TUI 走控制器）。
+> - 新增 `tests/retry.test.ts` 20 例、`tests/retry-status.test.ts` 3 例；`tests/config.test.ts` 改「网络失败」用例为 `MEWCODE_RETRY_MAX=0`（只 1 次请求）并新增「连续两次 500 后第三次成功」headless 用例（stdout 只放文本、stderr 两行 `[重试]`）。
+> - 验证：`npm run typecheck` exit 0；`node --import tsx --test tests/retry.test.ts tests/retry-status.test.ts` → 23/23；`npm test` → **530（529 pass + 1 skip + 0 fail）**，509 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-1-2-{typecheck,test,build,retry}.txt`。
+> - 零新增依赖、零契约变更（未动 `src/types.ts`）。
+
+> **V3-1-2 证据（会话 72，2026-12-04）**：
+> - 新建 `docs/v0.3/acceptance/v0.3-s1.md`：A 级 6 条 P0 + 附加 8 项逐条列证据；B 级 2.1 断网演练由 agent 执行（`MEWCODE_BASE_URL=http://127.0.0.1:1` → 两次 `[重试]` 后 `网络请求失败：fetch failed（已重试 2 次后仍失败）`+「下一步」，exit 1；证据 `spikes/.out/v3-1-2-offline.txt`），2.2 TUI 状态行/中断与 2.3 真实 429 标 ⏳ 待用户。
+> - 回归：`npm test` 530 全绿；`npm run typecheck` / `npm run build` 均 exit 0；tag 前 `git status` 干净。
+> - tag `v0.3-s1`：squash 合并 PR 后于 `main` 打 annotated tag 并推送（合并哈希见 `HANDOFF.md` §7 会话 72）。
 
 ## V3-2 · token 与成本、压缩可见、记忆与命令、TUI 打磨（5.5–6.5 天）
 

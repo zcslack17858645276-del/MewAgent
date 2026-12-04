@@ -12,6 +12,8 @@
 
 import { toApiMessages } from "../agent/messages.js";
 import type { LlmChatOptions, LlmChatResult, LlmClient, Message, ToolCall, ToolSpec } from "../types.js";
+import { isRetryableError, parseRetryAfter, withRetry } from "./retry.js";
+import type { RetryAttemptInfo, RetryPolicy } from "./retry.js";
 import { parseSseStream } from "./sse.js";
 
 /** 流式响应里 `delta.tool_calls` 的单片；字段都可能缺失。 */
@@ -37,6 +39,8 @@ export type FetchLike = (
   ok: boolean;
   status: number;
   statusText: string;
+  /** 真实 fetch 的 `Response.headers`；V3-1 起用来读 `Retry-After`。 */
+  headers?: { get(name: string): string | null } | undefined;
   text(): Promise<string>;
   body: ReadableStream<Uint8Array> | null;
 }>;
@@ -54,11 +58,29 @@ export interface OpenAiClientConfig {
    * 传入的是最终请求体字符串：不含 apiKey，可安全打印。
    */
   onRequest?: (info: { url: string; body: string }) => void;
+  /**
+   * V3-1：重试策略与时钟注入。
+   *
+   * `sleep` / `random` / `now` 只为测试准备：退避用注入时钟推进，避免单测真的等 500ms；
+   * `maxRetries` 来自 `MEWCODE_RETRY_MAX`（0 表示关闭）。
+   */
+  retry?: {
+    maxRetries?: number;
+    sleep?: (delayMs: number) => Promise<void>;
+    random?: () => number;
+    now?: () => number;
+    /** 退避/预算的高级调优（测试断言预算与抖动用）；其余字段走默认策略。 */
+    policy?: Partial<RetryPolicy>;
+  };
+  /** V3-1：每次决定重试时回调；UI 状态行与 headless stderr 都挂这里。 */
+  onRetry?: (info: RetryAttemptInfo) => void;
 }
 
 /** 请求失败（非 2xx）时抛出；UI 据此显示状态码与供应商摘要。 */
 export class LlmHttpError extends Error {
   readonly status: number;
+  /** V3-1：`Retry-After` 换算成的毫秒数（429 常见）；没有时为 undefined。 */
+  retryAfterMs: number | undefined = undefined;
 
   constructor(status: number, message: string) {
     super(message);
@@ -215,6 +237,33 @@ async function toHttpError(response: {
   );
 }
 
+/**
+ * V3-1：放弃前给错误补一句"已重试 N 次"，保留状态码/错误类型
+ * （`describeFailure` 与 `isNetworkFailure` 依赖 instanceof 判断）。
+ */
+function annotateRetryFailure(error: unknown, retries: number): unknown {
+  if (retries === 0) return error;
+  const note = `（已重试 ${retries} 次后仍失败）`;
+
+  if (error instanceof LlmHttpError) {
+    const next = new LlmHttpError(error.status, `${error.message}${note}`);
+    next.retryAfterMs = error.retryAfterMs;
+    return next;
+  }
+
+  if (error instanceof TypeError) {
+    return new TypeError(`${error.message}${note}`);
+  }
+
+  if (error instanceof Error) {
+    const next = new Error(`${error.message}${note}`);
+    next.name = error.name;
+    return next;
+  }
+
+  return error;
+}
+
 /** 创建真实 LLM 客户端；每个实例只绑定配置，不持有请求状态。 */
 export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
   const fetchImpl: FetchLike = config.fetchImpl ?? fetch;
@@ -239,45 +288,77 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
       const body = JSON.stringify(requestBody);
       config.onRequest?.({ url: endpoint, body });
 
-      const response = await fetchImpl(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-          Authorization: `Bearer ${config.apiKey}`,
-        },
-        body,
-        signal,
-      });
+      const nowMs = config.retry?.now ?? Date.now;
+      // 幂等边界（plan D1）：一旦向 UI 吐过 delta 或收到 tool_calls，重试会重复文本/
+      // 重复工具调用；此时再失败就直接把错误交给用户。
+      let outputStarted = false;
 
-      if (!response.ok) throw await toHttpError(response, config.apiKey);
-      if (response.body === null) {
-        throw new Error("LLM 响应没有可读取的 body（应返回 text/event-stream）。");
-      }
+      const runAttempt = async (): Promise<LlmChatResult> => {
+        const response = await fetchImpl(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+            Authorization: `Bearer ${config.apiKey}`,
+          },
+          body,
+          signal,
+        });
 
-      let content = "";
-      let finishReason: string | null = null;
-      const toolCallDeltas: ToolCallDelta[] = [];
-
-      for await (const payload of parseSseStream(response.body, { signal })) {
-        throwIfAborted(signal);
-
-        const chunk = readDeltaChunk(payload);
-        if (chunk.content !== "") {
-          content += chunk.content;
-          onText?.(chunk.content);
+        if (!response.ok) {
+          const error = await toHttpError(response, config.apiKey);
+          const retryAfter = response.headers?.get("retry-after") ?? null;
+          const hinted = parseRetryAfter(retryAfter, nowMs());
+          if (hinted !== null) error.retryAfterMs = hinted;
+          throw error;
         }
-        if (chunk.toolCallDeltas.length > 0) toolCallDeltas.push(...chunk.toolCallDeltas);
-        if (chunk.finishReason !== null) finishReason = chunk.finishReason;
-      }
+        if (response.body === null) {
+          throw new Error("LLM 响应没有可读取的 body（应返回 text/event-stream）。");
+        }
 
-      const toolCalls = aggregateToolCallDeltas(toolCallDeltas);
-      return {
-        content,
-        toolCalls,
-        // 方案 §6.2：以实际数据为准，避免供应商把 tool_calls 报成 stop。
-        finishReason: toolCalls.length > 0 ? "tool_calls" : finishReason ?? "stop",
+        let content = "";
+        let finishReason: string | null = null;
+        const toolCallDeltas: ToolCallDelta[] = [];
+
+        for await (const payload of parseSseStream(response.body, { signal })) {
+          throwIfAborted(signal);
+
+          const chunk = readDeltaChunk(payload);
+          if (chunk.content !== "") {
+            outputStarted = true;
+            content += chunk.content;
+            onText?.(chunk.content);
+          }
+          if (chunk.toolCallDeltas.length > 0) {
+            outputStarted = true;
+            toolCallDeltas.push(...chunk.toolCallDeltas);
+          }
+          if (chunk.finishReason !== null) finishReason = chunk.finishReason;
+        }
+
+        const toolCalls = aggregateToolCallDeltas(toolCallDeltas);
+        return {
+          content,
+          toolCalls,
+          // 方案 §6.2：以实际数据为准，避免供应商把 tool_calls 报成 stop。
+          finishReason: toolCalls.length > 0 ? "tool_calls" : finishReason ?? "stop",
+        };
       };
+
+      const retry = config.retry;
+      return withRetry(runAttempt, {
+        policy: {
+          ...(retry?.policy ?? {}),
+          ...(retry?.maxRetries === undefined ? {} : { maxRetries: retry.maxRetries }),
+        },
+        ...(signal === undefined ? {} : { signal }),
+        ...(retry?.sleep === undefined ? {} : { sleep: retry.sleep }),
+        ...(retry?.random === undefined ? {} : { random: retry.random }),
+        ...(retry?.now === undefined ? {} : { now: retry.now }),
+        ...(config.onRetry === undefined ? {} : { onRetry: config.onRetry }),
+        isRetryable: (error: unknown) => !outputStarted && isRetryableError(error),
+        annotate: annotateRetryFailure,
+      });
     },
   };
 }

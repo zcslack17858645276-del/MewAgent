@@ -32,6 +32,9 @@ import type { ApprovalChoice, ApprovalRequest } from "../safety/permissions.js";
 import type { AgentEvent, Message } from "../types.js";
 import type { ApprovalController } from "./approval.js";
 import { ApprovalPrompt } from "./ApprovalPrompt.js";
+import type { RetryStatusController } from "./retry-status.js";
+import { formatRetryStatus } from "./retry-status.js";
+import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
 import type { SlashOutcome } from "./commands.js";
 import { formatDiffCounts, parseEditDiffOutput, type ParsedDiff } from "./diff-view.js";
@@ -104,6 +107,8 @@ export interface AppProps {
    * undefined 表示未配置/已关闭，header 不显示该行。
    */
   readonly mcpNotice?: string | undefined;
+  /** V3-1：重试状态桥；存在时生成中状态行显示「第 N 次重试」。 */
+  readonly retryStatus?: RetryStatusController | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -135,6 +140,7 @@ export function App({
   persistMessages,
   slash,
   mcpNotice,
+  retryStatus,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
   const { exit } = useApp();
@@ -190,6 +196,10 @@ export function App({
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   // S3-2：等待用户审批的工具调用。非 null 时 ApprovalPrompt 独占按键。
   const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
+  // V3-1：重试提示；同一轮只显示最后一次，本轮结束时清空。
+  const [retryNotice, setRetryNotice] = useState<RetryAttemptInfo | null>(
+    () => retryStatus?.current() ?? null,
+  );
   const [queue, setQueue] = useState<readonly string[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [cursorPosition, setCursorState] = useState<CursorPosition | undefined>(undefined);
@@ -379,6 +389,8 @@ export function App({
         setStreaming("");
         setToolStatus(null);
         setPhase("idle");
+        // V3-1：重试提示只属于本轮，成功/失败/中断都收回。
+        retryStatus?.clear();
         // S3-3：每轮结束落盘（含被中断的轮次）；保存失败由入口打警告，不阻塞 UI。
         const savedSession = persistMessages?.(messagesRef.current);
         if (savedSession !== undefined && savedSession.id !== savedSessionIdRef.current) {
@@ -387,7 +399,7 @@ export function App({
         }
       }
     },
-    [appendDiffEntry, appendEntry, appendStreamLines, commitMessages, persistMessages, runTurn, streamThrottleMs],
+    [appendDiffEntry, appendEntry, appendStreamLines, commitMessages, persistMessages, retryStatus, runTurn, streamThrottleMs],
   );
 
   // 队列驱动：空闲且有排队消息时自动发送下一条。
@@ -459,6 +471,19 @@ export function App({
     syncPending();
     return approvals.subscribe(syncPending);
   }, [approvals]);
+
+  // V3-1：重试桥 → 状态行；clear() 也会通知，所以一轮结束提示会自动消失。
+  useEffect(() => {
+    if (retryStatus === undefined) {
+      return;
+    }
+
+    const syncRetry = (): void => {
+      setRetryNotice(retryStatus.current());
+    };
+    syncRetry();
+    return retryStatus.subscribe(syncRetry);
+  }, [retryStatus]);
 
   const decideApproval = useCallback(
     (choice: ApprovalChoice) => {
@@ -552,9 +577,9 @@ export function App({
     }
 
     if (phase === "streaming") {
-      return queue.length > 0
-        ? `生成中… Esc 中断 · 已有 ${queue.length} 条排队`
-        : "生成中… Esc 中断";
+      const queued = queue.length > 0 ? ` · 已有 ${queue.length} 条排队` : "";
+      const retrying = retryNotice === null ? "" : ` · ${formatRetryStatus(retryNotice)}`;
+      return `生成中… Esc 中断${queued}${retrying}`;
     }
 
     if (queue.length > 0) {
@@ -564,7 +589,7 @@ export function App({
     return mock
       ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出"
       : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
-  }, [mock, pendingApproval, phase, queue.length, toolStatus]);
+  }, [mock, pendingApproval, phase, queue.length, retryNotice, toolStatus]);
 
   return (
     <Box flexDirection="column">
