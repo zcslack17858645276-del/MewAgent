@@ -913,7 +913,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：v0.2 最终验收——12 条成功标准逐条映射证据（`docs/v0.2/acceptance/v0.2.0-final.md` §2）、checklist 37 项全部勾选、完整 3 分钟演示的自动化等价证据与手跑脚本（`docs/demo.md` §5）、回滚预案核对（plan §10 + GitHub Release「升级/回滚」小节）、知识交接（HANDOFF/README/CHANGELOG/acceptance/ADR 索引）；GitHub Release `v0.2.0` 说明补充升级/回滚方式。
 - **验证（A 级）**：`npm run typecheck` exit 0；`npm test` 499（498 pass + 1 skip + 0 fail）；`npm run build` exit 0；`npm view mewagent` = 0.2.0（latest，MIT）；v0.1 330 例全部包含且全绿；`src/` 无 `any` 逃逸；tracked 文件无密钥/`.env`；`v0.1.0-final`=`8bd74fb` 与远端 `release/v0.1.0` 未移动。证据 `spikes/.out/v2-5-5-{typecheck,test,build,npm,release-view}.*`。
-- **产出/提交**：分支 `v2/V2-5-5-final`；分支提交 `TBD`；PR #28 待创建（由 agent 按 §5.8 全自动创建并 squash 合并）。
+- **产出/提交**：分支 `v2/V2-5-5-final`；分支提交 `c93d0ea`；PR #28 待创建（由 agent 按 §5.8 全自动创建并 squash 合并）。
 - **当前可运行状态**：v0.2 里程碑完成——main 已含 V2-0 ~ V2-5-5；tag `v0.2-s1`~`v0.2-s4` 与 `v0.2.0`（=`e54801e`）均在；npm `mewagent@0.2.0` 为 `latest`（MIT）；GitHub Release `v0.2.0` 已发布。
 - **遗留问题/坑**：`mewagent@0.0.0-stage` 占位版本（可选 `npm deprecate` / 72h 内 `npm unpublish`，需 OTP）；npm 发布需 2FA；发布索引延迟；`ca0680a` 提交信息乱码保持（用户选 A）；v0.1 HF-2/HF-3 各 4 条 B 级历史遗留；3 分钟 TUI 演示建议用户按 `docs/demo.md` §5 手跑一次复核（各环节已有等价证据）。
 - **下次第一步**：v0.2 已收尾；新需求先记入 plan §4 或「计划外任务」再开工；维护发布按 §5.8 流程与 plan §10 回滚预案执行。v0.3/后续 backlog（MCP remote/HTTP、多模型、桌面 GUI 等）仍属范围外，需用户拍板。
