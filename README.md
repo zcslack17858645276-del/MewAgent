@@ -426,7 +426,8 @@ MewAgent/
 ├── .github/workflows/ci.yml
 ├── HANDOFF.md              交接文档（阶段状态、决策、会话记录）
 ├── MewCode-TS实施方案.md    总体实施方案（S0~S4 拆解）
-└── MewAgent-v0.1.0-开发复盘.md   v0.1.0 收尾复盘（规划/执行/设计/复现）
+├── MewAgent-v0.1.0-开发复盘.md   v0.1.0 收尾复盘（规划/执行/设计/复现）
+└── MewAgent-v0.2.0-开发复盘.md   v0.2.0 收尾复盘（增量演进/机制/复现）
 ```
 
 ## 工具
@@ -662,6 +663,7 @@ v0.2.0 已完成（2026-12-01，见 [CHANGELOG.md](https://github.com/zcslack178
 | [HANDOFF.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/HANDOFF.md) | 交接文档：当前状态、决策、会话记录 |
 | [MewCode-TS实施方案.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewCode-TS实施方案.md) | 总体实施方案（S0~S4 拆分与风险） |
 | [MewAgent-v0.1.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.1.0-开发复盘.md) | v0.1.0 收尾复盘 |
+| [MewAgent-v0.2.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.2.0-开发复盘.md) | v0.2.0 收尾复盘：五个能力的规划、执行、机制与复现 |
 | [LICENSE](https://github.com/zcslack17858645276-del/MewAgent/blob/main/LICENSE) | MIT 许可 |
 
 ## License
