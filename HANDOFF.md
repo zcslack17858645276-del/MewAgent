@@ -950,7 +950,7 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 
 - **做了什么**：按用户指令在一个会话里完成 V3-0-1 与 V3-0-2。①**V3-0-1**：核对基线（tag deref / main / Node / npm / 依赖），逐条比对 `plan.md` §5.2 契约表与 `src/types.ts`、`src/session/store.ts`、`src/mcp/config.ts`，在 §5.2 补「类型定稿」（`Usage` / `UsageSummary` / `SessionFile.usage` / `McpServerConfig` 新形状 + 校验规则）与 5 条核对结论；回填 `testing.md` §2.1 实测基线；把 §5.4 的 mcp 兼容疑点验证掉（0.2.0 忽略未知字段，只带 `url` 时报「command 必须是非空字符串」→ 单向升级）。②**V3-0-2**：新增 `tests/fixtures/mcp-http-server.mjs`（同进程 Streamable HTTP `POST /mcp` + 旧式 SSE `GET /sse`，`initialize`/`ping`/`tools/list`（`echo`/`add`）/`tools/call`，故障 `401|slow|abort|badjson`，CLI + 模块双入口，`close()` 结束流并 destroy socket）与 `mcp-http-server.d.mts` 类型声明；新增 `tests/mcp-fixture.test.ts` 10 例。
 - **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/mcp-fixture.test.ts` → tests 10 / pass 10 / fail 0（2.7s）；`npm test` → **509**（508 pass + 1 skip + 0 fail），exit 0；临时探针用真实 SDK `StreamableHTTPClientTransport` 与 `SSEClientTransport` 各握手一次并 `callTool` 成功（HTTP echo→"sdk"、add→7；SSE echo→"sse"）。
-- **产出/提交**：分支 `v3/v3-0-baseline-fixtures` 两个提交（`docs(v0.3): V3-0-1 基线与契约类型定稿`、`test(mcp): 新增 HTTP/SSE 假 MCP server 夹具`），PR 合并后 squash 进 main。
+- **产出/提交**：分支 `v3/v3-0-baseline-fixtures` 两个提交（`e9bfb7b` 夹具与 10 例测试、`c80defb` V3-0-1/2 文档），PR #29 CI 23s 全绿后 squash 合并为 main **`10c07ee`**，远端与本地分支已删。
 - **当前状态**：main 含 V3-0 两项；v0.3 18 个 task 中 2 个 `done`，下一 task V3-1-1；npm latest 仍是 0.2.0。
 - **遗留/坑**：本机 Clash 未运行（7890 未监听），同日 `github.com` 直连可用；git 全局 `http.proxy` 仍指向 7890，需要时加 `-c http.proxy= -c https.proxy=` 或先开 Clash。夹具 `slow` 单测用 300ms（默认 9000ms 留给手工 B 级），避免拖慢测试。
 - **下次第一步**：V3-1-1（重试与退避实现）；先读 `docs/v0.3/tasks.md` V3-1 行与 `testing.md` V3-1-1 小节，按 `docs/v0.3/playbook.md` §2 开工。
