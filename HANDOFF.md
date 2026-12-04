@@ -926,6 +926,14 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 - **当前可运行状态**：v0.2.0 里程碑完成——main 含 V2-0~V2-5 全部；npm `mewagent@0.2.0` 为 latest；GitHub Release 已发布；499 测试全绿。
 - **遗留问题/坑**：`mewagent@0.0.0-stage` 占位版本仍在；HF-2/HF-3 各 4 条 B 级历史遗留；v0.3 backlog 需用户拍板。
 - **下次第一步**：新需求先记入 `docs/v0.2/plan.md` §4 或「计划外任务」再开工；维护/发布按 HANDOFF §5.8 与 plan §10 执行。
+### 2026-12-04 · 会话 70（v0.3 范围定稿与六件套）
+
+- **做了什么**：用户要求为 v0.3 定范围并写规划文档（不写业务代码）。开工核对：`git pull` 无更新、main 干净（`c30fb44`）、`npm test` 499（498 pass + 1 skip）、typecheck 0。读 HANDOFF §1/§4/§5/§7、v0.2 复盘 §1/§4/§7/§12、`docs/v0.2/plan.md` §4/§10、`docs/v0.2/playbook.md` 与六件套模板。汇总 8 个候选（C1 网络重试、C2 token 与成本、C3 MCP 远程、C4 SubAgent、C5 Skill/Hook、C6 trusted publishing、C7 v0.2 遗留收口、C8 压缩可见）并给决策表后停机等拍板；用户拍板 **A+C3+C6**（= C1+C2+C8+C3+C7+C6 六项），同意 C2 契约变更，并追加约束「本机作云端供他人使用就不发布」（即不做 MCP server 形态）。产出 `docs/v0.3/{README,plan,tasks,testing,playbook,checklist}.md`（15 task / 5 阶段 / tag `v0.3-s1`~`s3` + `v0.3.0`，估 12–14 会话），同步根 `README.md`（已知限制 + Roadmap + 文档索引六行）与 `HANDOFF.md`（§1 状态与下一步、§4 决策表、§6 看板、§8 索引）。
+- **验证（A 级）**：`npm run typecheck` exit 0；`npm test` 499（498 pass + 1 skip + 0 fail）；v0.3 文档 markdown 链接逐条 `Test-Path` 0 死链；tasks 15 行、checklist P0 38 项；`git status` 干净、`git ls-remote origin main` = `2a9d766`；未动 `src/`、`tests/`、`docs/v0.2/`，未动任何 tag，未加依赖。
+- **产出/提交**：纯文档直提 main `2a9d766` "docs(v0.3): 定稿 v0.3 范围与六件套"（8 files，+1149/−4）；无 PR（AGENTS.md §7 文档除外条款）。
+- **当前可运行状态**：v0.2.0 仍是 npm latest；main 已含 v0.3 规划；v0.3 尚未开工（15 个 task 全 `todo`）。
+- **遗留问题/坑**：`mewagent@0.0.0-stage` 处置截止 2026-12-07 09:24（本地时间，需用户 OTP，过期只能 deprecate）；Trusted Publisher 需用户先在 npmjs.com 配置（V3-4-2 前置）；HF-2/HF-3 各 4 条 B 级需用户另机复核（并入 V3-4-1）；估时较口头预算上修（C 案 10–11 → 12–14 会话）。
+- **下次第一步**：V3-0-1（基线核对与契约变更方案）；先读 `docs/v0.3/tasks.md` 与 `docs/v0.3/testing.md` §3 对应小节，按 `docs/v0.3/playbook.md` §2 开工。
 
 ```text### YYYY-MM-DD · 会话 N（<主题>）
 - 做了什么：
