@@ -17,7 +17,7 @@
 | [tasks.md](./tasks.md) | 15 个 task 的唯一状态看板（含估时/依赖/验收） | 每次开工、每天收尾 |
 | [testing.md](./testing.md) | 每个 task 的 A/B 级测试步骤 + 阶段回归 + 人工测试清单 | 写完代码、验收、打 tag 前 |
 | [playbook.md](./playbook.md) | 单模型单人的执行规则：开工/分支/提交/DoD/提示词/停止条件/回滚 | 每个新会话开始 |
-| [checklist.md](./checklist.md) | v0.3.0 发布前 34 项验收门 | 阶段收尾、发布前 |
+| [checklist.md](./checklist.md) | v0.3.0 发布前 38 项验收门 | 阶段收尾、发布前 |
 | `acceptance/` | 阶段验收记录（`v0.3-s1.md`、`v0.3-s2.md`、`v0.3-s3.md`、`v0.3.0-release.md`、`v0.3.0-final.md`），开工后随阶段创建 | 阶段收尾、发布前核对 |
 | [../../CHANGELOG.md](../../CHANGELOG.md) | 版本变更记录（0.1.0 / 0.2.0 / 0.3.0） | 查版本变化、发版前 |
 
