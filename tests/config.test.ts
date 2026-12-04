@@ -937,7 +937,52 @@ test("main：401 时退出 1，提示检查 key 且摘要脱敏", async () => {
 });
 
 test("main：网络失败时退出 1 并提示网络与代理", async () => {
-  const { fetchImpl } = createFetchStub({ fail: new TypeError("fetch failed") });
+  const { fetchImpl, calls } = createFetchStub({ fail: new TypeError("fetch failed") });
+  const cwd = makeTempDir();
+  try {
+    // V3-1：关闭重试，让用例只验证"最终失败后的提示"，不真的等 1.5 秒退避。
+    const result = await runCli(["--print", "你好"], {
+      cwd,
+      env: { MEWCODE_API_KEY: "test-key", MEWCODE_MODEL: "test-model", MEWCODE_RETRY_MAX: "0" },
+      fetchImpl,
+    });
+
+    assert.equal(result.code, 1);
+    assert.equal(calls.length, 1, "MEWCODE_RETRY_MAX=0 时只请求一次");
+    assert.match(result.err, /网络请求失败/);
+    assert.match(result.err, /127\.0\.0\.1:7890/);
+  } finally {
+    removeTempDir(cwd);
+  }
+});
+
+// ---- V3-1：网络错误重试的 headless 接线（默认 2 次重试 + stderr 提示） ----
+
+test("main：连续两次 500 后第三次成功，stderr 有 [重试] 提示且退出 0", async () => {
+  let attempts = 0;
+  const fetchImpl: FetchLike = async () => {
+    attempts += 1;
+    if (attempts <= 2) {
+      return {
+        ok: false,
+        status: 500,
+        statusText: "Internal Server Error",
+        body: null,
+        text: async () => "upstream boom",
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      body: sseStream([
+        'data: {"choices":[{"delta":{"content":"重试成功"}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        "data: [DONE]\n\n",
+      ]),
+      text: async () => "",
+    };
+  };
   const cwd = makeTempDir();
   try {
     const result = await runCli(["--print", "你好"], {
@@ -946,9 +991,17 @@ test("main：网络失败时退出 1 并提示网络与代理", async () => {
       fetchImpl,
     });
 
-    assert.equal(result.code, 1);
-    assert.match(result.err, /网络请求失败/);
-    assert.match(result.err, /127\.0\.0\.1:7890/);
+    assert.equal(result.code, 0);
+    assert.equal(result.out, "重试成功\n", "stdout 仍只放模型文本");
+    assert.equal(attempts, 3);
+    assert.equal(
+      (result.err.match(/\[重试\]/g) ?? []).length,
+      2,
+      "每次重试都要在 stderr 留一行提示（headless 没有状态行）",
+    );
+    // 退避带 ±20% 抖动（第 2 次可能落在 800ms 以下，显示为「毫秒」），只校验"有等待提示 + 原因"。
+    assert.match(result.err, /第 1 次重试（\d+ 毫秒后）：HTTP 500/);
+    assert.match(result.err, /第 2 次重试（\d+(?:\.\d)? (?:毫秒|秒)后）：HTTP 500/);
   } finally {
     removeTempDir(cwd);
   }
