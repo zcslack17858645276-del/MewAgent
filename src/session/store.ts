@@ -7,6 +7,7 @@
 //
 // 旧版单文件 `<workspace>/.mewcode/session.json`（v1 或 v2）首次访问时迁移到
 // `sessions/<id>.json`，原文件改名为 `session.json.bak`（已有 .bak 时保留最早一份）。
+// v2 多会话文件在读取时升级为 v3（增加 usage 汇总），升级前保留 `<id>.json.bak`。
 //
 // 所有写入都走"临时文件 + rename"，避免进程中途退出留下半个 JSON。
 // 索引只是缓存：索引缺失/损坏/与目录不一致时扫描 sessions/ 重建，会话不会因索引丢失。
@@ -26,12 +27,15 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import type { UsageSummary } from "../agent/loop.js";
 import type { Message, ToolCall } from "../types.js";
 
-/** 会话文件格式版本（v2：增加 id / title / summary / summarizedTurns）。 */
-export const SESSION_VERSION = 2;
-/** 旧版会话文件版本；读取后自动迁移。 */
+/** 会话文件格式版本（v3：增加会话级 usage 汇总）。 */
+export const SESSION_VERSION = 3;
+/** 旧版会话文件版本；读取后自动迁移（v1 → v3 双跳）。 */
 export const LEGACY_SESSION_VERSION = 1;
+/** 上一版会话文件版本（v2：id / title / summary / summarizedTurns）；读入时升 v3 并留 `.bak`。 */
+export const PREVIOUS_SESSION_VERSION = 2;
 /** 列表索引文件格式版本。 */
 export const SESSION_INDEX_VERSION = 1;
 /** 会话目录名（相对工作区）。 */
@@ -52,7 +56,7 @@ export const TITLE_MAX_CHARS = 60;
 const TITLE_FALLBACK = "新会话";
 const SESSION_FILE_SUFFIX = ".json";
 
-/** 落盘的会话文件结构（v2；summary 相关字段可缺省）。 */
+/** 落盘的会话文件结构（v3；summary / usage 相关字段可缺省）。 */
 export interface SessionFile {
   readonly version: number;
   readonly id: string;
@@ -65,8 +69,18 @@ export interface SessionFile {
   readonly summary?: string;
   /** 摘要已覆盖的旧轮数，用于重启后恢复滚动位置，避免重复摘要。 */
   readonly summarizedTurns?: number;
+  /** 会话级用量汇总（V3-2-3）；旧会话迁移时补零，从未统计过的会话可缺省。 */
+  readonly usage?: UsageSummary;
   readonly messages: readonly Message[];
 }
+
+/** 旧会话迁移时使用的空用量汇总（V3-2-3）。 */
+export const EMPTY_SESSION_USAGE: UsageSummary = Object.freeze({
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+  estimatedTurns: 0,
+});
 
 /** 索引里的一条会话摘要（只够列表展示，不含消息正文）。 */
 export interface SessionIndexEntry {
@@ -109,6 +123,8 @@ export type SessionLoadResult =
       readonly model: string;
       readonly summary?: string;
       readonly summarizedTurns?: number;
+      /** 会话级用量汇总（v3 起；旧会话为全零）。 */
+      readonly usage?: UsageSummary;
     }
   | { readonly kind: "not_found"; readonly id: string }
   | { readonly kind: "corrupt"; readonly reason: string; readonly id?: string };
@@ -140,6 +156,8 @@ export interface SaveSessionOptions {
   readonly summary?: string | undefined;
   /** 摘要覆盖的旧轮数；仅当 summary 非空时写入。 */
   readonly summarizedTurns?: number | undefined;
+  /** 会话级用量汇总（V3-2-3）；不传则不写 usage 字段。 */
+  readonly usage?: UsageSummary | undefined;
 }
 
 /** 会话目录绝对路径：`<workspace>/.mewcode/sessions`。 */
@@ -150,6 +168,16 @@ export function resolveSessionsDir(workspace: string): string {
 /** 单个会话文件绝对路径：`<workspace>/.mewcode/sessions/<id>.json`。 */
 export function resolveSessionFilePath(workspace: string, id: string): string {
   return path.join(resolveSessionsDir(workspace), `${id}${SESSION_FILE_SUFFIX}`);
+}
+
+/** 会话升级/损坏备份路径：`<workspace>/.mewcode/sessions/<id>.json.bak`。 */
+export function resolveSessionBackupPath(workspace: string, id: string): string {
+  return `${resolveSessionFilePath(workspace, id)}${SESSION_BACKUP_SUFFIX}`;
+}
+
+/** 可读的会话版本：当前 v3 与上一版 v2（v1 只出现在旧版单文件里）。 */
+function isReadableSessionVersion(value: unknown): boolean {
+  return value === SESSION_VERSION || value === PREVIOUS_SESSION_VERSION;
 }
 
 /** 索引文件绝对路径：`<workspace>/.mewcode/sessions/index.json`。 */
@@ -277,6 +305,7 @@ interface ParsedSession {
   readonly model: string;
   readonly summary: string | undefined;
   readonly summarizedTurns: number | undefined;
+  readonly usage: UsageSummary | undefined;
 }
 
 /** 解析 v2 的摘要字段；返回错误字符串表示文件损坏。 */
@@ -303,6 +332,34 @@ function parseSummaryFields(
     return "会话文件的 summarizedTurns 不是非负整数。";
   }
   return { summary, summarizedTurns: rawTurns };
+}
+
+/** 解析 v3 的 usage 汇总；返回错误字符串表示文件损坏。 */
+function parseUsageFields(record: Record<string, unknown>): UsageSummary | string | undefined {
+  const raw = record["usage"];
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (!isRecord(raw)) {
+    return "会话文件的 usage 不是对象。";
+  }
+  const promptTokens = raw["promptTokens"];
+  const completionTokens = raw["completionTokens"];
+  const totalTokens = raw["totalTokens"];
+  const estimatedTurns = raw["estimatedTurns"];
+  if (!isNonNegativeInt(promptTokens)) {
+    return "会话文件的 usage.promptTokens 不是非负整数。";
+  }
+  if (!isNonNegativeInt(completionTokens)) {
+    return "会话文件的 usage.completionTokens 不是非负整数。";
+  }
+  if (!isNonNegativeInt(totalTokens)) {
+    return "会话文件的 usage.totalTokens 不是非负整数。";
+  }
+  if (!isNonNegativeInt(estimatedTurns)) {
+    return "会话文件的 usage.estimatedTurns 不是非负整数。";
+  }
+  return { promptTokens, completionTokens, totalTokens, estimatedTurns };
 }
 
 /** 校验消息数组与顶层字段；返回错误字符串表示文件损坏。 */
@@ -352,6 +409,10 @@ function parseSessionPayload(record: Record<string, unknown>): ParsedSession | s
   if (typeof summaryFields === "string") {
     return summaryFields;
   }
+  const usage = parseUsageFields(record);
+  if (typeof usage === "string") {
+    return usage;
+  }
 
   return {
     id,
@@ -362,6 +423,7 @@ function parseSessionPayload(record: Record<string, unknown>): ParsedSession | s
     model: typeof modelRaw === "string" ? modelRaw : "",
     summary: summaryFields.summary,
     summarizedTurns: summaryFields.summarizedTurns,
+    usage,
   };
 }
 
@@ -375,6 +437,7 @@ interface SessionData {
   readonly model: string;
   readonly summary: string | undefined;
   readonly summarizedTurns: number | undefined;
+  readonly usage: UsageSummary | undefined;
 }
 
 /** 解析索引条目；返回 null 表示索引损坏。 */
@@ -470,6 +533,7 @@ function writeSessionData(workspace: string, data: SessionData): string | undefi
     ...(data.summary !== undefined
       ? { summary: data.summary, summarizedTurns: data.summarizedTurns ?? 0 }
       : {}),
+    ...(data.usage !== undefined ? { usage: data.usage } : {}),
     messages: data.messages,
   };
   return writeJsonAtomic(resolveSessionFilePath(workspace, data.id), file);
@@ -490,7 +554,7 @@ function tryReadSessionData(workspace: string, id: string): SessionData | null {
   } catch {
     return null;
   }
-  if (!isRecord(parsed) || parsed["version"] !== SESSION_VERSION) {
+  if (!isRecord(parsed) || !isReadableSessionVersion(parsed["version"])) {
     return null;
   }
   const payload = parseSessionPayload(parsed);
@@ -510,6 +574,7 @@ function tryReadSessionData(workspace: string, id: string): SessionData | null {
     model: payload.model,
     summary: payload.summary,
     summarizedTurns: payload.summarizedTurns,
+    usage: payload.usage,
   };
 }
 
@@ -727,6 +792,7 @@ function ensureLegacyMigrated(workspace: string): {
     model: payload.model,
     summary: payload.summary,
     summarizedTurns: payload.summarizedTurns,
+    usage: payload.usage ?? EMPTY_SESSION_USAGE,
   };
 
   // 尽量保留旧 id；与已有文件冲突时重新生成。
@@ -803,6 +869,41 @@ export function loadLatestSession(
   return { kind: "empty" };
 }
 
+/**
+ * 把 v2 会话文件原地升到 v3（V3-2-3）。
+ *
+ * 升级前保留一份原文件 `<id>.json.bak`（已存在则不覆盖，保住最早一次的升级前内容），
+ * 再写回 v3；usage 缺失时补全为空汇总。写盘失败只返回原因、不抛异常：
+ * 会话仍可按 v2 内容读取，不让一次升级失败阻塞加载。
+ */
+function migrateSessionFileToV3(
+  workspace: string,
+  id: string,
+  filePath: string,
+  payload: ParsedSession,
+): string | undefined {
+  const backupPath = resolveSessionBackupPath(workspace, id);
+  try {
+    if (!existsSync(backupPath)) {
+      copyFileSync(filePath, backupPath);
+    }
+  } catch (error) {
+    return `备份旧会话失败：${describeError(error)}`;
+  }
+  const data: SessionData = {
+    id,
+    title: payload.title ?? deriveTitle(payload.messages),
+    messages: payload.messages,
+    createdAt: payload.createdAt,
+    updatedAt: payload.updatedAt ?? payload.createdAt,
+    model: payload.model,
+    summary: payload.summary,
+    summarizedTurns: payload.summarizedTurns,
+    usage: payload.usage ?? EMPTY_SESSION_USAGE,
+  };
+  return writeSessionData(workspace, data);
+}
+
 /** 按 id 读取会话；id 不合法或文件不存在都返回 `not_found`。 */
 export function loadSessionById(workspace: string, id: string): SessionLoadResult {
   if (!SESSION_ID_PATTERN.test(id)) {
@@ -828,11 +929,12 @@ export function loadSessionById(workspace: string, id: string): SessionLoadResul
   if (!isRecord(parsed)) {
     return { kind: "corrupt", id, reason: "会话文件顶层不是对象。" };
   }
-  if (parsed["version"] !== SESSION_VERSION) {
+  const version = parsed["version"];
+  if (version !== SESSION_VERSION && version !== PREVIOUS_SESSION_VERSION) {
     return {
       kind: "corrupt",
       id,
-      reason: `不支持的会话版本：${String(parsed["version"])}（期望 ${SESSION_VERSION}）。`,
+      reason: `不支持的会话版本：${String(version)}（期望 ${SESSION_VERSION}）。`,
     };
   }
   const payload = parseSessionPayload(parsed);
@@ -841,6 +943,11 @@ export function loadSessionById(workspace: string, id: string): SessionLoadResul
   }
   if (payload.id !== undefined && payload.id !== id) {
     return { kind: "corrupt", id, reason: `会话文件 id（${payload.id}）与文件名不一致。` };
+  }
+
+  // v2 → v3：读入时顺手升级并留 .bak；升级失败不影响本次读取。
+  if (version !== SESSION_VERSION) {
+    migrateSessionFileToV3(workspace, id, filePath, payload);
   }
 
   return {
@@ -853,6 +960,7 @@ export function loadSessionById(workspace: string, id: string): SessionLoadResul
     model: payload.model,
     summary: payload.summary,
     summarizedTurns: payload.summarizedTurns,
+    usage: payload.usage ?? EMPTY_SESSION_USAGE,
   };
 }
 
@@ -900,6 +1008,7 @@ export function saveSession(
     model,
     summary,
     summarizedTurns: summary !== undefined ? (options.summarizedTurns ?? 0) : undefined,
+    usage: options.usage,
   };
 
   const writeError = writeSessionData(workspace, data);
@@ -913,6 +1022,10 @@ export function saveSession(
 
 function isIsoDate(value: unknown): value is string {
   return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
 function isEnoent(error: unknown): boolean {
