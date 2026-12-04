@@ -83,3 +83,66 @@ export function formatTurnEndNote(reason: string, maxSteps = 30): string | null 
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// V3-2-7：工具输出折叠。
+//
+// 为什么折叠放在这个纯函数里：折叠规则（阈值、预览行数、提示文案）会同时被
+// HistoryItem 与测试用到；留在组件里就只能靠渲染快照去断言，既脆又慢。
+// 输出本身已在工具层截断到 30KB（AGENTS.md §3），这里只负责"显示几行"。
+// ---------------------------------------------------------------------------
+
+/** 超过这个行数就折叠（方案 §3.6：>8 行只显示前 3 行）。 */
+export const TOOL_OUTPUT_FOLD_THRESHOLD = 8;
+
+/** 折叠时保留的前几行。 */
+export const TOOL_OUTPUT_PREVIEW_LINES = 3;
+
+export interface ToolOutputFold {
+  /** 实际要渲染的行（折叠时是前 3 行，展开时是全部）。 */
+  readonly visible: readonly string[];
+  /** 被隐藏的行数（折叠时 = total - 3）。 */
+  readonly hiddenCount: number;
+  /** 原始总行数。 */
+  readonly total: number;
+  readonly expanded: boolean;
+  /** 折叠/展开提示；没有折叠时是 null。 */
+  readonly hint: string | null;
+}
+
+/** 把工具输出按行折叠：≤8 行原样；>8 行折叠为前 3 行 + 提示。 */
+export function foldToolOutput(output: string, expanded = false): ToolOutputFold {
+  const lines = splitToolOutputLines(output);
+  const total = lines.length;
+  if (total <= TOOL_OUTPUT_FOLD_THRESHOLD) {
+    return { visible: lines, hiddenCount: 0, total, expanded, hint: null };
+  }
+
+  if (expanded) {
+    return {
+      visible: lines,
+      hiddenCount: 0,
+      total,
+      expanded: true,
+      hint: `…（共 ${total} 行，Ctrl+O 折叠）`,
+    };
+  }
+
+  return {
+    visible: lines.slice(0, TOOL_OUTPUT_PREVIEW_LINES),
+    hiddenCount: total - TOOL_OUTPUT_PREVIEW_LINES,
+    total,
+    expanded: false,
+    hint: `…（共 ${total} 行，Ctrl+O 展开）`,
+  };
+}
+
+/** 拆行：去掉末尾换行造成的空行，避免"共 N 行"多算一行。 */
+function splitToolOutputLines(output: string): readonly string[] {
+  const normalized = output.endsWith("\n") ? output.slice(0, -1) : output;
+  if (normalized === "") {
+    return [];
+  }
+  return normalized.split("\n");
+}
+

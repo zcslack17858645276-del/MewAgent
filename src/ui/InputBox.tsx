@@ -42,6 +42,8 @@ export interface InputBoxProps {
   /** 为 false 时不接收按键（例如审批弹窗聚焦时）；默认真。 */
   readonly active?: boolean | undefined;
   readonly promptColor?: string | undefined;
+  /** V3-2-7：纯文本模式（`MEWCODE_THEME=plain`）下不输出任何 ANSI 样式。 */
+  readonly plain?: boolean | undefined;
 }
 
 /** 非 bracketed-paste 路径下的多字符输入（终端模拟器粘贴/输入法整段上屏）。 */
@@ -53,14 +55,15 @@ function normalizeTypedInput(input: string): string {
   return input;
 }
 
-function renderPlaceholder(placeholder: string): ReactNode {
+function renderPlaceholder(placeholder: string, plain: boolean): ReactNode {
   const characters = Array.from(placeholder);
   const first = characters[0] ?? " ";
   const rest = characters.slice(1).join("");
   return (
     <>
+      {/* 光标反显是功能（没有它看不见光标），plain 主题也保留。 */}
       <Text inverse>{first}</Text>
-      {rest === "" ? null : <Text dimColor>{rest}</Text>}
+      {rest === "" ? null : <Text dimColor={!plain}>{rest}</Text>}
     </>
   );
 }
@@ -91,6 +94,7 @@ export function InputBox({
   placeholder,
   active = true,
   promptColor = "cyan",
+  plain = false,
 }: InputBoxProps): ReactElement {
   const applyEdit = useCallback(
     (edit: EditResult) => {
@@ -284,7 +288,7 @@ export function InputBox({
               {suggestion.usage}  {suggestion.description}
             </Text>
           ))}
-          <Text dimColor>  ↑↓ 选择 · Tab/Enter 补全 · Esc 关闭</Text>
+          <Text dimColor={!plain}>  ↑↓ 选择 · Tab/Enter 补全 · Esc 关闭</Text>
         </Box>
       ) : null}
       {lines.map((line, index) => {
@@ -292,11 +296,14 @@ export function InputBox({
         const isCaretLine = caretLine === index;
         return (
           <Text key={`line-${index}`}>
-            <Text color={isFirstLine ? promptColor : "gray"}>
+            <Text
+              color={isFirstLine ? promptColor : plain ? undefined : "gray"}
+              dimColor={plain ? false : undefined}
+            >
               {isFirstLine ? PROMPT : CONTINUATION}
             </Text>
             {showPlaceholder && isFirstLine
-              ? renderPlaceholder(placeholder ?? "")
+              ? renderPlaceholder(placeholder ?? "", plain)
               : renderLineContent(
                   line,
                   isCaretLine ? caret.columnIndex : null,

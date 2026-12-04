@@ -44,8 +44,8 @@ import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
 import type { SlashOutcome } from "./commands.js";
 import { formatDiffCounts, parseEditDiffOutput, type ParsedDiff } from "./diff-view.js";
-import { HistoryItem, createDiffEntry, createHistoryEntry } from "./HistoryItem.js";
-import type { HistoryEntry, HistoryEntryKind } from "./HistoryItem.js";
+import { HistoryItem, createDiffEntry, createHistoryEntry, createStreamEntry, createToolEntry } from "./HistoryItem.js";
+import type { HistoryEntry, HistoryEntryKind, StreamFence } from "./HistoryItem.js";
 import { InputBox } from "./InputBox.js";
 import {
   CONTINUATION_WIDTH,
@@ -61,6 +61,7 @@ import {
   formatTurnEndNote,
 } from "./tool-display.js";
 import { displayWidth } from "./width.js";
+import { DEFAULT_THEME, type Theme } from "./theme.js";
 
 /** 入口注入的一轮执行函数：给完整消息历史 + 事件回调，返回 loop 最终结果。 */
 export interface AgentTurnOptions {
@@ -130,6 +131,8 @@ export interface AppProps {
   readonly compressNotice?: string | undefined;
   /** V3-2-5：`memory.md` 被截断或读取失败时的一次性提示。 */
   readonly memoryNotice?: string | undefined;
+  /** V3-2-7：主题 token（由入口按 `MEWCODE_THEME` / `NO_COLOR` 解析）；缺省带色。 */
+  readonly theme?: Theme | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -165,6 +168,7 @@ export function App({
   compressStatus,
   compressNotice,
   memoryNotice,
+  theme = DEFAULT_THEME,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
   const { exit } = useApp();
@@ -238,12 +242,18 @@ export function App({
   // V3-2-4：压缩状态行可见性。压缩本身在 runTurn 内，UI 只订阅桥的 start/end。
   const [compressVisible, setCompressVisible] = useState(false);
   const compressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // V3-2-7：Ctrl+O 展开的最近一条工具输出（null = 全部折叠）。
+  const [expandedToolId, setExpandedToolId] = useState<number | null>(null);
+  // V3-2-7：终端列数；resize 时更新以触发重渲染（Ink 会重新计算换行）。
+  const [columns, setColumns] = useState<number>(() => process.stdout.columns ?? 80);
+  // V3-2-7：流式行是否位于代码块内（跨多次 appendStreamLines 保持）。
+  const fenceOpenRef = useRef(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputBoxRef = useRef<DOMElement | null>(null);
 
-  const appendEntry = useCallback((kind: Exclude<HistoryEntryKind, "diff">, text: string) => {
+  const appendEntry = useCallback((kind: Exclude<HistoryEntryKind, "diff" | "tool">, text: string) => {
     const id = nextIdRef.current;
     nextIdRef.current += 1;
     setEntries((previous) => [...previous, createHistoryEntry(id, kind, text)]);
@@ -256,7 +266,15 @@ export function App({
     setEntries((previous) => [...previous, createDiffEntry(id, text, diff)]);
   }, []);
 
+  /** V3-2-7：工具成功结果（摘要 + 可折叠输出体）。 */
+  const appendToolEntry = useCallback((text: string, output: string) => {
+    const id = nextIdRef.current;
+    nextIdRef.current += 1;
+    setEntries((previous) => [...previous, createToolEntry(id, text, output)]);
+  }, []);
+
   // 流式文本按「整行」批量提交进 Static：一次 setState 追加多行，避免逐行 setState。
+  // V3-2-7：顺便记录代码围栏状态，渲染时才能给代码行加边框/配色。
   const appendStreamLines = useCallback((lines: readonly string[]) => {
     if (lines.length === 0) {
       return;
@@ -264,7 +282,10 @@ export function App({
 
     const firstId = nextIdRef.current;
     nextIdRef.current += lines.length;
-    const appended = lines.map((text, index) => createHistoryEntry(firstId + index, "stream", text));
+    const appended = lines.map((text, index) => {
+      const fence = nextStreamFence(fenceOpenRef, text);
+      return createStreamEntry(firstId + index, text, fence);
+    });
     setEntries((previous) => [...previous, ...appended]);
   }, []);
 
@@ -305,6 +326,8 @@ export function App({
 
       const controller = new AbortController();
       abortRef.current = controller;
+      // 新的一轮从"不在代码块里"开始（上一轮未闭合的围栏不影响本轮）。
+      fenceOpenRef.current = false;
 
       // 未提交的流式尾巴（最后一个 \n 之后的部分）；已完成的行会立刻交给 Static。
       let buffer = "";
@@ -382,7 +405,8 @@ export function App({
                     const counts = formatDiffCounts(diff.addedCount, diff.removedCount);
                     appendDiffEntry(counts === "" ? summary : `${summary} ${counts}`, diff);
                   } else {
-                    appendEntry("info", summary);
+                    // V3-2-7：成功结果带上输出体，>8 行时折叠（Ctrl+O 展开）。
+                    appendToolEntry(summary, event.result.output);
                   }
                 } else {
                   // S4-1：工具失败在历史区多给一行"下一步"，而不是只留一句错误。
@@ -616,6 +640,16 @@ export function App({
       return;
     }
 
+    // V3-2-7：Ctrl+O 切换最近一条工具输出的展开/折叠（输入框会忽略 ctrl 组合键）。
+    if (key.ctrl && typed === "o") {
+      const lastToolId = lastToolEntryId(entries);
+      if (lastToolId !== null) {
+        setExpandedToolId((previous) => (previous === lastToolId ? null : lastToolId));
+      }
+
+      return;
+    }
+
     if (key.escape) {
       if (busy) {
         abortRef.current?.abort();
@@ -636,6 +670,22 @@ export function App({
         flushTimerRef.current = null;
       }
       abortRef.current?.abort();
+    };
+  }, []);
+
+  // V3-2-7：监听终端 resize，更新列数触发重渲染（Ink 按新宽度重新换行，不叠字）。
+  useEffect(() => {
+    const stdout = process.stdout;
+    if (typeof stdout.on !== "function" || typeof stdout.off !== "function") {
+      return undefined;
+    }
+
+    const handleResize = (): void => {
+      setColumns(stdout.columns ?? 80);
+    };
+    stdout.on("resize", handleResize);
+    return () => {
+      stdout.off("resize", handleResize);
     };
   }, []);
 
@@ -692,39 +742,66 @@ export function App({
       return `准备发送排队消息（${queue.length} 条）…`;
     }
 
-    return mock
-      ? "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出"
+    // V3-2-7：窄终端（<60 列）用短提示，避免状态行自己换行把布局顶乱。
+    const narrow = columns < 60;
+    if (mock) {
+      return narrow
+        ? "就绪（mock）· Enter 发送 · /help"
+        : "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
+    }
+
+    return narrow
+      ? "就绪 · Enter 发送 · /help"
       : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
-  }, [compressVisible, mock, pendingApproval, phase, queue.length, retryNotice, toolStatus]);
+  }, [columns, compressVisible, mock, pendingApproval, phase, queue.length, retryNotice, toolStatus]);
+
+  // V3-2-7：最近一条工具输出放在动态区渲染——<Static> 只打印一次，
+  // 展开/折叠必须走可重绘的节点；更新更晚的工具出现后，旧条目自然落回 Static。
+  const lastToolIndex = lastToolEntryIndex(entries);
+  const staticEntries = lastToolIndex === -1 ? entries : entries.slice(0, lastToolIndex);
+  const dynamicEntries = lastToolIndex === -1 ? [] : entries.slice(lastToolIndex);
 
   return (
     <Box flexDirection="column">
-      <Static items={entries}>
-        {(entry) => <HistoryItem key={entry.id} entry={entry} />}
+      <Static items={staticEntries}>
+        {(entry) => <HistoryItem key={entry.id} entry={entry} theme={theme} />}
       </Static>
+
+      {dynamicEntries.length > 0 ? (
+        <Box flexDirection="column">
+          {dynamicEntries.map((entry) => (
+            <HistoryItem
+              key={entry.id}
+              entry={entry}
+              expanded={entry.id === expandedToolId}
+              theme={theme}
+            />
+          ))}
+        </Box>
+      ) : null}
 
       {streaming !== "" ? (
         <Box marginTop={1}>
           <Text>
             {streaming}
-            <Text color="gray">▍</Text>
+            <Text color={theme.quote} dimColor={theme.dim}>▍</Text>
           </Text>
         </Box>
       ) : null}
 
       {phase === "tool_running" && toolStatus !== null && pendingApproval === null ? (
         <Box marginTop={1}>
-          <Text color="yellow">⚙ {toolStatus}…</Text>
+          <Text color={theme.warning}>⚙ {toolStatus}…</Text>
         </Box>
       ) : null}
 
       {pendingApproval !== null ? (
-        <ApprovalPrompt request={pendingApproval} onDecision={decideApproval} />
+        <ApprovalPrompt request={pendingApproval} onDecision={decideApproval} theme={theme} />
       ) : null}
 
       {errorText !== null ? (
         <Box marginTop={1}>
-          <Text color="red">{errorText}</Text>
+          <Text color={theme.error}>{errorText}</Text>
         </Box>
       ) : null}
 
@@ -745,7 +822,8 @@ export function App({
                 ? "生成中，可先输入下一条（Enter 排队，Shift+Enter 换行）"
                 : "输入问题（Enter 发送，Shift+Enter 换行；/help 查看命令）"
           }
-          promptColor={busy || pendingApproval !== null ? "gray" : "cyan"}
+          promptColor={busy || pendingApproval !== null ? theme.quote : theme.accent}
+          plain={theme.mode === "plain"}
         />
       </Box>
 
@@ -757,4 +835,32 @@ export function App({
 /** `/compact` 的结果可能是 Promise（异步压缩）；用 thenable 判断，避免 instanceof 跨 realm 问题。 */
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
   return typeof (value as { readonly then?: unknown }).then === "function";
+}
+
+/** V3-2-7：判断一行流式文本在代码围栏里的位置（跨调用保持状态）。 */
+function nextStreamFence(ref: { current: boolean }, text: string): StreamFence | undefined {
+  if (/^\s*```\s*\S*\s*$/.test(text)) {
+    const fence: StreamFence = ref.current ? "close" : "open";
+    ref.current = !ref.current;
+    return fence;
+  }
+
+  return ref.current ? "inside" : undefined;
+}
+
+/** V3-2-7：最后一条工具条目的下标（-1 = 还没有工具输出）。 */
+function lastToolEntryIndex(entries: readonly HistoryEntry[]): number {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    if (entries[index]?.kind === "tool") {
+      return index;
+    }
+  }
+
+  return -1;
+}
+
+/** V3-2-7：最后一条工具条目的 id（Ctrl+O 展开的目标）。 */
+function lastToolEntryId(entries: readonly HistoryEntry[]): number | null {
+  const index = lastToolEntryIndex(entries);
+  return index === -1 ? null : (entries[index]?.id ?? null);
 }

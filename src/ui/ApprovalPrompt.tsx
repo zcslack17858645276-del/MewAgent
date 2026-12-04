@@ -8,13 +8,21 @@ import { Box, Text, useInput } from "ink";
 import type { ReactElement } from "react";
 
 import type { ApprovalChoice, ApprovalRequest } from "../safety/permissions.js";
+import { DEFAULT_THEME } from "./theme.js";
+import type { Theme } from "./theme.js";
 
 export interface ApprovalPromptProps {
   readonly request: ApprovalRequest;
   readonly onDecision: (choice: ApprovalChoice) => void;
+  /** V3-2-7：主题 token（plain 时全部为 undefined，不输出 ANSI）。 */
+  readonly theme?: Theme | undefined;
 }
 
-export function ApprovalPrompt({ request, onDecision }: ApprovalPromptProps): ReactElement {
+export function ApprovalPrompt({
+  request,
+  onDecision,
+  theme = DEFAULT_THEME,
+}: ApprovalPromptProps): ReactElement {
   useInput((input, key) => {
     if (key.escape) {
       onDecision("n");
@@ -42,14 +50,20 @@ export function ApprovalPrompt({ request, onDecision }: ApprovalPromptProps): Re
 
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Text color="yellow">
+      <Text color={theme.warning}>
         ⚠ 需要审批：{request.toolName}（{request.readOnly ? "只读" : "写操作"}）
       </Text>
       <Text> {request.summary}</Text>
-      {request.reason !== undefined ? <Text dimColor> {request.reason}</Text> : null}
+      {request.reason !== undefined ? (
+        <Text color={theme.quote} dimColor={theme.dim}>
+          {" "}
+          {request.reason}
+        </Text>
+      ) : null}
       <Text>
-        <Text color="green">y</Text> 允许一次 · <Text color="green">a</Text> 本会话总是允许此工具 ·{" "}
-        <Text color="red">n</Text> 拒绝 · <Text color="red">Esc</Text> 拒绝
+        <Text color={theme.success}>y</Text> 允许一次 · <Text color={theme.success}>a</Text>{" "}
+        本会话总是允许此工具 · <Text color={theme.error}>n</Text> 拒绝 ·{" "}
+        <Text color={theme.error}>Esc</Text> 拒绝
       </Text>
     </Box>
   );

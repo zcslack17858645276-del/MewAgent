@@ -63,6 +63,7 @@ import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
 import { createCompressStatusController } from "./ui/compress-status.js";
+import { createTheme, resolveThemeMode } from "./ui/theme.js";
 import { probeConnection } from "./setup/probe.js";
 
 /** 入口依赖（测试注入用）：默认全部走真实 `process` / 文件系统。 */
@@ -638,6 +639,8 @@ export async function main(
     // V3-2-4：摘要超时（MEWCODE_SUMMARY_TIMEOUT_MS）与压缩状态桥；弱网下可调大超时。
     const summaryTimeout = resolveSummaryTimeoutEnv(env["MEWCODE_SUMMARY_TIMEOUT_MS"]);
     const compressStatus = createCompressStatusController();
+    // V3-2-7：主题在入口解析一次（MEWCODE_THEME=plain / NO_COLOR），UI 只认 token。
+    const theme = createTheme(resolveThemeMode(env));
     // V3-1：重试提示需要跨客户端重建（/model）保留，因此控制器在 Client 之外创建。
     const retryStatus = createRetryStatusController();
     const retryMax = readRetryMax(env);
@@ -849,6 +852,7 @@ export async function main(
         compressStatus,
         compressNotice: summaryTimeout.notice,
         memoryNotice: memory.notice,
+        theme,
       });
     } finally {
       // V2-4-4：TUI 退出（正常/异常）都关闭 MCP 子进程，避免孤儿进程。

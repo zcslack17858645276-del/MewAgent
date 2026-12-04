@@ -56,7 +56,7 @@
 | V3-2-4 | 压缩中状态与超时配置 | 改 `src/ui/App.tsx`（`compressing` 状态行、Esc、压缩结束系统消息、优先级合并）；改 `src/context/summarize.ts`（`MEWCODE_SUMMARY_TIMEOUT_MS` 夹取）；`tests/compress-state.test.ts` | env 合法值生效、越界夹取到 500/120000、非法值回默认并提示一次；压缩中状态行可见且与重试/MCP 提示不打架；Esc 中断后回到空闲且历史完整；超时走既有回退路径 | 0.5–1 天 | V3-1-1 | done |
 | V3-2-5 | 跨会话记忆 `memory.md` | 新增 `src/context/memory.ts`；改 `src/agent/prompt.ts`（注入「## 项目约定」）；改 `src/index.ts`（接线 + 截断提示）；`tests/memory.test.ts` | 无文件→无注入段；项目级存在→注入且含来源；项目级 + 用户级拼接顺序正确；>4096 字符截断并标记 `truncated`；`MEWCODE_MEMORY=0` 完全不注入；`typecheck` 0 错 | 1 天 | V3-0-1 | done |
 | V3-2-6 | `/compact` `/init` `/memory` | 改 `src/ui/commands.ts`（三条命令 + help）；改 `src/index.ts`（命令接线）；`tests/commands-compact.test.ts` | `/compact` 触发压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错；`/init` 生成四节模板 + 3–5 条建议；已存在时不覆盖、只提示路径；`/memory` 显示来源/字符数/截断/开关；三条命令均不进消息历史 | 1 天 | V3-2-4 | done |
-| V3-2-7 | TUI 打磨（markdown / 折叠 / 主题） | 新增 `src/ui/markdown.ts`、`src/ui/theme.ts`；改 `src/ui/tool-display.ts`（折叠 + `Ctrl+O`）、`src/ui/App.tsx`（resize 监听、主题）；`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 行级渲染 8 例（标题/列表/引用/代码块/行内 code/未知语言/中文/超长行）；>8 行折叠为前 3 行且 `Ctrl+O` 可切换；`MEWCODE_THEME=plain` 输出无 ANSI；`NO_COLOR` 自动 plain；80/120/40 列不崩不叠字（B 级手工） | 1–1.5 天 | V3-2-6 | todo |
+| V3-2-7 | TUI 打磨（markdown / 折叠 / 主题） | 新增 `src/ui/markdown.ts`、`src/ui/theme.ts`；改 `src/ui/tool-display.ts`（折叠 + `Ctrl+O`）、`src/ui/App.tsx`（resize 监听、主题）；`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 行级渲染 8 例（标题/列表/引用/代码块/行内 code/未知语言/中文/超长行）；>8 行折叠为前 3 行且 `Ctrl+O` 可切换；`MEWCODE_THEME=plain` 输出无 ANSI；`NO_COLOR` 自动 plain；80/120/40 列不崩不叠字（B 级手工） | 1–1.5 天 | V3-2-6 | done |
 | V3-2-8 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；`/compact` `/init` `/memory` 手工通过；memory 注入在新会话可见；三种宽度 TUI 手工通过；checklist 相关条目预勾 | 0.5–1 天 | V3-2-2, V3-2-3, V3-2-5, V3-2-6, V3-2-7 | todo |
 
 > **V3-2-1 证据（会话 73，2026-12-04）**：
@@ -112,6 +112,16 @@
 > - 测试：新增 `tests/commands-compact.test.ts` 17 例（compact 解析/用法/未接线/空历史/无早期对话/成功替换历史/文案四项；init 的四节模板与建议、已存在不覆盖、无 package.json 兜底、created/exists/error 文案；memory 的来源/缺失路径/关闭说明/未接线；七条命令顺序与 help/候选一致；压缩器未超预算时注入摘要与不注入的分支）。同时更新 `tests/ui-commands.test.ts` 的命令顺序/候选前缀断言与 `tests/cost.test.ts` 的命令顺序/未知命令提示断言。
 > - 回归：`npm run typecheck` exit 0；`node --import tsx --test tests/commands-compact.test.ts` → 17/17；`npm test` → **609（608 pass + 1 skip + 0 fail）**，592 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-6-{typecheck,commands,full,build}.txt`。
 > - 未覆盖的 B 级：真实长会话里 `/compact` 后状态行与「已压缩 N 轮」提示、Esc 中断压缩、80 列下多行命令回显——留 testing §3 V3-2-6 手工项，V3-2-8 阶段验收汇总。
+
+> **V3-2-7 证据（会话 80，2026-12-04）**：
+> - 主题层：新增 `src/ui/theme.ts`（`ThemeMode = "default" | "plain"`、`Theme` token、`createTheme()`、`DEFAULT_THEME`/`PLAIN_THEME`、`resolveThemeMode(env)`）。plain 不只把颜色设成 `undefined`，`dim` 也置 false——`dimColor` 同样会产生 ANSI；`NO_COLOR` 存在即 plain（全局偏好），`MEWCODE_THEME=plain` 同样生效，未知取值按 default 且不报错。
+> - markdown 渲染：新增 `src/ui/markdown.ts`，行级支持标题/列表/引用/围栏代码块/行内 code；代码块拼成 `┏ lang`、`┃ code`、`┗` 边框并按内置词表（ts/js/json/bash/python/md）粗高亮关键字/字符串/注释，未知语言不着色；plain 主题下加粗、反色、变暗全部不出（`boldFlag()`/`inverse` 在 plain 返回 `undefined`），保证「无 ANSI」断言真实成立。
+> - 工具输出折叠：`src/ui/tool-display.ts` 新增 `TOOL_OUTPUT_FOLD_THRESHOLD = 8`、`TOOL_OUTPUT_PREVIEW_LINES = 3`、`foldToolOutput(output, expanded)`——>8 行折叠为前 3 行 +「…（共 N 行，Ctrl+O 展开）」，展开后全量 +「Ctrl+O 折叠」；末尾换行不计行。成功工具结果在历史区改为 `tool` 条目（摘要 + 折叠体），`edit_file` 仍走 diff 渲染。
+> - 交互与布局：`App.tsx` 新增 `theme` prop、`expandedToolId`、`columns`、`fenceOpenRef`；`Ctrl+O` 切换最近一条工具输出（`useInput` 在 `InputBox` 之前处理，后者本就忽略 Ctrl 组合键）；监听 `process.stdout` 的 `resize` 更新列数（卸载时 off），`statusLine` 在 <60 列时用短提示，避免状态行自己换行；渲染改为「Static 前缀 + 最近一条 tool 及之后的动态区」，展开/折叠才能重绘。
+> - 接线：`src/ui/start-tui.tsx` 增 `theme` 透传；`src/index.ts` 在 TUI 段 `createTheme(resolveThemeMode(env))` 后传给 `launchTui`；`InputBox` 增 `plain` prop（占位符 dim 与补全提示在 plain 下关闭，光标反显保留——没有它看不见光标）；`ApprovalPrompt` 改为接收 `theme`。
+> - 测试：新增 `tests/markdown.test.ts` 12 例（标题/列表/引用/代码块高亮/行内 code/未知语言/中文与超长行/plain 无样式/plain 与 default 的文本一致/语言别名/`resolveThemeMode` 优先级/`createTheme`）与 `tests/tool-fold.test.ts` 6 例（≤8 原样、>8 折叠为 3 行 + 提示、展开、末尾换行与空输出、阈值边界 9 行、中文与制表符）。首跑修掉三处 plain 模式仍输出 `false` 样式位的问题（`dim`/`bold`/`inverse` 改回 `undefined`）。
+> - 回归：`npm run typecheck` exit 0；`node --import tsx --test tests/markdown.test.ts tests/tool-fold.test.ts` → 18/18；`npm test` → **627（626 pass + 1 skip + 0 fail）**，609 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-7-{typecheck,ui,full,build}.txt`。
+> - 未覆盖的 B 级：80/120/40 列窄终端手工目测（中文 + 代码块不叠字）、真实工具输出 >8 行时 Ctrl+O 展开/折叠手感、default 与 v0.2 观感对比——留 testing §3 V3-2-7 手工项与 V3-2-8 阶段验收。已知边界：启动向导与会话选择器仍用固定颜色，不参与 plain 主题（它们在主 TUI 之前运行，留 P2 跟进）。
 
 ## V3-3 · MCP 远程传输（2.5–3 天）
 
