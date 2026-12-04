@@ -122,6 +122,8 @@ export interface AppProps {
   readonly compressStatus?: CompressStatusController | undefined;
   /** V3-2-4：`MEWCODE_SUMMARY_TIMEOUT_MS` 被夹取/非法回落时的一次性提示。 */
   readonly compressNotice?: string | undefined;
+  /** V3-2-5：`memory.md` 被截断或读取失败时的一次性提示。 */
+  readonly memoryNotice?: string | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
   readonly streamThrottleMs?: number;
 }
@@ -156,6 +158,7 @@ export function App({
   retryStatus,
   compressStatus,
   compressNotice,
+  memoryNotice,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
   const { exit } = useApp();
@@ -182,6 +185,10 @@ export function App({
     // V3-2-4：摘要超时被夹取/非法回落时只提示一次（启动时，避免每轮刷屏）。
     if (compressNotice !== undefined) {
       pushInfo(compressNotice);
+    }
+    // V3-2-5：memory.md 截断/读失败提示同一原则：启动时一次。
+    if (memoryNotice !== undefined) {
+      pushInfo(memoryNotice);
     }
     pushInfo(
       "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",

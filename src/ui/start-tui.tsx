@@ -50,6 +50,8 @@ export interface StartTuiOptions {
   readonly compressStatus?: CompressStatusController | undefined;
   /** V3-2-4：摘要超时配置被夹取/回落时的一次性启动提示。 */
   readonly compressNotice?: string | undefined;
+  /** V3-2-5：memory.md 截断/读取失败时的一次性启动提示。 */
+  readonly memoryNotice?: string | undefined;
 }
 
 /** 读取 Kitty 键盘协议的开关（`MEWCODE_KITTY_KEYBOARD=0/off` 可关闭）。 */
@@ -86,6 +88,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     retryStatus,
     compressStatus,
     compressNotice,
+    memoryNotice,
   } = options;
   const instance = render(
     <App
@@ -107,6 +110,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       retryStatus={retryStatus}
       compressStatus={compressStatus}
       compressNotice={compressNotice}
+      memoryNotice={memoryNotice}
     />,
     {
       // Ctrl+C 由 App 自己的 useInput 处理（生成中只中断，空闲才退出）。

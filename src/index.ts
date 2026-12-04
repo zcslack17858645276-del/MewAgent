@@ -32,6 +32,7 @@ import {
 import type { AppConfig, UserConfig } from "./config.js";
 import { createCompressor } from "./context/compress.js";
 import type { CompressFn, CompressResult } from "./context/compress.js";
+import { loadMemory } from "./context/memory.js";
 import { resolveSummaryTimeoutEnv } from "./context/summarize.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./context/tokens.js";
 import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFailure } from "./errors.js";
@@ -336,9 +337,12 @@ async function runRealHeadless(
   // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
   const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
   const tools = createDefaultRegistry(mcp.tools);
+  // V3-2-5：跨会话记忆在启动时读一次（截断/读失败提示只出现一次），headless 只有一轮。
+  const memory = loadMemory(config.workspace, env);
   const systemPrompt = buildSystemPrompt({
     workspace: config.workspace,
     toolNames: tools.names(),
+    ...(memory.text === "" ? {} : { memory: memory.text }),
   });
   const permissions = createPermissionGate({
     tools,
@@ -357,6 +361,10 @@ async function runRealHeadless(
     // V3-2-4：摘要超时配置被夹取/非法回落时提示一次，避免"配了但没生效"。
     if (summaryTimeout.notice !== undefined) {
       writeError(`${summaryTimeout.notice}\n`);
+    }
+    // V3-2-5：memory.md 被截断或读取失败时提示一次；不静默丢弃。
+    if (memory.notice !== undefined) {
+      writeError(`${memory.notice}\n`);
     }
 
   let streamed = "";
@@ -691,10 +699,17 @@ export async function main(
     // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
     const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
     const tools = createDefaultRegistry(mcp.tools);
-    const systemPrompt = buildSystemPrompt({
-      workspace: config.workspace,
-      toolNames: tools.names(),
-    });
+    // V3-2-5：启动时读一次记忆，既用于首轮 prompt，也用于把截断/读失败提示带进 TUI。
+    const memory = loadMemory(config.workspace, env);
+    const buildTurnSystemPrompt = (): string => {
+      // 每轮重读：`/init` 生成或用户编辑 memory.md 后，下一轮立即生效（plan D12）。
+      const current = loadMemory(config.workspace, env);
+      return buildSystemPrompt({
+        workspace: config.workspace,
+        toolNames: tools.names(),
+        ...(current.text === "" ? {} : { memory: current.text }),
+      });
+    };
     // S3-2：交互审批桥——gate 的 ask 挂起，App 渲染 ApprovalPrompt，按键后 respond。
     const approvals = createApprovalController();
     const permissions = createPermissionGate({
@@ -709,7 +724,7 @@ export async function main(
         tools,
         workspace: config.workspace,
         messages: [...messages],
-        systemPrompt,
+        systemPrompt: buildTurnSystemPrompt(),
         signal,
         emit,
         gate: permissions.gate,
@@ -800,6 +815,7 @@ export async function main(
         retryStatus,
         compressStatus,
         compressNotice: summaryTimeout.notice,
+        memoryNotice: memory.notice,
       });
     } finally {
       // V2-4-4：TUI 退出（正常/异常）都关闭 MCP 子进程，避免孤儿进程。

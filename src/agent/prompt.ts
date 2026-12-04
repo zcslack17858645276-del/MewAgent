@@ -3,16 +3,22 @@
 // 原则：短、稳定、可预测；不写会随实现细节过期的指令（工具列表由调用方传入）。
 // 改了文案就把 SYSTEM_PROMPT_VERSION +1，方便从日志定位行为变化。
 
+import { MEMORY_CONFLICT_NOTE, MEMORY_SECTION_TITLE } from "../context/memory.js";
 import type { Message } from "../types.js";
 
-/** system prompt 文案版本号；只用于观测/排查，不参与逻辑。 */
-export const SYSTEM_PROMPT_VERSION = 1;
+/** system prompt 文案版本号；只用于观测/排查，不参与逻辑。V3-2-5 起支持记忆段。 */
+export const SYSTEM_PROMPT_VERSION = 2;
 
 export interface SystemPromptOptions {
   /** 会话工作区绝对路径；告诉模型文件操作的边界。 */
   workspace: string;
   /** 可用工具名列表；S2 起由 registry 传入，空/缺省表示当前没有工具。 */
   toolNames?: readonly string[];
+  /**
+   * `memory.md` 拼好的正文（`context/memory.ts` 的 `MemorySnapshot.text`）。
+   * 空/缺省时不追加任何段落，保持与 v0.2 完全一致。
+   */
+  memory?: string;
 }
 
 /** 构造 system prompt 文本（纯函数，便于单测与调试时打印）。 */
@@ -32,7 +38,20 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
     "- 不确定的事实先查证（读文件、看命令输出），不要编造。",
     "- 不要输出与任务无关的客套话；不要声称做过未做的事。",
     "- 涉及写文件、删除、执行命令时，先说明将要做什么（确认由上层权限闸负责）。",
+    ...buildMemorySection(options.memory),
   ].join("\n");
+}
+
+/**
+ * 记忆段放在规则之后：先给通用规则，再给项目约定，模型更容易判断后者是补充。
+ * 冲突说明必须在正文前，避免把过期约定当成硬约束。
+ */
+function buildMemorySection(memory: string | undefined): string[] {
+  const text = memory?.trim();
+  if (text === undefined || text === "") {
+    return [];
+  }
+  return ["", MEMORY_SECTION_TITLE, MEMORY_CONFLICT_NOTE, text];
 }
 
 /**
