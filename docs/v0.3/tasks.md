@@ -44,7 +44,7 @@
 > **V3-1-2 证据（会话 72，2026-12-04）**：
 > - 新建 `docs/v0.3/acceptance/v0.3-s1.md`：A 级 6 条 P0 + 附加 8 项逐条列证据；B 级 2.1 断网演练由 agent 执行（`MEWCODE_BASE_URL=http://127.0.0.1:1` → 两次 `[重试]` 后 `网络请求失败：fetch failed（已重试 2 次后仍失败）`+「下一步」，exit 1；证据 `spikes/.out/v3-1-2-offline.txt`），2.2 TUI 状态行/中断与 2.3 真实 429 标 ⏳ 待用户。
 > - 回归：`npm test` 530 全绿；`npm run typecheck` / `npm run build` 均 exit 0；tag 前 `git status` 干净。
-> - tag `v0.3-s1`：squash 合并 PR 后于 `main` 打 annotated tag 并推送（合并哈希见 `HANDOFF.md` §7 会话 72）。
+> - tag `v0.3-s1`：PR #30 CI 19s 全绿 → squash 合并 main **`709f0d0`** → annotated tag **`v0.3-s1`**（tag 对象 `6664edb`）已推送。
 
 ## V3-2 · token 与成本、压缩可见、记忆与命令、TUI 打磨（5.5–6.5 天）
 

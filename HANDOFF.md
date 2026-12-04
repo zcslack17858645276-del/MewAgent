@@ -955,6 +955,16 @@ v0.2 以 [`docs/v0.2/tasks.md`](docs/v0.2/tasks.md) 为唯一看板（v0.1 的 [
 - **遗留/坑**：本机 Clash 未运行（7890 未监听），同日 `github.com` 直连可用；git 全局 `http.proxy` 仍指向 7890，需要时加 `-c http.proxy= -c https.proxy=` 或先开 Clash。夹具 `slow` 单测用 300ms（默认 9000ms 留给手工 B 级），避免拖慢测试。
 - **下次第一步**：V3-1-1（重试与退避实现）；先读 `docs/v0.3/tasks.md` V3-1 行与 `testing.md` V3-1-1 小节，按 `docs/v0.3/playbook.md` §2 开工。
 
+### 2026-12-04 · 会话 72（V3-1 网络错误重试与阶段 tag）
+
+- **做了什么**：按用户指令完成 V3-1-1 与 V3-1-2。①**V3-1-1**：新增 `src/llm/retry.ts`（`RetryPolicy` 六项参数 + `clampRetryMax` + `isRetryableError`（408/409/425/429/5xx/网络词表）+ `parseRetryAfter`（秒/HTTP 日期）+ `computeBackoffDelay`（`min(2^(n-1)×500, 8000)`±20% 再夹单次上限）+ `withRetry`（总预算 45s、abort 可打断退避、`onRetry`/`annotate`/`isRetryable` 可注入））；`src/llm/openai.ts` 把 `chat()` 拆成 `runAttempt` + `withRetry`，用 `outputStarted` 保证「已出文本/已收 tool_calls 后不重试」，`FetchLike` 补可选 `headers` 读 `Retry-After`，`LlmHttpError.retryAfterMs`，失败时 `annotateRetryFailure` 追「（已重试 N 次后仍失败）」并保留 `status`/`instanceof TypeError`；新增 `src/ui/retry-status.ts` + `App.tsx` 状态行订阅 + `start-tui.tsx` 透传 + `index.ts`（`readRetryMax`、headless `[重试]` 走 stderr、TUI 走控制器）。②**V3-1-2**：写 `docs/v0.3/acceptance/v0.3-s1.md`、补 tasks 证据块、更新 §1/§6。
+- **验证（A 级）**：`npm run typecheck` exit 0；`node --import tsx --test tests/retry.test.ts tests/retry-status.test.ts` → 23/23（20 + 3）；`npm test` → **530（529 pass + 1 skip + 0 fail）**，v0.2 的 509 例无回归；`npm run build` exit 0。证据 `spikes/.out/v3-1-2-{typecheck,test,build,retry}.txt`。
+- **B 级**：`MEWCODE_BASE_URL=http://127.0.0.1:1` 断网演练 → 两行 `[重试]` + `网络请求失败：fetch failed（已重试 2 次后仍失败）`+「下一步」，exit 1（证据 `spikes/.out/v3-1-2-offline.txt`）；TUI 状态行/中断与真实 429 两条标 ⏳ 待用户。
+- **产出/提交**：分支 `v3/v3-1-retry` 两个提交（`7cab6de` 代码与测试、`8982b16` 验收与看板），PR **#30** CI 19s 全绿后 squash 合并为 main **`709f0d0`**；annotated tag **`v0.3-s1`**（tag 对象 `6664edb`，指向 `709f0d0`）已推送，远端与本地分支已删。
+- **当前状态**：main `709f0d0`；v0.3 18 个 task 中 4 个 `done`（V3-0-1/0-2、V3-1-1/1-2），下一 task V3-2-1；npm latest 仍是 0.2.0。
+- **遗留/坑**：①默认重试让网络类失败多等约 1.5s（500+1000ms ±20%），可 `MEWCODE_RETRY_MAX=0` 关闭；②首 delta 后断流不重试是 D1 的有意取舍，续传不在 v0.3；③抖动使毫秒提示不可断言，`config.test.ts` 放宽正则为「毫秒|秒」；④`Retry-After` 必须同时夹 30s 单次上限，否则会给到 120s 挂死；⑤`formatRetryDelay` 要先判 `Number.isFinite`，否则出现「NaN 毫秒」。
+- **下次第一步**：V3-2-1（token 契约与 SSE usage 解析）；先读 `docs/v0.3/tasks.md` V3-2-1 行、`testing.md` V3-2-1 小节与 `plan.md` §5.2「类型定稿」，按 `playbook.md` §2 开工。
+
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |
