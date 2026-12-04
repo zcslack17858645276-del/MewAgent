@@ -5,12 +5,35 @@ import path from "node:path";
  * `.mewcode/mcp.json` 里的单个 stdio MCP server 定义。
  * 加载后归一化：文件里 args/env 可省略，返回的配置里一定是数组/对象。
  */
-export interface McpServerConfig {
+export interface McpStdioServerConfig {
+  readonly kind: "stdio";
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly trustReadOnly?: boolean;
 }
+
+/** 显式指定远程传输；缺省时由 URL 推断（`/sse` 结尾 → SSE，其余 Streamable HTTP）。 */
+export type McpRemoteTransport = "sse" | "http";
+
+/**
+ * V3-3-1：远程 MCP server（HTTP / SSE），无需本地子进程。
+ * headers 原样透传（`${ENV}` 展开在 V3-3-3 实现）。
+ */
+export interface McpRemoteServerConfig {
+  readonly kind: "remote";
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
+  readonly transport?: McpRemoteTransport;
+  readonly trustReadOnly?: boolean;
+}
+
+/** 一个 MCP server：本地子进程（stdio）或远程地址（HTTP/SSE），二者只能选一。 */
+export type McpServerConfig = McpStdioServerConfig | McpRemoteServerConfig;
+
+/** 实际使用的传输方式。 */
+export type McpTransportKind = "stdio" | "sse" | "http";
 
 export interface McpConfigFile {
   readonly servers: Readonly<Record<string, McpServerConfig>>;
@@ -36,6 +59,9 @@ export const MCP_CONFIG_RELATIVE_PATH = path.join(".mewcode", "mcp.json");
 /** 关闭 MCP 的环境变量名。 */
 export const MCP_DISABLED_ENV = "MEWCODE_MCP";
 
+/** 远程连接超时上限：保护 —— 不要无限等待。 */
+export const MCP_TIMEOUT_MS_MAX = 600_000;
+
 const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
 const DISABLED_ENV_VALUES = new Set(["0", "false", "off", "no"]);
 
@@ -47,6 +73,26 @@ export function resolveMcpConfigPath(workspace: string): string {
 export function isMcpDisabled(env: Readonly<Record<string, string | undefined>>): boolean {
   const raw = env[MCP_DISABLED_ENV];
   return raw !== undefined && DISABLED_ENV_VALUES.has(raw.trim().toLowerCase());
+}
+
+/**
+ * 选择实际传输方式：
+ * - 有 `command` → stdio；
+ * - `type: "sse"` 或 URL 以 `/sse` 结尾 → SSE；
+ * - 其余 http/https → Streamable HTTP。
+ */
+export function selectServerTransport(config: McpServerConfig): McpTransportKind {
+  if (config.kind === "stdio") {
+    return "stdio";
+  }
+  if (config.transport !== undefined) {
+    return config.transport;
+  }
+  // 去掉 query / hash 再判断后缀，避免 `.../sse?token=...` 被误判成 HTTP。
+  const trimmed = config.url.trim();
+  const queryIndex = trimmed.search(/[?#]/u);
+  const pathname = queryIndex === -1 ? trimmed : trimmed.slice(0, queryIndex);
+  return pathname.toLowerCase().endsWith("/sse") ? "sse" : "http";
 }
 
 /**
@@ -71,7 +117,7 @@ export function parseMcpConfigFile(value: unknown): ParseMcpConfigResult {
   if (!isPlainObject(serversValue)) {
     return {
       ok: false,
-      error: "servers 必须是对象（键为 server 名，值为 { command, args?, env?, trustReadOnly? }）。",
+      error: "servers 必须是对象（键为 server 名，值为 { command, args?, env?, trustReadOnly? } 或 { url, headers?, timeoutMs? }）。",
     };
   }
 
@@ -131,10 +177,49 @@ function parseServer(name: string, value: unknown): ParseServerResult {
   }
 
   const command = value["command"];
-  if (typeof command !== "string" || command.trim() === "") {
+  const url = value["url"];
+  const trustReadOnly = value["trustReadOnly"];
+  if (trustReadOnly !== undefined && typeof trustReadOnly !== "boolean") {
+    return { ok: false, error: `servers.${name}.trustReadOnly 必须是布尔值（true/false）。` };
+  }
+
+  const hasCommand = typeof command === "string" && command.trim() !== "";
+  const hasUrl = url !== undefined;
+
+  if (hasCommand && hasUrl) {
     return {
       ok: false,
-      error: `servers.${name}.command 必须是非空字符串（要启动的可执行文件，如 npx / node）。`,
+      error: `servers.${name} 不能同时配置 command 与 url（二选一：本地子进程用 command，远程用 url）。`,
+    };
+  }
+  if (!hasCommand && !hasUrl) {
+    if (command !== undefined) {
+      return {
+        ok: false,
+        error: `servers.${name}.command 必须是非空字符串（要启动的可执行文件，如 npx / node）。`,
+      };
+    }
+    return {
+      ok: false,
+      error: `servers.${name}.command 或 servers.${name}.url 必须配置其一：command 启动本地子进程，url 连接远程 HTTP/SSE。`,
+    };
+  }
+
+  return hasUrl
+    ? parseRemoteServer(name, value, url, trustReadOnly)
+    : parseStdioServer(name, value, command as string, trustReadOnly);
+}
+
+function parseStdioServer(
+  name: string,
+  value: Readonly<Record<string, unknown>>,
+  command: string,
+  trustReadOnly: boolean | undefined,
+): ParseServerResult {
+  if (value["type"] !== undefined) {
+    return {
+      ok: false,
+      error: `servers.${name}.type 只用于远程 url 配置（"sse" / "http"），stdio 由 command 自动确定。`,
     };
   }
 
@@ -166,17 +251,101 @@ function parseServer(name: string, value: unknown): ParseServerResult {
     serverEnv[envName] = envRaw;
   }
 
-  const trustReadOnly = value["trustReadOnly"];
-  if (trustReadOnly !== undefined && typeof trustReadOnly !== "boolean") {
-    return { ok: false, error: `servers.${name}.trustReadOnly 必须是布尔值（true/false）。` };
+  return {
+    ok: true,
+    config: {
+      kind: "stdio",
+      command,
+      args,
+      env: serverEnv,
+      ...(trustReadOnly === undefined ? {} : { trustReadOnly }),
+    },
+  };
+}
+
+function parseRemoteServer(
+  name: string,
+  value: Readonly<Record<string, unknown>>,
+  urlValue: unknown,
+  trustReadOnly: boolean | undefined,
+): ParseServerResult {
+  if (typeof urlValue !== "string" || urlValue.trim() === "") {
+    return {
+      ok: false,
+      error: `servers.${name}.url 必须是非空字符串（例如 https://example.com/mcp）。`,
+    };
+  }
+  const url = urlValue.trim();
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return {
+      ok: false,
+      error: `servers.${name}.url 不是合法 URL：${url}（需要 http:// 或 https:// 开头）。`,
+    };
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return {
+      ok: false,
+      error: `servers.${name}.url 只支持 http:// 或 https://，收到 ${parsedUrl.protocol}//（不支持 file/ftp 等协议）。`,
+    };
+  }
+
+  const argsValue = value["args"];
+  if (argsValue !== undefined) {
+    return { ok: false, error: `servers.${name}.args 只用于 stdio（command）配置，远程 server 不启动子进程。` };
+  }
+  const envValue = value["env"];
+  if (envValue !== undefined) {
+    return { ok: false, error: `servers.${name}.env 只用于 stdio（command）配置，远程 server 请用 headers。` };
+  }
+
+  const headersValue = value["headers"] ?? {};
+  if (!isPlainObject(headersValue)) {
+    return {
+      ok: false,
+      error: `servers.${name}.headers 必须是对象（键值均为字符串，作为 HTTP 请求头发送）。`,
+    };
+  }
+  const headers: Record<string, string> = {};
+  for (const [headerName, headerRaw] of Object.entries(headersValue)) {
+    if (typeof headerRaw !== "string") {
+      return { ok: false, error: `servers.${name}.headers.${headerName} 必须是字符串。` };
+    }
+    headers[headerName] = headerRaw;
+  }
+
+  const timeoutValue = value["timeoutMs"];
+  if (
+    timeoutValue !== undefined &&
+    (typeof timeoutValue !== "number" ||
+      !Number.isInteger(timeoutValue) ||
+      timeoutValue <= 0 ||
+      timeoutValue > MCP_TIMEOUT_MS_MAX)
+  ) {
+    return {
+      ok: false,
+      error: `servers.${name}.timeoutMs 必须是 1 到 ${MCP_TIMEOUT_MS_MAX} 之间的整数（毫秒，缺省 8000）。`,
+    };
+  }
+
+  const transportValue = value["type"];
+  if (transportValue !== undefined && transportValue !== "sse" && transportValue !== "http") {
+    return {
+      ok: false,
+      error: `servers.${name}.type 只能是 "sse" 或 "http"（缺省按 URL 推断：/sse 结尾走 SSE）。`,
+    };
   }
 
   return {
     ok: true,
     config: {
-      command,
-      args,
-      env: serverEnv,
+      kind: "remote",
+      url,
+      headers,
+      ...(timeoutValue === undefined ? {} : { timeoutMs: timeoutValue }),
+      ...(transportValue === undefined ? {} : { transport: transportValue }),
       ...(trustReadOnly === undefined ? {} : { trustReadOnly }),
     },
   };

@@ -297,16 +297,24 @@ export interface UsageSummary {
 // src/session/store.ts —— version 3（v2 迁移时补 { 0, 0, 0, 0 }）
 readonly usage?: UsageSummary;
 
-// src/mcp/config.ts —— command 与 url 恰有一个
-export interface McpServerConfig {
-  readonly command?: string;
-  readonly args?: string[];
-  readonly env?: Record<string, string>;
+// src/mcp/config.ts —— 判别联合：command 与 url 恰有一个（V3-3-1 按实现定稿）
+export type McpServerConfig = McpStdioServerConfig | McpRemoteServerConfig;
+
+export interface McpStdioServerConfig {
+  readonly kind: "stdio";
+  readonly command: string;
+  readonly args: string[];
+  readonly env: Record<string, string>;
   readonly trustReadOnly?: boolean;
-  readonly url?: string;                     // 仅 http(s)
-  readonly type?: "sse" | "http";            // 缺省按 URL /mcp 走 Streamable HTTP，/sse 或 "sse" 走 SSE
-  readonly headers?: Record<string, string>; // 支持 ${ENV}
+}
+
+export interface McpRemoteServerConfig {
+  readonly kind: "remote";
+  readonly url: string;                      // 仅 http(s)
+  readonly headers: Record<string, string>;  // JSON 键 headers；值支持 ${ENV}（V3-3-3）
   readonly timeoutMs?: number;               // 调用超时，默认 60000，夹取 1000–600000；连接超时固定 8000
+  readonly transport?: "sse" | "http";       // JSON 键 type；缺省按 URL /sse 后缀推断，否则 Streamable HTTP
+  readonly trustReadOnly?: boolean;
 }
 ```
 
@@ -315,7 +323,7 @@ export interface McpServerConfig {
 - `LlmChatResult` 现为 `content` / `toolCalls` / `finishReason`（`src/types.ts:77-84`），加 `usage?` 不破 mock 与既有测试。
 - `AgentEvent` 四类未变（`src/types.ts:105-110`）；`LlmChatOptions` 未变（`src/types.ts:69-74`）→ **`onRetry` 落在 `createOpenAiLlmClient` 工厂参数，不进契约**。
 - `SessionFile.version = 2`（`src/session/store.ts:32`），v3 只加 `usage` 字段，`messages` 结构不动。
-- `McpServerConfig.command` 现为必填（`src/mcp/config.ts:8-13`），V3-3-1 改为可选并加二选一校验；`parseServer` 只读已知键、**忽略未知字段**（`src/mcp/config.ts:122-183`）。
+- `McpServerConfig.command` 现为必填（`src/mcp/config.ts:8-13`），V3-3-1 改为判别联合（`kind: "stdio" | "remote"`）+ 二选一校验；JSON 形状不变，解析结果多一个 `kind` 字段（V3-3-1 的测试夹具与 `deepEqual` 断言已同步）；`parseServer` 只读已知键、**忽略未知字段**（`src/mcp/config.ts:122-183`）。
 - 由此推出兼容性事实：0.2.0 读到只含 `url` 的配置不会报「未知字段」，而是在 `src/mcp/config.ts:133-139` 报「command 必须是非空字符串」→ 远程配置是**单向升级**，V3-3-3 的 README「从 0.2.0 升级」小节必须写清「升级到 0.3 后再把该 server 改成 `url`」。
 
 > 说明：按 v0.2 先例，`docs/spec.md` 保持冻结（v0.1 历史依据）。本次契约增量记录在本文 §5.2 与 `HANDOFF.md` §4/§7；若用户要求回写 `docs/spec.md`，在 V3-0-1 一并执行。

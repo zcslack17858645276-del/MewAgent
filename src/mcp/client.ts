@@ -1,12 +1,23 @@
-// MCP 客户端管理（V2-4-2）：每个 server 独立连接、独立超时；失败的 server 标记 failed 且不影响其它 server。
+// MCP 客户端管理（V2-4-2 / V3-3-1）：每个 server 独立连接、独立超时；失败的 server 标记 failed 且不影响其它 server。
+//
+// V3-3-1 起 server 可以是本地子进程（stdio）或远程地址（SSE / Streamable HTTP）：
+// 传输方式由 config.selectServerTransport 决定，远程连接超时默认 8s 并重试一次。
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { selectServerTransport } from "./config.js";
 import type { McpConfigFile, McpServerConfig } from "./config.js";
 
-/** 连接（含 `tools/list`）超时，plan D9：5s。 */
+/** stdio 连接（含 `tools/list`）超时，plan D9：5s。 */
 export const MCP_CONNECT_TIMEOUT_MS = 5_000;
+/** 远程（HTTP/SSE）连接超时，V3-3-1：8s；server 的 `timeoutMs` 只作用于工具调用。 */
+export const MCP_REMOTE_CONNECT_TIMEOUT_MS = 8_000;
 /** 单次工具调用超时，plan D9：60s。 */
 export const MCP_CALL_TIMEOUT_MS = 60_000;
+/** 远程连接失败最多尝试次数（= 首次 + 1 次重连）；stdio 仍只尝试一次。 */
+export const MCP_REMOTE_ATTEMPTS = 2;
 
 export type McpServerStatus = "connected" | "failed";
 
@@ -39,6 +50,8 @@ export interface McpClientOptions {
   readonly callTimeoutMs?: number;
   readonly clientName?: string;
   readonly clientVersion?: string;
+  /** 测试注入点：自定义 transport 工厂（缺省按 server 配置创建 SDK transport）。 */
+  readonly transportFactory?: (config: McpServerConfig) => Transport;
 }
 
 export interface McpClientManager {
@@ -54,7 +67,9 @@ export interface McpClientManager {
 interface ConnectedServer {
   readonly state: McpServerState;
   readonly client?: Client;
-  readonly transport?: StdioClientTransport;
+  readonly transport?: Transport;
+  /** 该 server 的单次工具调用超时（远程可由 `timeoutMs` 覆盖）。 */
+  readonly callTimeoutMs: number;
 }
 
 class TimeoutError extends Error {}
@@ -79,7 +94,15 @@ function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Pro
 }
 
 function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const base = error instanceof Error ? error.message : String(error);
+  // fetch 的 "fetch failed" 丢掉了真正原因（ECONNREFUSED / 证书错误等），
+  // 把 cause 拼上来，B 级排查才看得懂。
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  if (cause === undefined) {
+    return base;
+  }
+  const causeText = cause instanceof Error ? cause.message : String(cause);
+  return causeText === "" || base.includes(causeText) ? base : `${base}：${causeText}`;
 }
 
 function toToolInfo(tool: {
@@ -131,46 +154,106 @@ function normalizeCallResult(raw: unknown, serverName: string, toolName: string)
   };
 }
 
+/**
+ * 按 server 配置创建传输层（V3-3-1）：
+ * - stdio：本地子进程（v0.2 行为不变）；
+ * - sse：`SSEClientTransport`（旧式 /sse 端点）；
+ * - http：`StreamableHTTPClientTransport`（其余 http/https 端点）。
+ * headers 通过 `requestInit` 透传；`${ENV}` 展开在 V3-3-3 处理。
+ */
+export function createServerTransport(
+  config: McpServerConfig,
+  options: McpClientOptions = {},
+): Transport {
+  if (options.transportFactory !== undefined) {
+    return options.transportFactory(config);
+  }
+  if (config.kind === "stdio") {
+    return new StdioClientTransport({
+      command: config.command,
+      args: [...config.args],
+      env: { ...getDefaultEnvironment(), ...config.env },
+      stderr: "ignore",
+    });
+  }
+
+  const transportKind = selectServerTransport(config);
+  const requestInit: RequestInit = { headers: { ...config.headers } };
+  const url = new URL(config.url);
+  return transportKind === "sse"
+    ? new SSEClientTransport(url, { requestInit })
+    : new StreamableHTTPClientTransport(url, { requestInit });
+}
+
+function connectTimeoutFor(
+  config: McpServerConfig,
+  options: McpClientOptions,
+): number {
+  if (options.connectTimeoutMs !== undefined) {
+    return options.connectTimeoutMs;
+  }
+  return config.kind === "remote" ? MCP_REMOTE_CONNECT_TIMEOUT_MS : MCP_CONNECT_TIMEOUT_MS;
+}
+
+/** 工具调用超时：测试注入 > 远程 server 的 `timeoutMs` > 全局 60s。 */
+export function resolveCallTimeoutMs(
+  config: McpServerConfig,
+  options: McpClientOptions = {},
+): number {
+  if (options.callTimeoutMs !== undefined) {
+    return options.callTimeoutMs;
+  }
+  if (config.kind === "remote" && config.timeoutMs !== undefined) {
+    return config.timeoutMs;
+  }
+  return MCP_CALL_TIMEOUT_MS;
+}
+
 async function connectServer(
   name: string,
   config: McpServerConfig,
   options: McpClientOptions,
 ): Promise<ConnectedServer> {
-  const connectTimeoutMs = options.connectTimeoutMs ?? MCP_CONNECT_TIMEOUT_MS;
-  const transport = new StdioClientTransport({
-    command: config.command,
-    args: [...config.args],
-    env: { ...getDefaultEnvironment(), ...config.env },
-    stderr: "ignore",
-  });
-  const client = new Client(
-    { name: options.clientName ?? "mewagent", version: options.clientVersion ?? "0.2.0" },
-    { capabilities: {} },
-  );
+  const connectTimeoutMs = connectTimeoutFor(config, options);
+  const callTimeoutMs = resolveCallTimeoutMs(config, options);
+  const attempts = config.kind === "remote" ? MCP_REMOTE_ATTEMPTS : 1;
+  let lastError: unknown;
 
-  try {
-    await withTimeout(client.connect(transport), connectTimeoutMs, `连接 MCP server "${name}" `);
-    const listed = await withTimeout(
-      client.listTools(),
-      connectTimeoutMs,
-      `列出 MCP server "${name}" 工具 `,
+  // 每次尝试都用新的 transport + client：SDK 的 transport 不能复用，重连必须重建。
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const transport = createServerTransport(config, options);
+    const client = new Client(
+      { name: options.clientName ?? "mewagent", version: options.clientVersion ?? "0.2.0" },
+      { capabilities: {} },
     );
-    return {
-      state: {
-        name,
-        status: "connected",
-        tools: listed.tools.map((tool) => toToolInfo(tool)),
-      },
-      client,
-      transport,
-    };
-  } catch (error) {
-    // 连接/列表失败时确保子进程被关闭，避免孤儿进程。
-    await transport.close().catch(() => undefined);
-    return {
-      state: { name, status: "failed", tools: [], error: describeError(error) },
-    };
+    try {
+      await withTimeout(client.connect(transport), connectTimeoutMs, `连接 MCP server "${name}" `);
+      const listed = await withTimeout(
+        client.listTools(),
+        callTimeoutMs,
+        `列出 MCP server "${name}" 工具 `,
+      );
+      return {
+        state: {
+          name,
+          status: "connected",
+          tools: listed.tools.map((tool) => toToolInfo(tool)),
+        },
+        client,
+        transport,
+        callTimeoutMs,
+      };
+    } catch (error) {
+      lastError = error;
+      // 连接/列表失败时确保资源被关闭，避免孤儿进程或悬挂的 HTTP 会话。
+      await transport.close().catch(() => undefined);
+    }
   }
+
+  return {
+    state: { name, status: "failed", tools: [], error: describeError(lastError) },
+    callTimeoutMs,
+  };
 }
 
 /** 按配置并发连接所有 MCP server；单个失败只影响自身状态。 */
@@ -183,7 +266,6 @@ export async function connectMcpServers(
     entries.map(([name, serverConfig]) => connectServer(name, serverConfig, options)),
   );
   const byName = new Map(connected.map((server) => [server.state.name, server]));
-  const callTimeoutMs = options.callTimeoutMs ?? MCP_CALL_TIMEOUT_MS;
 
   return {
     servers: connected.map((server) => server.state),
@@ -198,7 +280,7 @@ export async function connectMcpServers(
       }
       const raw = await withTimeout(
         server.client.callTool({ name: toolName, arguments: { ...args } }),
-        callTimeoutMs,
+        server.callTimeoutMs,
         `调用 MCP 工具 "${serverName}.${toolName}" `,
       );
       return normalizeCallResult(raw, serverName, toolName);

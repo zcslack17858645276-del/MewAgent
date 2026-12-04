@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import {
   MCP_CALL_TIMEOUT_MS,
   MCP_CONNECT_TIMEOUT_MS,
+  MCP_REMOTE_ATTEMPTS,
   connectMcpServers,
+  createServerTransport,
+  resolveCallTimeoutMs,
   type McpClientManager,
 } from "../src/mcp/client.js";
 import type { McpConfigFile, McpServerConfig } from "../src/mcp/config.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 
 const FIXTURE_PATH = fileURLToPath(new URL("./fixtures/mcp-echo-server.mjs", import.meta.url));
 
@@ -15,6 +20,7 @@ const managers: McpClientManager[] = [];
 
 function fixtureServer(mode?: string): McpServerConfig {
   return {
+    kind: "stdio",
     command: process.execPath,
     args: [FIXTURE_PATH],
     env: mode === undefined ? {} : { MCP_FIXTURE_MODE: mode },
@@ -23,6 +29,21 @@ function fixtureServer(mode?: string): McpServerConfig {
 
 function config(servers: Readonly<Record<string, McpServerConfig>>): McpConfigFile {
   return { servers };
+}
+
+/** 连接必定失败的假 transport：验证重试次数与失败隔离，不触网。 */
+function failingTransport(): Transport {
+  return {
+    async start(): Promise<void> {
+      throw new Error("模拟连接失败");
+    },
+    async send(): Promise<void> {
+      throw new Error("不应发送消息");
+    },
+    async close(): Promise<void> {
+      // 无需清理。
+    },
+  } as unknown as Transport;
 }
 
 async function connect(
@@ -43,6 +64,24 @@ afterEach(async () => {
 test("默认超时常量与 plan D9 一致：连接 5s、调用 60s", () => {
   assert.equal(MCP_CONNECT_TIMEOUT_MS, 5_000);
   assert.equal(MCP_CALL_TIMEOUT_MS, 60_000);
+});
+
+test("V3-3-1 调用超时：远程 timeoutMs 覆盖默认，stdio 与注入仍按优先级", () => {
+  const remote = {
+    kind: "remote",
+    url: "https://example.com/mcp",
+    headers: {},
+    timeoutMs: 1_500,
+  } satisfies McpServerConfig;
+  assert.equal(resolveCallTimeoutMs(remote), 1_500);
+  assert.equal(resolveCallTimeoutMs(remote, { callTimeoutMs: 2_500 }), 2_500);
+  const remoteDefault = {
+    kind: "remote",
+    url: "https://example.com/mcp",
+    headers: {},
+  } satisfies McpServerConfig;
+  assert.equal(resolveCallTimeoutMs(remoteDefault), MCP_CALL_TIMEOUT_MS);
+  assert.equal(resolveCallTimeoutMs(fixtureServer()), MCP_CALL_TIMEOUT_MS);
 });
 
 test("连接 fixture：状态 connected 并列出 4 个工具", async () => {
@@ -144,4 +183,69 @@ test("空配置返回空的 server 列表", async () => {
   const manager = await connect({});
   assert.deepEqual(manager.servers, []);
   await manager.close();
+});
+
+test("V3-3-1 远程连接失败会重试一次，且不影响其它 server", async () => {
+  let remoteAttempts = 0;
+  let stdioAttempts = 0;
+  const manager = await connectMcpServers(
+    config({
+      remote: { kind: "remote", url: "https://example.com/mcp", headers: {} },
+      local: fixtureServer(),
+    }),
+    {
+      transportFactory: (serverConfig) => {
+        if (serverConfig.kind === "remote") {
+          remoteAttempts += 1;
+          return failingTransport();
+        }
+        stdioAttempts += 1;
+        return createServerTransport(serverConfig);
+      },
+    },
+  );
+  managers.push(manager);
+  assert.equal(remoteAttempts, MCP_REMOTE_ATTEMPTS);
+  assert.equal(stdioAttempts, 1);
+  const remote = manager.servers.find((server) => server.name === "remote");
+  const local = manager.servers.find((server) => server.name === "local");
+  assert.equal(remote?.status, "failed");
+  assert.match(remote?.error ?? "", /模拟连接失败/);
+  assert.equal(local?.status, "connected");
+});
+
+test("V3-3-1 stdio 连接失败不重试（保持 v0.2 行为）", async () => {
+  let attempts = 0;
+  const manager = await connectMcpServers(config({ broken: fixtureServer() }), {
+    transportFactory: () => {
+      attempts += 1;
+      return failingTransport();
+    },
+  });
+  managers.push(manager);
+  assert.equal(attempts, 1);
+  assert.equal(manager.servers[0]?.status, "failed");
+});
+
+test("V3-3-1 远程连接被拒绝时错误带底层原因", async () => {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error === undefined ? resolve() : reject(error)));
+  });
+
+  const manager = await connectMcpServers(
+    {
+      servers: {
+        dead: { kind: "remote", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
+      },
+    },
+    { connectTimeoutMs: 2_000 },
+  );
+  managers.push(manager);
+  const dead = manager.servers[0];
+  assert.equal(dead?.status, "failed");
+  assert.match(dead?.error ?? "", /ECONNREFUSED|fetch failed/);
 });

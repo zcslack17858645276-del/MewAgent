@@ -14,8 +14,13 @@ import {
   loadMcpConfig,
   parseMcpConfigFile,
   resolveMcpConfigPath,
+  selectServerTransport,
 } from "../src/mcp/config.js";
-import type { McpConfigFile, McpConfigLoadResult } from "../src/mcp/config.js";
+import type { McpConfigFile, McpConfigLoadResult, McpServerConfig } from "../src/mcp/config.js";
+import { createServerTransport } from "../src/mcp/client.js";
+import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const roots: string[] = [];
 
@@ -95,9 +100,13 @@ test("合法配置：归一化 args/env，保留 trustReadOnly", () => {
   );
 
   const config = expectLoaded(loadMcpConfig(workspace, {}));
-  assert.deepEqual(config.servers["minimal"], { command: "node", args: [], env: {} });
+  assert.deepEqual(config.servers["minimal"], { kind: "stdio", command: "node", args: [], env: {} });
   const filesystem = config.servers["filesystem"];
   assert.ok(filesystem);
+  assert.equal(filesystem.kind, "stdio");
+  if (filesystem.kind !== "stdio") {
+    throw new Error("期望 stdio 配置");
+  }
   assert.deepEqual(filesystem.args, ["-y", "@modelcontextprotocol/server-filesystem", "C:\\work"]);
   assert.deepEqual(filesystem.env, { MCP_LOG_LEVEL: "info" });
   assert.equal(filesystem.trustReadOnly, true);
@@ -117,7 +126,7 @@ test("未知字段忽略（顶层与 server 内均允许前向兼容）", () => 
     JSON.stringify({ version: 1, servers: { fs: { command: "node", extra: true } } }),
   );
   const config = expectLoaded(loadMcpConfig(workspace, {}));
-  assert.deepEqual(config.servers["fs"], { command: "node", args: [], env: {} });
+  assert.deepEqual(config.servers["fs"], { kind: "stdio", command: "node", args: [], env: {} });
 });
 
 test("JSON 非合法时报错清晰", () => {
@@ -215,3 +224,150 @@ test("parseMcpConfigFile：纯函数可独立校验", () => {
   const bad = parseMcpConfigFile({ servers: { fs: {} } });
   assert.equal(bad.ok, false);
 });
+
+// —— V3-3-1：远程 server 配置（url / headers / timeoutMs / type） ——
+
+function parseRemote(server: Record<string, unknown>): Record<string, unknown> {
+  const parsed = parseMcpConfigFile({ servers: { remote: server } });
+  if (!parsed.ok) {
+    throw new Error(`期望合法配置，实际报错：${parsed.error}`);
+  }
+  const config = parsed.config.servers["remote"];
+  assert.ok(config !== undefined);
+  return config as unknown as Record<string, unknown>;
+}
+
+function remoteError(server: Record<string, unknown>): string {
+  const parsed = parseMcpConfigFile({ servers: { remote: server } });
+  if (parsed.ok) {
+    throw new Error("期望配置校验失败，实际通过");
+  }
+  return parsed.error;
+}
+
+test("V3-3-1 仅 url：归一化为远程 server，headers 缺省为空对象", () => {
+  const config = parseRemote({ url: "https://example.com/mcp" });
+  assert.equal(config["kind"], "remote");
+  assert.equal(config["url"], "https://example.com/mcp");
+  assert.deepEqual(config["headers"], {});
+  assert.equal(config["transport"], undefined);
+});
+
+test("V3-3-1 远程配置保留 headers / timeoutMs / type / trustReadOnly", () => {
+  const config = parseRemote({
+    url: "https://example.com/sse",
+    headers: { Authorization: "Bearer token", "X-Trace": "1" },
+    timeoutMs: 12000,
+    type: "sse",
+    trustReadOnly: true,
+  });
+  assert.deepEqual(config["headers"], { Authorization: "Bearer token", "X-Trace": "1" });
+  assert.equal(config["timeoutMs"], 12000);
+  assert.equal(config["transport"], "sse");
+  assert.equal(config["trustReadOnly"], true);
+});
+
+test("V3-3-1 command 与 url 同时出现时报错清晰", () => {
+  const error = remoteError({ command: "node", url: "https://example.com/mcp" });
+  assert.match(error, /不能同时配置 command 与 url/);
+});
+
+test("V3-3-1 command 与 url 都没有时报错清晰", () => {
+  const parsed = parseMcpConfigFile({ servers: { remote: { args: [] } } });
+  assert.equal(parsed.ok, false);
+  if (!parsed.ok) {
+    assert.match(parsed.error, /或 servers\.remote\.url 必须配置其一/);
+  }
+});
+
+test("V3-3-1 非法协议（ftp://）报错清晰", () => {
+  const error = remoteError({ url: "ftp://example.com/mcp" });
+  assert.match(error, /只支持 http:\/\/ 或 https:\/\//);
+  assert.match(error, /ftp:\/\//);
+});
+
+test("V3-3-1 url 不是合法 URL 时报错清晰", () => {
+  const error = remoteError({ url: "example.com/mcp" });
+  assert.match(error, /不是合法 URL/);
+});
+
+test("V3-3-1 headers 值为非字符串时报错清晰", () => {
+  const error = remoteError({ url: "https://example.com/mcp", headers: { Authorization: 42 } });
+  assert.match(error, /headers\.Authorization 必须是字符串/);
+});
+
+test("V3-3-1 timeoutMs 非正整数或越界时报错清晰", () => {
+  assert.match(
+    remoteError({ url: "https://example.com/mcp", timeoutMs: 0 }),
+    /timeoutMs 必须是 1 到 600000 之间的整数/,
+  );
+  assert.match(
+    remoteError({ url: "https://example.com/mcp", timeoutMs: 600001 }),
+    /timeoutMs 必须是 1 到 600000 之间的整数/,
+  );
+  assert.match(
+    remoteError({ url: "https://example.com/mcp", timeoutMs: "8000" }),
+    /timeoutMs 必须是 1 到 600000 之间的整数/,
+  );
+});
+
+test("V3-3-1 type 只允许 sse / http；stdio 不接受 type", () => {
+  assert.match(
+    remoteError({ url: "https://example.com/mcp", type: "websocket" }),
+    /type 只能是 "sse" 或 "http"/,
+  );
+  const parsed = parseMcpConfigFile({ servers: { fs: { command: "node", type: "sse" } } });
+  assert.equal(parsed.ok, false);
+  if (!parsed.ok) {
+    assert.match(parsed.error, /type 只用于远程 url 配置/);
+  }
+});
+
+test("V3-3-1 远程 server 不接受 args / env（改用 headers）", () => {
+  assert.match(
+    remoteError({ url: "https://example.com/mcp", args: ["x"] }),
+    /args 只用于 stdio/,
+  );
+  assert.match(
+    remoteError({ url: "https://example.com/mcp", env: { A: "1" } }),
+    /env 只用于 stdio/,
+  );
+});
+
+test("V3-3-1 selectServerTransport：/sse 结尾与 type=sse 走 SSE，其余走 Streamable HTTP", () => {
+  const sseByUrl = parseRemote({ url: "https://example.com/sse" }) as unknown as McpServerConfig;
+  assert.equal(selectServerTransport(sseByUrl), "sse");
+
+  const sseByQuery = parseRemote({ url: "https://example.com/sse?token=abc" }) as unknown as McpServerConfig;
+  assert.equal(selectServerTransport(sseByQuery), "sse");
+
+  const http = parseRemote({ url: "https://example.com/mcp" }) as unknown as McpServerConfig;
+  assert.equal(selectServerTransport(http), "http");
+
+  const forcedSse = parseRemote({
+    url: "https://example.com/mcp",
+    type: "sse",
+  }) as unknown as McpServerConfig;
+  assert.equal(selectServerTransport(forcedSse), "sse");
+
+  const forcedHttp = parseRemote({
+    url: "https://example.com/sse",
+    type: "http",
+  }) as unknown as McpServerConfig;
+  assert.equal(selectServerTransport(forcedHttp), "http");
+
+  const stdio = parseRemote({ command: "node" }) as unknown as McpServerConfig;
+  assert.equal(selectServerTransport(stdio), "stdio");
+});
+
+test("V3-3-1 createServerTransport：按配置创建对应的 SDK transport", () => {
+  const sseConfig = parseRemote({ url: "https://example.com/sse" }) as unknown as McpServerConfig;
+  assert.ok(createServerTransport(sseConfig) instanceof SSEClientTransport);
+
+  const httpConfig = parseRemote({ url: "https://example.com/mcp" }) as unknown as McpServerConfig;
+  assert.ok(createServerTransport(httpConfig) instanceof StreamableHTTPClientTransport);
+
+  const stdioConfig = parseRemote({ command: "node" }) as unknown as McpServerConfig;
+  assert.ok(createServerTransport(stdioConfig) instanceof StdioClientTransport);
+});
+

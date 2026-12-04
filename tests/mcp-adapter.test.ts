@@ -29,6 +29,7 @@ afterEach(async () => {
 
 function fixtureServer(mode?: string): McpServerConfig {
   return {
+    kind: "stdio",
     command: process.execPath,
     args: [FIXTURE_PATH],
     env: mode === undefined ? {} : { MCP_FIXTURE_MODE: mode },

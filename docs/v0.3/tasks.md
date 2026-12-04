@@ -136,9 +136,19 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V3-3-1 | 远程配置与 transport | 改 `src/mcp/config.ts`（`url`/`headers`/`timeoutMs` + 二选一校验）；改 `src/mcp/client.ts`（`SSEClientTransport`/`StreamableHTTPClientTransport` 选择 + 8s 连接超时 + 1 次重连 + 失败隔离）；`tests/mcp-config.test.ts` | 6 个配置用例（仅 command、仅 url、两者都有、都没有、非法协议、headers 非字符串）文案清晰；`/sse` 后缀与 `type:"sse"` 走 SSE，其余走 Streamable HTTP；连接失败只影响该 server；旧 stdio 配置行为不变 | 1 天 | V3-0-2 | todo |
+| V3-3-1 | 远程配置与 transport | 改 `src/mcp/config.ts`（`url`/`headers`/`timeoutMs` + 二选一校验）；改 `src/mcp/client.ts`（`SSEClientTransport`/`StreamableHTTPClientTransport` 选择 + 8s 连接超时 + 1 次重连 + 失败隔离）；`tests/mcp-config.test.ts` | 6 个配置用例（仅 command、仅 url、两者都有、都没有、非法协议、headers 非字符串）文案清晰；`/sse` 后缀与 `type:"sse"` 走 SSE，其余走 Streamable HTTP；连接失败只影响该 server；旧 stdio 配置行为不变 | 1 天 | V3-0-2 | done |
 | V3-3-2 | 远程端到端与失败隔离 | 完善 `tests/fixtures/mcp-http-server.mjs`；`tests/mcp-remote.test.ts`；`docs/v0.3/acceptance/v0.3-s3.md` 初稿 | 假 server 下握手 → `listTools` → `callTool` 全链路通过（SSE 与 Streamable HTTP 各一组）；401、慢响应（>8s）、断流三例只让该 server 不可用且 `/mcp` 原因可读；其余 server 与启动不受影响；进程无句柄泄漏 | 1 天 | V3-3-1 | todo |
 | V3-3-3 | 安全收口、文档与 tag | 改 `src/mcp/config.ts`（`${ENV}` 解析与缺失报错）、`src/ui/commands.ts`（`/mcp` 脱敏）；`mcp.example.json`、根 `README.md` MCP 小节；tag `v0.3-s3` | token 不出现在日志/错误/`/mcp` 输出（grep 断言）；变量缺失时错误只含变量名；`trustReadOnly` 默认 false 且远程工具走同一权限闸；`MEWCODE_MCP=0` 完全禁用；一个真实远端 B 级通过 | 1 天 | V3-3-2 | todo |
+
+> **V3-3-1 证据（会话 82，2026-12-04）**：
+> - 配置解析：`src/mcp/config.ts` 的 `McpServerConfig` 改为判别联合——`{ kind: "stdio", command, args, env, trustReadOnly? }` 或 `{ kind: "remote", url, headers, timeoutMs?, transport?, trustReadOnly? }`；`parseServer` 校验 `command`/`url` 二选一、`http(s)` 协议（拒绝 `ftp://`）、`headers` 值必须字符串、`timeoutMs` 1–600000 整数、`type` 只允许 `"sse"`/`"http"`、远程不接受 `args`/`env`、stdio 不接受 `type`，错误信息均带 `servers.<名>.字段` 前缀。
+> - transport 选择：`selectServerTransport(config)` 规则——有 `command` → `stdio`；`type` 显式值优先；否则 URL 去掉 query/hash 后以 `/sse` 结尾 → `sse`，其余 → `http`。`createServerTransport` 分别创建 `StdioClientTransport` / `SSEClientTransport` / `StreamableHTTPClientTransport`（SDK 1.32.2 自带，未加依赖），`headers` 通过 `requestInit` 透传。
+> - 超时与重试：stdio 连接 5s（旧行为）；远程连接**固定 8s**（`options.connectTimeoutMs` 供测试覆盖）；`servers.<名>.timeoutMs` 是**工具调用**超时（默认 60s，`resolveCallTimeoutMs` 决定优先级：注入 > 远程 `timeoutMs` > 60s）；远程最多尝试 `MCP_REMOTE_ATTEMPTS = 2`（首次 + 1 次重连），每次重建 transport 与 client；stdio 仍只尝试 1 次。`describeError` 拼上 `Error.cause`，失败原因从 `fetch failed` 变为 `fetch failed：connect ECONNREFUSED 127.0.0.1:59321`。
+> - 测试：`tests/mcp-config.test.ts` 增 12 例（仅 url / 字段保留 / 两者同现 / 都没有 / `ftp://` / 非法 URL / headers 非字符串 / timeoutMs 越界 / type 非法 / 远程带 args/env / transport 选择含 query 与 type 覆盖 / `instanceof` 三种 transport）；`tests/mcp-client.test.ts` 增 4 例（远程失败重试 2 次且 stdio 隔离、stdio 不重试、真实拒绝连接错误文本、`resolveCallTimeoutMs` 优先级）。旧用例同步补 `kind: "stdio"`（`mcp-client` / `mcp-adapter` 夹具与 `mcp-config` 两处 `deepEqual`）。
+> - 回归：`npm run typecheck` exit 0（`error TS` 0 处）；五个 MCP 测试文件 80/80；`npm test` → **643（642 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v3-3-1-{typecheck,mcp,full,build}.txt`。
+> - 真机冒烟（编译产物 + `tests/fixtures/mcp-http-server.mjs`）：`node spikes/.out/v3-3-1-smoke.mjs` → Streamable HTTP 与 SSE 各完成 `listTools` + `callTool`（提示 `MCP：1 个 server / 2 个工具`）；`node spikes/.out/v3-3-1-fail.mjs` → 25ms 降级，`kind=loaded`、该 server `failed`、`fetch failed：connect ECONNREFUSED`、本地工具不受影响。证据 `v3-3-1-{smoke,fail}.txt`。
+> - 文档：`mcp.example.json` 增远程示例；根 `README.md` MCP 小节补充远程字段、传输推断、超时/重试与「模板里删掉不用的 server」提示。
+> - 未覆盖：`headers` 的 `${ENV}` 展开与 `/mcp` 脱敏按计划留给 V3-3-3；真实远端 B 级随 V3-3-3 / 阶段验收做。
 
 ## V3-4 · 收口与发布（2.5–3 天）
 

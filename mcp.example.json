@@ -5,6 +5,12 @@
       "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\path\\to\\your\\workspace"],
       "env": {},
       "trustReadOnly": false
+    },
+    "remote-tools": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" },
+      "timeoutMs": 8000,
+      "trustReadOnly": false
     }
   }
 }

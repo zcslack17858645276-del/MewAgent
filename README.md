@@ -449,9 +449,9 @@ MewAgent/
 
 每个工具都会把异常收敛成 `{ ok: false, output: "Error: …\n下一步：…" }`，模型和用户都能看到可操作的下一步。
 
-## MCP 工具（v0.2 新增）
+## MCP 工具（v0.2 新增，v0.3 支持远程）
 
-MewAgent 支持通过 [Model Context Protocol](https://modelcontextprotocol.io/)（stdio）接入外部工具。配置文件固定为工作区下的 `.mewcode/mcp.json`，模板见仓库根 [`mcp.example.json`](https://github.com/zcslack17858645276-del/MewAgent/blob/main/mcp.example.json)：
+MewAgent 支持通过 [Model Context Protocol](https://modelcontextprotocol.io/) 接入外部工具：既能启动本地 stdio server，也能连接远程 HTTP/SSE server（只有出站客户端，不把本机暴露成 server）。配置文件固定为工作区下的 `.mewcode/mcp.json`，模板见仓库根 [`mcp.example.json`](https://github.com/zcslack17858645276-del/MewAgent/blob/main/mcp.example.json)：
 
 ```json
 {
@@ -461,15 +461,26 @@ MewAgent 支持通过 [Model Context Protocol](https://modelcontextprotocol.io/)
       "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-filesystem", "D:\\work\\my-project"],
       "env": {},
       "trustReadOnly": false
+    },
+    "remote-tools": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" },
+      "timeoutMs": 8000
     }
   }
 }
 ```
 
-- **Windows 注意**：MCP 子进程不经过 shell，启动 `npx` 需要写成 `"command": "cmd", "args": ["/c", "npx", ...]`（macOS/Linux 直接写 `"command": "npx"`）。
+- 模板里同时保留了 stdio 与远程两个示例 server：实际使用时删掉不需要的那个（留着会尝试连接、失败只在状态行提示，不影响本地工具）。
+- **stdio server**：`command` 必填，`args` / `env` / `trustReadOnly` 可选。
+- **远程 server（v0.3）**：`url` 必填，`headers` / `timeoutMs` / `type` / `trustReadOnly` 可选。`command` 与 `url` 只能二选一，同现或都不写都会在加载时报错。
+  - 传输方式：URL 以 `/sse` 结尾 → SSE（旧式端点）；其余 http/https → Streamable HTTP；也可用 `"type": "sse"` / `"type": "http"` 显式指定。
+  - 超时：stdio 连接 5s、调用 60s；远程连接默认 8s（`timeoutMs` 可覆盖，上限 600000），调用仍 60s；远程连接失败会自动重试一次。
+  - `headers` 里可以放鉴权头；**不要把长期密钥提交进仓库**（`.mewcode/` 已被 `.gitignore` 忽略）。
+- **Windows 注意**：stdio 子进程不经过 shell，启动 `npx` 需要写成 `"command": "cmd", "args": ["/c", "npx", ...]`（macOS/Linux 直接写 `"command": "npx"`）。
 - 工具命名 `mcp__<server>__<tool>`；启动时在 TUI header / headless stderr 打印 `MCP：N 个 server / M 个工具`；坏配置或连接失败只降级提示，不影响本地 6 个工具。
 - **权限**：MCP 工具默认 `readOnly: false`，调用会走审批；`--print` headless 会直接拒绝。只有显式 `"trustReadOnly": true` 的 server 且工具带 `readOnlyHint` 时才自动放行（默认关闭）。
-- **安全警告**：MCP server 是**在你本机执行的任意命令**，只配置你信任的 server；MewAgent 不会自动安装 server，也不会读取除 `.mewcode/mcp.json` 以外的配置。连接超时 5s、调用超时 60s，单 server 失败不影响其它工具。
+- **安全警告**：stdio server 是**在你本机执行的任意命令**，只配置你信任的 server；远程 server 只会收到你配置里指定的请求，但同样要确认地址可信。MewAgent 不会自动安装 server，也不会读取除 `.mewcode/mcp.json` 以外的配置。
 - 关闭：设置环境变量 `MEWCODE_MCP=0`。
 
 ## 加工具教程
