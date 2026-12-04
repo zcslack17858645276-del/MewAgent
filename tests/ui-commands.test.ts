@@ -216,8 +216,11 @@ describe("帮助文本", () => {
     assert.ok(SLASH_HELP_TEXT.includes("Shift+Enter"));
   });
 
-  it("命令名为 help/clear/model/cost 且顺序稳定", () => {
-    assert.deepEqual([...SLASH_COMMAND_NAMES], ["help", "clear", "model", "cost"]);
+  it("命令名为七条且顺序稳定（V3-2-6 扩到 /compact /init /memory）", () => {
+    assert.deepEqual(
+      [...SLASH_COMMAND_NAMES],
+      ["help", "clear", "model", "cost", "compact", "init", "memory"],
+    );
   });
 });
 
@@ -498,16 +501,23 @@ describe("main 集成：slash 路由", () => {
       assert.equal(typeof slash, "function");
       if (slash === undefined) return;
 
-      assert.equal(slash("你好，这不是命令"), undefined);
+      // V3-2-6：slash 现在接收 (line, messages)，/compact 才返回 Promise；其余命令保持同步。
+      const runSlash = (line: string, messages: readonly Message[] = []) => {
+        const outcome = slash(line, messages);
+        assert.ok(outcome !== undefined && !(outcome instanceof Promise), `命令 ${line} 应同步返回`);
+        return outcome as Exclude<typeof outcome, Promise<unknown> | undefined>;
+      };
 
-      const help = slash("/help");
+      assert.equal(slash("你好，这不是命令", []), undefined);
+
+      const help = runSlash("/help");
       assert.ok(help !== undefined);
       assert.equal(help.kind, "message");
       if (help.kind === "message") {
         assert.ok(help.text.includes(SLASH_HELP_TEXT));
       }
 
-      const switched = slash("/model deepseek-chat");
+      const switched = runSlash("/model deepseek-chat");
       assert.ok(switched !== undefined);
       assert.equal(switched.kind, "message");
       if (switched.kind === "message") {
@@ -540,7 +550,7 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     assert.deepEqual(getSlashSuggestions("/help\nx"), []);
     assert.deepEqual(
       getSlashSuggestions("/").map((suggestion) => suggestion.name),
-      ["help", "clear", "model", "cost"],
+      ["help", "clear", "model", "cost", "compact", "init", "memory"],
     );
     assert.deepEqual(
       getSlashSuggestions("/h").map((suggestion) => suggestion.name),
@@ -552,11 +562,11 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     );
     assert.deepEqual(
       getSlashSuggestions("/c").map((suggestion) => suggestion.name),
-      ["clear", "cost"],
+      ["clear", "cost", "compact"],
     );
     assert.deepEqual(
       getSlashSuggestions("/m").map((suggestion) => suggestion.name),
-      ["model"],
+      ["model", "memory"],
     );
   });
 

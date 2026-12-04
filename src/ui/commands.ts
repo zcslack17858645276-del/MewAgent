@@ -4,19 +4,31 @@
 // 命中则本地执行、不进入 runTurn；生成中由 App 层直接拒绝。
 // 本模块不做执行、不读配置，保证可单测、可被将来 Web/GUI 复用。
 
-import type { LlmClient } from "../types.js";
+import type { InitMemoryResult, MemorySnapshot } from "../context/memory.js";
+import type { LlmClient, Message } from "../types.js";
 
-/** 四条内置命令名（顺序即 /help 展示顺序）。 */
-export const SLASH_COMMAND_NAMES = ["help", "clear", "model", "cost"] as const;
+/** 内置命令名（顺序即 /help 展示顺序）。 */
+export const SLASH_COMMAND_NAMES = [
+  "help",
+  "clear",
+  "model",
+  "cost",
+  "compact",
+  "init",
+  "memory",
+] as const;
 
 export type SlashCommandName = (typeof SLASH_COMMAND_NAMES)[number];
 
-/** 解析结果：四条内置命令 + 未知命令（未知命令同样返回结构化结果，便于提示且不发模型）。 */
+/** 解析结果：内置命令 + 未知命令（未知命令同样返回结构化结果，便于提示且不发模型）。 */
 export type SlashCommand =
   | { readonly kind: "help"; readonly args: readonly string[] }
   | { readonly kind: "clear"; readonly args: readonly string[] }
   | { readonly kind: "model"; readonly args: readonly string[] }
   | { readonly kind: "cost"; readonly args: readonly string[] }
+  | { readonly kind: "compact"; readonly args: readonly string[] }
+  | { readonly kind: "init"; readonly args: readonly string[] }
+  | { readonly kind: "memory"; readonly args: readonly string[] }
   | {
       readonly kind: "unknown";
       readonly raw: string;
@@ -24,13 +36,16 @@ export type SlashCommand =
       readonly args: readonly string[];
     };
 
-/** /help 的完整内容：四条命令 + 常用快捷键（不含 MCP 状态，MCP 接入后再补）。 */
+/** /help 的完整内容：内置命令 + 常用快捷键（不含 MCP 状态，MCP 接入后再补）。 */
 export const SLASH_HELP_TEXT = [
   "可用命令：",
   "  /help            显示本帮助",
   "  /clear           清空当前上下文并开始新会话（旧会话文件保留）",
   "  /model [name]    查看当前模型；带名称则切换（如 /model deepseek-chat）",
-  "  /cost            显示本次运行的 token 用量与估算成本",
+  "  /cost            显示本会话累计的 token 用量与估算成本",
+  "  /compact         手动压缩早期对话（摘要后保留最近 2 轮原文）",
+  "  /init            生成项目级 memory.md 模板（已存在不覆盖）",
+  "  /memory          查看 memory.md 的来源、字符数与截断/开关状态",
   "",
   "快捷键：",
   "  Esc              空闲时清空输入；生成中中断当前回答",
@@ -81,12 +96,18 @@ export function parseSlash(input: string): SlashCommand | undefined {
       return { kind: "model", args };
     case "cost":
       return { kind: "cost", args };
+    case "compact":
+      return { kind: "compact", args };
+    case "init":
+      return { kind: "init", args };
+    case "memory":
+      return { kind: "memory", args };
   }
 }
 
 /** V2-3-3：生成中执行 slash 的统一拒绝文案（App 在提交前拦截）。 */
 export const BUSY_SLASH_MESSAGE =
-  "生成中不能执行命令：请先按 Esc 中断当前回答，再输入 /help、/clear、/model 或 /cost。";
+  "生成中不能执行命令：请先按 Esc 中断当前回答，再输入 /help、/compact、/init 或 /memory 等命令。";
 
 /** V2-3-3：App 提交前的路由结果（纯函数，便于单测；不依赖 Ink）。 */
 export type SubmitRoute =
@@ -137,16 +158,39 @@ export interface SlashContext {
   readonly clearSession: () => SlashSessionSummary;
   /** 本次运行的用量快照（V3-2-2；`/cost` 只读，不清零）。 */
   readonly cost: () => CostSnapshot;
+  /** `/memory`：当前记忆快照（V3-2-6）；未接线时命令给出明确提示而不是崩。 */
+  readonly memory?: (() => MemorySnapshot) | undefined;
+  /** `/init`：生成项目级 memory.md（V3-2-6）；未接线时给出提示。 */
+  readonly initMemory?: (() => InitMemoryResult) | undefined;
+  /** `/compact`：强制压缩一次早期对话（V3-2-6，需要调用方拿到压缩器）。 */
+  readonly compact?: ((messages: readonly Message[]) => Promise<CompactRunResult | undefined>) | undefined;
+}
+
+/**
+ * `/compact` 的结果：App 用 `messages` 替换当前历史，其余字段用于展示。
+ *
+ * 只保留「可展示的数字」与「新历史」，不把 CompressResult 整体透传，
+ * 避免 UI 依赖 context 层的内部字段（将来换压缩策略也不影响这里）。
+ */
+export interface CompactRunResult {
+  readonly droppedTurns: number;
+  readonly keptTurns: number;
+  readonly summarizedTurns: number;
+  readonly beforeTokens: number;
+  readonly afterTokens: number;
+  readonly messages: readonly Message[];
 }
 
 /**
  * 执行结果：由 App 决定怎么消费。
  * - `message`：直接写进历史区（help / 当前模型 / 切换结果 / 用法提示 / 未知命令）。
  * - `clear`：清空上下文并把 header 切到新会话（session 用于更新 header 与提示）。
+ * - `compact`：用 `messages` 替换当前历史（V3-2-6，手动压缩）。
  */
 export type SlashOutcome =
   | { readonly kind: "message"; readonly text: string }
-  | { readonly kind: "clear"; readonly text: string; readonly session: SlashSessionSummary };
+  | { readonly kind: "clear"; readonly text: string; readonly session: SlashSessionSummary }
+  | { readonly kind: "compact"; readonly text: string; readonly messages: readonly Message[] };
 
 const MESSAGE = (text: string): SlashOutcome => ({ kind: "message", text });
 
@@ -211,8 +255,84 @@ export function formatCostReport(snapshot: CostSnapshot): string {
   return lines.join("\n");
 }
 
-/** 执行一条已解析的 slash 命令；不会产生任何 LLM 调用。 */
-export function executeSlash(command: SlashCommand, context: SlashContext): SlashOutcome {
+/** `/compact` 的结果文案（V3-2-6）：说清压缩前后效果与保留策略。 */
+export function formatCompactText(result: CompactRunResult): string {
+  const saved = Math.max(0, result.beforeTokens - result.afterTokens);
+  return [
+    `已手动压缩上下文：汇总 ${result.summarizedTurns} 轮（丢弃 ${result.droppedTurns} 轮），保留最近 ${result.keptTurns} 轮原文。`,
+    `≈${result.beforeTokens} → ≈${result.afterTokens} token（释放 ≈${saved} token）。`,
+    "之后每轮都会带上这段摘要；会话文件里仍保留完整历史。",
+  ].join("\n");
+}
+
+/** `/memory` 的状态文案（V3-2-6）：开关、来源路径、字符数与截断。 */
+export function formatMemoryReport(snapshot: MemorySnapshot): string {
+  if (!snapshot.enabled) {
+    return [
+      "记忆注入：已关闭（MEWCODE_MEMORY=0）。",
+      "已关闭时不会读取 memory.md，也不会注入 system prompt；删除该环境变量即可恢复。",
+    ].join("\n");
+  }
+
+  const labels = { project: "项目级", user: "用户级" } as const;
+  const lines = ["记忆注入：已开启"];
+  for (const scope of ["project", "user"] as const) {
+    const source = snapshot.sources.find((item) => item.scope === scope);
+    const fallbackPath = snapshot.paths?.[scope] ?? `（${labels[scope]} memory.md）`;
+    if (source === undefined) {
+      lines.push(`${labels[scope]}：${fallbackPath}（未找到）`);
+      continue;
+    }
+    const truncated = source.truncated ? "，已截断" : "";
+    lines.push(`${labels[scope]}：${source.path}（${source.chars} 字符${truncated}）`);
+  }
+  const truncated = snapshot.truncated ? "，已截断" : "";
+  lines.push(`合计：${snapshot.chars} 字符${truncated}`);
+  if (snapshot.notice !== undefined) {
+    lines.push(`提示：${snapshot.notice}`);
+  }
+  return lines.join("\n");
+}
+
+/** `/init` 的结果文案（V3-2-6）：三种结果都给出下一步。 */
+export function formatInitReport(result: InitMemoryResult): string {
+  switch (result.kind) {
+    case "created":
+      return [
+        `已生成项目记忆：${result.path}`,
+        `其中 ${result.suggestions} 条建议来自项目里已有的 package.json / README，请按实际情况补全。`,
+        "之后每轮对话前都会注入；随时编辑该文件即可生效。",
+      ].join("\n");
+    case "exists":
+      return [
+        `项目记忆已存在：${result.path}`,
+        "未覆盖。直接编辑该文件即可；确实要重新生成，请先删除它再运行 /init。",
+      ].join("\n");
+    case "error":
+      return [
+        `生成项目记忆失败（${result.path}）：${result.reason}`,
+        "下一步：确认 .mewcode 目录可写，或按上面的路径手动创建 memory.md。",
+      ].join("\n");
+  }
+}
+
+/**
+ * 执行一条已解析的 slash 命令；不会产生任何 LLM 调用（`/compact` 只调用压缩器）。
+ *
+ * 带 `messages` 时 `/compact` 可能返回 Promise（异步压缩）；不带 `messages` 时全部同步返回，
+ * 因此保留一个同步重载，避免普通调用方被迫处理 Promise。
+ */
+export function executeSlash(command: SlashCommand, context: SlashContext): SlashOutcome;
+export function executeSlash(
+  command: SlashCommand,
+  context: SlashContext,
+  messages: readonly Message[],
+): SlashOutcome | Promise<SlashOutcome>;
+export function executeSlash(
+  command: SlashCommand,
+  context: SlashContext,
+  messages: readonly Message[] = [],
+): SlashOutcome | Promise<SlashOutcome> {
   switch (command.kind) {
     case "help":
       return MESSAGE(`${SLASH_HELP_TEXT}\n\n当前模型：${context.currentModel}`);
@@ -258,9 +378,48 @@ export function executeSlash(command: SlashCommand, context: SlashContext): Slas
     case "cost":
       return MESSAGE(formatCostReport(context.cost()));
 
+    case "compact": {
+      if (command.args.length > 0) {
+        return MESSAGE("用法：/compact（不带参数：手动压缩早期对话，保留最近 2 轮原文）");
+      }
+      const compact = context.compact;
+      if (compact === undefined) {
+        return MESSAGE("当前环境不支持 /compact：未接入压缩器（仅 TUI 会话可用）。");
+      }
+      if (messages.length === 0) {
+        return MESSAGE("当前还没有可压缩的对话，先聊几轮再试 /compact。");
+      }
+      return compact([...messages]).then((result): SlashOutcome => {
+        if (result === undefined) {
+          return MESSAGE(
+            "没有可压缩的早期对话：至少需要超过 2 轮且能成功摘要；再聊几轮后重试 /compact。",
+          );
+        }
+        return { kind: "compact", text: formatCompactText(result), messages: result.messages };
+      });
+    }
+
+    case "init": {
+      const initMemory = context.initMemory;
+      if (initMemory === undefined) {
+        return MESSAGE("当前环境不支持 /init：未接入 memory 模块。");
+      }
+      return MESSAGE(formatInitReport(initMemory()));
+    }
+
+    case "memory": {
+      const memory = context.memory;
+      if (memory === undefined) {
+        return MESSAGE("当前环境不支持 /memory：未接入 memory 模块。");
+      }
+      return MESSAGE(formatMemoryReport(memory()));
+    }
+
     case "unknown": {
       const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
-      return MESSAGE(`${label}。\n输入 /help 查看可用命令（/help /clear /model /cost）。`);
+      return MESSAGE(
+        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory）。`,
+      );
     }
   }
 }
@@ -334,6 +493,7 @@ export function createSlashContext(
   controller: SlashModelController,
   clearSession: () => SlashSessionSummary,
   cost: () => CostSnapshot,
+  extras: Pick<SlashContext, "memory" | "initMemory" | "compact"> = {},
 ): SlashContext {
   return {
     get currentModel() {
@@ -342,6 +502,9 @@ export function createSlashContext(
     switchModel: (model: string) => controller.switchModel(model),
     clearSession,
     cost,
+    memory: extras.memory,
+    initMemory: extras.initMemory,
+    compact: extras.compact,
   };
 }
 
@@ -363,7 +526,10 @@ export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
   { name: "help", usage: "/help", description: "显示帮助与快捷键" },
   { name: "clear", usage: "/clear", description: "清空上下文并开启新会话（旧会话文件保留）" },
   { name: "model", usage: "/model [name]", description: "查看当前模型；带名称则切换" },
-  { name: "cost", usage: "/cost", description: "显示本次运行的 token 用量与估算成本" },
+  { name: "cost", usage: "/cost", description: "显示本会话累计的 token 用量与估算成本" },
+  { name: "compact", usage: "/compact", description: "手动压缩早期对话（保留最近 2 轮原文）" },
+  { name: "init", usage: "/init", description: "生成项目级 memory.md 模板（已存在不覆盖）" },
+  { name: "memory", usage: "/memory", description: "查看 memory.md 的来源、字符数与开关状态" },
 ];
 
 /**
@@ -390,13 +556,15 @@ export function getSlashSuggestions(input: string): readonly SlashSuggestion[] {
 }
 
 /**
- * 把候选补全为输入文本：help/clear 补成 `/name`；model 补成 `/model `（留一个空格方便继续输模型名）。
+ * 把候选补全为输入文本：需要参数的只有 /model（补 `"/model "`，留空格继续输模型名），
+ * 其余都补成 `/name`（补完即可 Enter 执行）。
  */
 export function applySlashSuggestion(suggestion: SlashSuggestion): {
   readonly value: string;
   readonly cursorOffset: number;
 } {
-  const value = `/${suggestion.name}${suggestion.name === "model" ? " " : ""}`;
+  const needsSpace = suggestion.name === "model";
+  const value = `/${suggestion.name}${needsSpace ? " " : ""}`;
   return { value, cursorOffset: value.length };
 }
 

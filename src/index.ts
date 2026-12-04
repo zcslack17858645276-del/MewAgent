@@ -32,7 +32,7 @@ import {
 import type { AppConfig, UserConfig } from "./config.js";
 import { createCompressor } from "./context/compress.js";
 import type { CompressFn, CompressResult } from "./context/compress.js";
-import { loadMemory } from "./context/memory.js";
+import { initMemoryFile, loadMemory } from "./context/memory.js";
 import { resolveSummaryTimeoutEnv } from "./context/summarize.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./context/tokens.js";
 import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFailure } from "./errors.js";
@@ -54,7 +54,7 @@ import {
   executeSlash,
   parseSlash,
 } from "./ui/commands.js";
-import type { CostSnapshot, SlashOutcome } from "./ui/commands.js";
+import type { CompactRunResult, CostSnapshot, SlashOutcome } from "./ui/commands.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
 import { startSessionPicker } from "./ui/start-session-picker.js";
@@ -673,6 +673,9 @@ export async function main(
       createCompressor(llm, {
         ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
         summarizeTimeoutMs: summaryTimeout.timeoutMs,
+        // V3-2-6：手动 /compact 会截短历史，摘要只剩内存里的 previousSummary；
+        // 必须让压缩器在未超预算时也把摘要补回请求副本，否则早期上下文下一轮就丢了。
+        injectSummaryWhenUnderBudget: true,
         ...(state.summary !== "" ? { previousSummary: state.summary } : {}),
         ...(state.summarizedTurns > 0 ? { initialCoveredTurns: state.summarizedTurns } : {}),
         onSummaryChange: (next) => {
@@ -791,10 +794,40 @@ export async function main(
       ...(priceInput !== undefined ? { priceInputPerMillion: priceInput } : {}),
       ...(priceOutput !== undefined ? { priceOutputPerMillion: priceOutput } : {}),
     });
-    const slashContext = createSlashContext(modelController, startNewSession, buildCostSnapshot);
-    const handleSlash = (line: string): SlashOutcome | undefined => {
+    /**
+     * V3-2-6：手动压缩。用极小预算强制走摘要分支；成功后记住新摘要并重建压缩器。
+     * 返回 undefined 表示「没有可压缩的早期对话」（App 会提示而不是报错）。
+     */
+    const compactMessages = async (
+      messages: readonly Message[],
+    ): Promise<CompactRunResult | undefined> => {
+      const result = await compress([...messages], 1, undefined);
+      if (result.strategy !== "summary" || result.summary === undefined) {
+        return undefined;
+      }
+      summaryState = { summary: result.summary, summarizedTurns: 0 };
+      compress = buildCompressor(summaryState, client);
+      return {
+        droppedTurns: result.droppedTurns,
+        keptTurns: result.keptTurns,
+        summarizedTurns: result.summarizedTurns,
+        beforeTokens: result.beforeTokens,
+        afterTokens: result.afterTokens,
+        // 摘要 system 消息由压缩器每轮重新注入，不写进会话历史。
+        messages: result.messages.filter((message) => message.role !== "system"),
+      };
+    };
+    const slashContext = createSlashContext(modelController, startNewSession, buildCostSnapshot, {
+      memory: () => loadMemory(config.workspace, env),
+      initMemory: () => initMemoryFile(config.workspace, env),
+      compact: compactMessages,
+    });
+    const handleSlash = (
+      line: string,
+      messages: readonly Message[] = [],
+    ): SlashOutcome | Promise<SlashOutcome> | undefined => {
       const parsed = parseSlash(line);
-      return parsed === undefined ? undefined : executeSlash(parsed, slashContext);
+      return parsed === undefined ? undefined : executeSlash(parsed, slashContext, messages);
     };
     const launchTui = deps.startTui ?? startTui;
     try {

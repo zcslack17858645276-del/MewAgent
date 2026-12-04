@@ -55,7 +55,7 @@
 | V3-2-3 | 会话 v3 迁移 | 改 `src/session/store.ts`（`SESSION_VERSION=3` + `usage` 汇总 + v1/v2 迁移留 `.bak`）；`tests/session-v3.test.ts` | v2 会话读入后升 v3、写 `.bak`、`usage` 补空汇总；v1 双跳迁移；损坏/未知版本文件不崩且原因可读；0.2.0 逻辑读 v3 报「不支持的会话版本：3（期望 2）」；索引重建不受影响 | 1 天 | V3-2-2 | done |
 | V3-2-4 | 压缩中状态与超时配置 | 改 `src/ui/App.tsx`（`compressing` 状态行、Esc、压缩结束系统消息、优先级合并）；改 `src/context/summarize.ts`（`MEWCODE_SUMMARY_TIMEOUT_MS` 夹取）；`tests/compress-state.test.ts` | env 合法值生效、越界夹取到 500/120000、非法值回默认并提示一次；压缩中状态行可见且与重试/MCP 提示不打架；Esc 中断后回到空闲且历史完整；超时走既有回退路径 | 0.5–1 天 | V3-1-1 | done |
 | V3-2-5 | 跨会话记忆 `memory.md` | 新增 `src/context/memory.ts`；改 `src/agent/prompt.ts`（注入「## 项目约定」）；改 `src/index.ts`（接线 + 截断提示）；`tests/memory.test.ts` | 无文件→无注入段；项目级存在→注入且含来源；项目级 + 用户级拼接顺序正确；>4096 字符截断并标记 `truncated`；`MEWCODE_MEMORY=0` 完全不注入；`typecheck` 0 错 | 1 天 | V3-0-1 | done |
-| V3-2-6 | `/compact` `/init` `/memory` | 改 `src/ui/commands.ts`（三条命令 + help）；改 `src/index.ts`（命令接线）；`tests/commands-compact.test.ts` | `/compact` 触发压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错；`/init` 生成四节模板 + 3–5 条建议；已存在时不覆盖、只提示路径；`/memory` 显示来源/字符数/截断/开关；三条命令均不进消息历史 | 1 天 | V3-2-4 | todo |
+| V3-2-6 | `/compact` `/init` `/memory` | 改 `src/ui/commands.ts`（三条命令 + help）；改 `src/index.ts`（命令接线）；`tests/commands-compact.test.ts` | `/compact` 触发压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错；`/init` 生成四节模板 + 3–5 条建议；已存在时不覆盖、只提示路径；`/memory` 显示来源/字符数/截断/开关；三条命令均不进消息历史 | 1 天 | V3-2-4 | done |
 | V3-2-7 | TUI 打磨（markdown / 折叠 / 主题） | 新增 `src/ui/markdown.ts`、`src/ui/theme.ts`；改 `src/ui/tool-display.ts`（折叠 + `Ctrl+O`）、`src/ui/App.tsx`（resize 监听、主题）；`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 行级渲染 8 例（标题/列表/引用/代码块/行内 code/未知语言/中文/超长行）；>8 行折叠为前 3 行且 `Ctrl+O` 可切换；`MEWCODE_THEME=plain` 输出无 ANSI；`NO_COLOR` 自动 plain；80/120/40 列不崩不叠字（B 级手工） | 1–1.5 天 | V3-2-6 | todo |
 | V3-2-8 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；`/compact` `/init` `/memory` 手工通过；memory 注入在新会话可见；三种宽度 TUI 手工通过；checklist 相关条目预勾 | 0.5–1 天 | V3-2-2, V3-2-3, V3-2-5, V3-2-6, V3-2-7 | todo |
 
@@ -101,6 +101,17 @@
 > - 回归：`npm run typecheck` exit 0；`node --import tsx --test tests/memory.test.ts` → 11/11；`npm test` → **592（591 pass + 1 skip + 0 fail）**，581 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-5-{typecheck,memory,full,build}.txt`。
 > - 手工冒烟（`--print` 真实 headless 路径，base-url 指向不可达端口以快速失败）：5000 字符 `.mewcode/memory.md` → stderr 打印「memory.md 超过 4KB，已截断（…）」一次后请求失败；同一夹具加 `MEWCODE_MEMORY=0` → 提示消失（`contains_notice=False`）。
 > - 未覆盖的 B 级：新会话写「本项目用 npm 不用 pnpm」后直接问包管理、模型答 npm（不需真实 API 也可判定为 A 级覆盖的注入内容）；`/memory` 只读展示留 V3-2-6；真实 API 下约定复述留阶段验收 V3-2-8。
+
+> **V3-2-6 证据（会话 79，2026-12-04）**：
+> - 命令层：`src/ui/commands.ts` 命令名扩为 `help/clear/model/cost/compact/init/memory`（`SLASH_COMMAND_NAMES`、`SlashCommand` 联合、`parseSlash`、`SLASH_HELP_TEXT`、`BUSY_SLASH_MESSAGE`、候选表 `SLASH_SUGGESTIONS` 全部同步）；`SlashContext` 新增可选 `memory`/`initMemory`/`compact`（未接线时命令给出「当前环境不支持…」而不是崩）；`SlashOutcome` 新增 `{kind:"compact", text, messages}`；新增 `CompactRunResult`、`formatCompactText()`、`formatMemoryReport()`、`formatInitReport()`；`executeSlash` 加了「不带 messages → 同步返回」的重载，普通调用方不必处理 Promise。
+> - `/compact` 行为：用极小预算（`contextTokens = 1`）强制走摘要分支；成功后把摘要记为 `previousSummary`、`summarizedTurns` 归零并重建压缩器；返回的历史**过滤掉摘要 system 消息**（摘要由压缩器每轮重新注入，不落会话文件）；App 收到 `compact` 结果后替换本地历史并 `persistMessages`，下一轮从截短后的历史继续。没有可压缩轮次时返回 `undefined`，命令层给「没有可压缩的早期对话：至少需要超过 2 轮…」提示，不抛错。
+> - 摘要回填：`src/context/compress.ts` 新增 `CompressorOptions.injectSummaryWhenUnderBudget`；未超预算且 `previousSummary` 非空时返回「system + 摘要 + 全部轮次」（`strategy:"summary"`、`summarizedTurns:0`），否则维持 v0.2 的「不摘要不丢轮」；`summaryMessage()` 在 `summarizedTurns<=0` 时把标签改成「已汇总更早的对话」，避免显示「0 轮」。TUI 的 `buildCompressor` 固定打开该开关（恢复带摘要的会话同样受益）。
+> - `/init`：`src/context/memory.ts` 新增 `initMemoryFile(workspace, env)` 返回 `created/exists/error` 三态；模板固定四节（项目简介 / 技术栈 / 约定 / 禁区）+ 头部说明（4KB 上限、别放密钥、`MEWCODE_MEMORY=0` 关闭）；`collectMemorySuggestions()` 从 `package.json`（name/description/typescript/ink+react/scripts）与 README 首行草拟 3–5 条，读不到时给通用三条；写盘用 `flag:"wx"`（并发下也不覆盖），已存在只返回路径。
+> - `/memory`：`MemorySnapshot` 新增可选 `paths { project, user }`，文件缺失时也能显示应放位置；`formatMemoryReport()` 输出开关、两级来源（路径 + 字符数 + 是否截断）、合计与提示；`MEWCODE_MEMORY=0` 时说明「已关闭时不会读取 memory.md」与恢复方式。
+> - 接线：`src/index.ts` 组装 `slashContext`（`memory: () => loadMemory(...)`、`initMemory: () => initMemoryFile(...)`、`compact: compactMessages`），`handleSlash(line, messages)` 透传；`App.tsx` 的 `slash` prop 改为 `(line, messages) => SlashOutcome | Promise<SlashOutcome> | undefined`，`handleSubmit` 用 thenable 判断异步结果并兜住异常；`start-tui.tsx` 同步签名。
+> - 测试：新增 `tests/commands-compact.test.ts` 17 例（compact 解析/用法/未接线/空历史/无早期对话/成功替换历史/文案四项；init 的四节模板与建议、已存在不覆盖、无 package.json 兜底、created/exists/error 文案；memory 的来源/缺失路径/关闭说明/未接线；七条命令顺序与 help/候选一致；压缩器未超预算时注入摘要与不注入的分支）。同时更新 `tests/ui-commands.test.ts` 的命令顺序/候选前缀断言与 `tests/cost.test.ts` 的命令顺序/未知命令提示断言。
+> - 回归：`npm run typecheck` exit 0；`node --import tsx --test tests/commands-compact.test.ts` → 17/17；`npm test` → **609（608 pass + 1 skip + 0 fail）**，592 基线无回归；`npm run build` exit 0。证据 `spikes/.out/v3-2-6-{typecheck,commands,full,build}.txt`。
+> - 未覆盖的 B 级：真实长会话里 `/compact` 后状态行与「已压缩 N 轮」提示、Esc 中断压缩、80 列下多行命令回显——留 testing §3 V3-2-6 手工项，V3-2-8 阶段验收汇总。
 
 ## V3-3 · MCP 远程传输（2.5–3 天）
 

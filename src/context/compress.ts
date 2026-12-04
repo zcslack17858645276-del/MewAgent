@@ -92,6 +92,11 @@ export interface CompressorOptions {
   readonly previousSummary?: string;
   /** 恢复时摘要已覆盖的旧轮数（V2-1-4）；仅当 previousSummary 非空时生效。 */
   readonly initialCoveredTurns?: number;
+  /**
+   * V3-2-6：手动 `/compact` 后历史已被截短，摘要只存在于这里。
+   * 打开后即使当前未超预算也注入摘要 system 消息，否则早期上下文会彻底丢失。
+   */
+  readonly injectSummaryWhenUnderBudget?: boolean;
   /** 每次摘要滚动后回传最新状态，供调用方落盘（V2-1-4）。 */
   readonly onSummaryChange?: (state: {
     readonly summary: string;
@@ -265,9 +270,11 @@ function dropResult(
 
 /** 构造注入请求的摘要 system 消息（不写回历史）。 */
 function summaryMessage(summary: string, summarizedTurns: number): Message {
+  // 手动 `/compact` 后 summarizedTurns 归零（旧轮已不在历史里），此时说清"更早"而不是"0 轮"。
+  const label = summarizedTurns > 0 ? `已汇总 ${summarizedTurns} 轮旧对话` : "已汇总更早的对话";
   return {
     role: "system",
-    content: `${SUMMARY_MESSAGE_PREFIX}（已汇总 ${summarizedTurns} 轮旧对话）\n${summary}`,
+    content: `${SUMMARY_MESSAGE_PREFIX}（${label}）\n${summary}`,
   };
 }
 
@@ -312,8 +319,32 @@ export function createCompressor(
     const beforeTokens = estimateMessagesTokens(messages);
 
     // 未超预算：不摘要也不丢轮，行为与 v0.1 一致。
+    // V3-2-6：手动压缩过的会话历史已被截短，摘要只剩内存里的 previousSummary，
+    // 因此这里必须把它补回请求副本，否则早期上下文会从下一轮开始丢失。
     if (beforeTokens <= budget) {
-      return dropResult(messages, contextTokens, budgetRatio);
+      if (options.injectSummaryWhenUnderBudget !== true || previousSummary.length === 0) {
+        return dropResult(messages, contextTokens, budgetRatio);
+      }
+      const { system, turns } = groupIntoTurns(messages);
+      const injected: Message[] = system.map(cloneMessage);
+      injected.push(summaryMessage(previousSummary, coveredTurns));
+      for (const turn of turns) {
+        for (const message of turn) {
+          injected.push(cloneMessage(message));
+        }
+      }
+      return {
+        messages: injected,
+        droppedTurns: 0,
+        keptTurns: turns.length,
+        beforeTokens,
+        afterTokens: estimateMessagesTokens(injected),
+        truncated: false,
+        strategy: "summary",
+        summarizedTurns: 0,
+        summary: previousSummary,
+        summaryChars: Array.from(previousSummary).length,
+      };
     }
 
     const { system, turns } = groupIntoTurns(messages);

@@ -106,8 +106,14 @@ export interface AppProps {
   /**
    * V2-3-3：slash 执行器（返回 undefined 表示不是命令）。
    * 命中时只写历史区，不进入 runTurn、不产生 LLM 调用；生成中由 App 直接拒绝。
+   * V3-2-6：第二个参数是当前消息（`/compact` 需要压缩历史），可返回 Promise。
    */
-  readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
+  readonly slash?:
+    | ((
+        line: string,
+        messages: readonly Message[],
+      ) => SlashOutcome | Promise<SlashOutcome> | undefined)
+    | undefined;
   /**
    * V2-4-4：MCP 运行时状态（server/工具数或降级原因）。
    * undefined 表示未配置/已关闭，header 不显示该行。
@@ -275,9 +281,15 @@ export function App({
         setQueue([]);
         setErrorText(null);
       }
+      // V3-2-6：手动压缩后历史被截短，必须同步本地副本与会话文件，
+      // 否则下一轮 start() 仍从旧历史继续，压缩等于没做。
+      if (outcome.kind === "compact") {
+        commitMessages([...outcome.messages]);
+        persistMessages?.([...outcome.messages]);
+      }
       appendEntry("info", outcome.text);
     },
-    [appendEntry, commitMessages],
+    [appendEntry, commitMessages, persistMessages],
   );
 
   /** 发送一轮：事件流 → 历史区；被中断时保留已输出内容与已完成的工具项。 */
@@ -462,8 +474,17 @@ export function App({
         return;
       }
       if (route.kind === "slash") {
-        const outcome = slash?.(route.line);
+        // V3-2-6：/compact 需要压缩历史，结果可能是 Promise；其余命令同步返回。
+        const outcome = slash?.(route.line, [...messagesRef.current]);
         if (outcome !== undefined) {
+          if (isPromiseLike(outcome)) {
+            void outcome
+              .then(applySlashOutcome)
+              .catch((error: unknown) => {
+                appendEntry("error", `命令执行失败：${error instanceof Error ? error.message : String(error)}`);
+              });
+            return;
+          }
           applySlashOutcome(outcome);
           return;
         }
@@ -731,4 +752,9 @@ export function App({
       <Text dimColor>{statusLine}</Text>
     </Box>
   );
+}
+
+/** `/compact` 的结果可能是 Promise（异步压缩）；用 thenable 判断，避免 instanceof 跨 realm 问题。 */
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return typeof (value as { readonly then?: unknown }).then === "function";
 }

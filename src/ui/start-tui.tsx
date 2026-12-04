@@ -40,8 +40,14 @@ export interface StartTuiOptions {
   /**
    * V2-3-2：slash 执行器（返回 undefined 表示不是命令）。
    * V2-3-3 起由 App 在提交前调用，命中时只写历史区、不进入 runTurn。
+   * V3-2-6：第二个参数是当前消息（`/compact` 需要），可返回 Promise。
    */
-  readonly slash?: ((line: string) => SlashOutcome | undefined) | undefined;
+  readonly slash?:
+    | ((
+        line: string,
+        messages: readonly Message[],
+      ) => SlashOutcome | Promise<SlashOutcome> | undefined)
+    | undefined;
   /** V2-4-4：MCP 运行时状态行（未配置/已关闭时为 undefined）。 */
   readonly mcpNotice?: string | undefined;
   /** V3-1：重试状态桥（生成中显示「第 N 次重试」）。 */

@@ -258,8 +258,11 @@ describe("/cost 命令接入（V3-2-2）", () => {
     assert.ok(outcome.text.includes("输入 0 / 输出 0 token（含 0 轮估算）"), outcome.text);
   });
 
-  it("命令名顺序为 help/clear/model/cost，且 /help 含 /cost 一行", () => {
-    assert.deepEqual([...SLASH_COMMAND_NAMES], ["help", "clear", "model", "cost"]);
+  it("命令名顺序稳定，且 /help 含 /cost 一行", () => {
+    assert.deepEqual(
+      [...SLASH_COMMAND_NAMES],
+      ["help", "clear", "model", "cost", "compact", "init", "memory"],
+    );
     assert.ok(SLASH_HELP_TEXT.includes("/cost"));
   });
 
@@ -267,6 +270,6 @@ describe("/cost 命令接入（V3-2-2）", () => {
     const outcome = executeSlash({ kind: "unknown", raw: "/nope", name: "nope", args: [] }, contextWithCost(zeroSnapshot()));
     assert.equal(outcome.kind, "message");
     if (outcome.kind !== "message") return;
-    assert.ok(outcome.text.includes("/help /clear /model /cost"), outcome.text);
+    assert.ok(outcome.text.includes("/help /clear /model /cost /compact /init /memory"), outcome.text);
   });
 });
