@@ -14,9 +14,12 @@
 | 4 | MCP 远程传输（仅客户端） | 能接只提供 HTTPS 端点的 MCP 服务，不用本机起子进程 | 远程认证与副作用；远程可用性不受控 |
 | 5 | v0.2 遗留收口 | 0.0.0-stage、8 条 B 级复核、HANDOFF 978 行、旧分支一次扫清 | 依赖用户 OTP / 另一台机器 / 手动删远端分支 |
 | 6 | 发布自动化 | 打 tag 即发布，不再被 2FA 卡住 | 需用户一次性配置 trusted publisher |
+| 7 | 跨会话记忆 `memory.md` | 项目约定写一次，每个新会话自动带上（个人版实施计划 P1 未完成项） | 注入放大 token；记忆可能过期或与其他指令冲突 |
+| 8 | `/compact` `/init` `/memory` | 想压缩就压缩、想初始化就初始化，不用等"聊到阈值" | 与既有 slash 架构、压缩路径的边界要一次定清 |
+| 9 | TUI 打磨（markdown / 折叠 / 主题） | 流式回复有结构、长输出不刷屏、配色可读可换 | 渲染回归（宽字符/ANSI/中文）；不能引入新依赖 |
 
-**不做**：多模型路由/fallback、SubAgent、Skill/Hook、Agent Teams、Git Worktree、桌面 GUI、OpenTUI 迁移、图片多模态、流中断续传、**把 MewAgent 当 MCP server 供他人接入**（§4）。
-**预计**：15 个 task / 约 12–14 个会话 / 5 个阶段 tag（`v0.3-s1` → `v0.3-s2` → `v0.3-s3` → `v0.3.0`）。运行依赖仍为 4 个，**不新增依赖**。
+**不做**：多模型路由/fallback、SubAgent、Skill/Hook、Agent Teams、Git Worktree、桌面 GUI、OpenTUI 迁移、图片多模态、流中断续传、自定义命令加载、**把 MewAgent 当 MCP server 供他人接入**（§4、§4.1）。
+**预计**：18 个 task / 约 15–17 个会话 / 5 个阶段 tag（`v0.3-s1` → `v0.3-s2` → `v0.3-s3` → `v0.3.0`）。运行依赖仍为 4 个，**不新增依赖**。
 
 ## 2. 起点、目标与成功标准
 
@@ -38,6 +41,8 @@
 3. **可感知**：压缩、重试这类"等很久"的动作有明确的进度提示与取消手段。
 4. **可扩展**：MCP 从"只能本地子进程"扩到"能连远端 URL"，为将来接云端工具留口子。
 5. **可重复**：v0.2 的尾巴扫干净，发布不再依赖人工 OTP（应急手工流程仍保留）。
+6. **记得住**：项目约定写进 `memory.md` 后跨会话生效，不用每次重述背景（个人版实施计划 P1 未完成项）。
+7. **好看好用**：回复有基本结构、长输出可折叠、配色可切换，TUI 达到"日常愿意用"的程度（同 P1）。
 
 ### 2.3 成功标准（v0.3.0 发布门）
 
@@ -54,7 +59,11 @@
 | 9 | 远程 server 401 / 超时 / 断流只让该 server 工具不可用，其余照常 | A 级：3 个故障用例（V3-3-2） |
 | 10 | 远程 server 的 token 不出现在日志、错误信息、`/mcp` 输出中 | A 级：grep 断言（V3-3-3） |
 | 11 | v1/v2 会话自动迁移到 v3 并留 `.bak`；0.2.0 读 v3 给出明确「不支持版本」错误 | A 级：迁移测试 + 反向读取（V3-2-3） |
-| 12 | v0.1 的 330 例 + v0.2 的 499 例回归全绿；新增后总数 ≥ 560；`typecheck`/`build` 0 错误 | A 级：`npm test`、`npm run typecheck`、`npm run build`（V3-4-3） |
+| 12 | v0.1 的 330 例 + v0.2 的 499 例回归全绿；新增后总数 ≥ 580；`typecheck`/`build` 0 错误 | A 级：`npm test`、`npm run typecheck`、`npm run build`（V3-4-3） |
+| 13 | `memory.md` 存在时 system prompt 含「项目约定」段；超 4KB 截断并提示；`MEWCODE_MEMORY=0` 关闭 | A 级：注入/截断/关闭单测 + B 级新会话复述约定（V3-2-5） |
+| 14 | `/compact` 立即压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示 | A 级：单测 + B 级长会话（V3-2-6） |
+| 15 | `/init` 在工作区生成 `.mewcode/memory.md` 模板；已存在时不覆盖、只提示 | A 级：临时工作区断言文件与内容（V3-2-6） |
+| 16 | 流式回复渲染标题/列表/代码块；>8 行工具输出默认折叠、`Ctrl+O` 展开；`MEWCODE_THEME=plain` 去色；窗口 resize 不崩不叠字 | B 级：三种宽度 + 中文/ANSI 混排手工验收（V3-2-7） |
 
 ## 3. 范围与验收
 
@@ -98,7 +107,46 @@
 
 **验收**：testing V3-2-4（A 级 env 夹取、B 级长会话触发、B 级 Esc 中断）。
 
-### 3.4 MCP 远程传输（V3-3）
+### 3.4 跨会话记忆 `memory.md`（V3-2）
+
+**问题**：每个新会话都要重述项目背景与约定；`MewCode-个人版实施计划.md` §8 决策 5 要求"项目根目录 `memory.md`，每次会话开场自动注入，可控开关"，至今未实现（`src/` 全量 grep 无 `memory` 实现）。
+
+**做法**：
+- 读取顺序：`<workspace>/.mewcode/memory.md`（项目级）优先，其次 `~/.mewcode/memory.md`（用户级）；两者都存在时拼接（项目级在前，总长按上限夹取）。
+- 注入：`agent/prompt.ts` 在 system prompt 末尾追加「## 项目约定」段，段首一行说明「以下是用户维护的项目约定，与当前用户消息冲突时以用户消息为准」。
+- 上限：单文件 4096 字符，超限截断并在状态行提示一次「memory.md 超过 4KB，已截断」；不静默丢弃。
+- 开关：`MEWCODE_MEMORY=0` 完全关闭（读取与注入都跳过）；`1` 或未设置则开启。
+- 新增 `src/context/memory.ts`：`loadMemory(workspace, env)` → `{ text, sources, chars, truncated }`，纯函数、可单测。
+- **不改 `types.ts`**：注入发生在 prompt 拼装阶段，`Message` 形状不变。
+
+**验收**：testing V3-2-5（A 级：无文件→无段、有文件→含段、超 4KB 截断标记、`MEWCODE_MEMORY=0` 不注入、项目级与用户级拼接顺序；B 级：新会话直接复述约定、不再追问背景）。
+
+### 3.5 `/compact` `/init` `/memory`（V3-2）
+
+**问题**：压缩只能等阈值自动触发，用户想"现在就压"没有入口；新项目第一次用要手写 `memory.md`；slash 命令只有 3 条（`/help` `/clear` `/model`）。
+
+**做法**：
+- `/compact`：走既有压缩通道（复用 `AgentLoopOptions.compress` 与 `onCompress` 状态行），完成后插系统消息「已压缩 N 轮（保留最近 2 轮原文）」；无可压轮次时提示「没有可压缩的轮次（当前 N 轮）」；不新增模型调用（摘要调用照旧计入 token）。
+- `/init`：在工作区创建 `.mewcode/memory.md` 模板（"项目简介 / 技术栈 / 约定 / 禁区"四节），并扫描 `README.md`、`package.json` 草拟 3–5 条建议填入；**纯本地，不调模型**；文件已存在时不覆盖，只提示路径与"如何手动合并"。
+- `/memory`：只读展示当前生效的记忆来源路径、字符数、是否截断、开关状态。
+- 命令注册沿用 `ui/commands.ts` 既有表，`/help` 自动列出新命令。
+
+**验收**：testing V3-2-6（A 级：`/compact` 压缩计数与保留轮数、无可压提示、`/init` 生成内容断言、重复 `/init` 不覆盖、`/memory` 字段；B 级：长会话手动压缩后继续对话不丢上下文）。
+
+### 3.6 TUI 打磨（V3-2）
+
+**问题**：根 `README.md` §已知限制写明"纯文本，无 Markdown 高亮"；工具输出超过 30KB 直接刷屏；只有一套配色，禁色终端下不可读；`MewCode-个人版实施计划.md` 的 P1 二期列了语法高亮、输出折叠、主题切换，均未实现（`src/ui` 无 markdown/highlight/theme 文件）。
+
+**做法**（**不新增依赖**，全部手写词法级渲染）：
+- 新增 `src/ui/markdown.ts`：行级渲染标题（`#`→加粗+颜色）、列表（`-`/`1.`→缩进+符号）、引用（`>`→前缀+暗色）、代码块（围栏→边框+缩进）、行内 `` `code` ``（反引号→反色）；**不做**完整 Markdown（表格、脚注、嵌套列表、链接跳转）。
+- 代码块粗高亮：按语言名选内置词表（`ts`/`js`/`json`/`bash`/`python`/`md`），只着色关键字、字符串、注释三类；未知语言不着色。
+- 工具输出折叠：`ui/tool-display.ts` 输出 >8 行时只显示前 3 行 + 「…（共 N 行，Ctrl+O 展开）」，`Ctrl+O` 切换最近一条工具输出的展开/折叠；单条仍受 30KB 截断约束。
+- 主题：新增 `src/ui/theme.ts`，`MEWCODE_THEME=default|plain`；`plain` 不使用任何 ANSI 颜色（`NO_COLOR` 存在时自动 plain）。
+- resize：App 监听 stdout `resize`，重算 `ui/width.ts` 宽度并重渲染；只对 Windows Terminal / 常见类 Unix 终端承诺。
+
+**验收**：testing V3-2-7（A 级：markdown 行级用例 8 个、折叠阈值与展开切换、`plain` 无 ANSI 断言；B 级：80/120/40 列三种宽度 + 中文与 ANSI 混排不叠字、`Ctrl+O` 在长输出下可用）。
+
+### 3.7 MCP 远程传输（V3-3）
 
 **问题**：`mcp/config.ts` 只接受 `{command,args,env,trustReadOnly}`，`client.ts` 只 `import StdioClientTransport`。想让 MewAgent 接一个只提供 HTTPS 端点的 MCP 服务（企业内网、云端 SaaS），目前做不到。
 
@@ -112,7 +160,7 @@
 
 **验收**：testing V3-3-1 ~ V3-3-3（配置校验 6 例、假 HTTP server 握手/listTools/callTool、401/超时/断流隔离、token 脱敏 grep、一个真实远端 B 级）。
 
-### 3.5 v0.2 遗留收口（V3-4）
+### 3.8 v0.2 遗留收口（V3-4）
 
 **问题**：①npm 上还有 `0.0.0-stage` 占位包；②HF-2/HF-3 的 8 条 B 级仍是「⏳ 待用户」；③HANDOFF 978 行里找"当前状态"太慢（复盘 §7.3 第一条）；④远端还挂着 12+ 条旧分支；⑤3 分钟 demo 在 v0.2 之后没再手跑。
 
@@ -125,7 +173,7 @@
 
 **验收**：testing V3-4-1（`npm view mewagent versions` 只剩 `0.2.0` 或记录 deprecate、`STATUS.md` 存在且 ≤100 行、索引可达、清单交用户）。
 
-### 3.6 发布自动化（V3-4）
+### 3.9 发布自动化（V3-4）
 
 **问题**：12-04 发布卡在 npm 2FA + 包名归属，人工 OTP 且不可重放；发布步骤散落在 checklist 文档里靠人记。
 
@@ -150,7 +198,32 @@
 | 流中断续传（resume） | v0.3 只做"零输出重试"，续传要处理半截文本/工具状态 | 出现稳定复现的长流中断需求时 |
 | MewAgent 作为 MCP server / 本机当云端 | 用户明确不发布该形态；涉及并发、鉴权、网络暴露 | 不排期（自用多设备靠 `url` 客户端配置覆盖） |
 | 会话跨机同步 / 索引分页 | 单机单人足够；分页要改 store 契约 | 会话数 >200 或有多设备同步需求时 |
-| Markdown 高亮 / 富文本渲染 | 纯文本 TUI 已够用，渲染引擎是独立项目 | 有真实可读性投诉时 |
+| 全量语法高亮 / 完整 Markdown（表格、脚注、嵌套列表）/ 自定义主题文件 | 词法级行渲染已能解决 80% 可读性；完整解析器要引依赖或自写数千行 | v0.4 以后，或有真实可读性投诉时 |
+
+### 4.1 与 `MewCode-个人版实施计划.md` §4.1 的完整对照
+
+| # | 个人版计划项 | 级别 | v0.3 处置 | 依据 / 说明 |
+|---|---|---|---|---|
+| 1 | 对话流（流式 + 多轮 + 上下文管理） | P0 | ✅ 已完成（v0.1） | 摘要压缩、按 user 轮压缩（`context/compress.ts`） |
+| 2 | 基础工具 read/write/edit/bash/glob/grep | P0 | ✅ 已完成（v0.1） | 6 个工具，工具输出 30KB 截断 |
+| 3 | 权限确认 | P0 | ✅ 已完成（v0.1） | `safety/permissions.ts`，`y/a/n` 三选项 |
+| 4 | 错误处理（报错提示、超时、重试 1 次） | P0 | 🟡 半成 | 有可读报错与超时分级；**重试缺失 → V3-1-1** |
+| 5 | Session 持久化（断线续聊） | P0 | ✅ 已完成（v0.2） | `.mewcode/sessions/*.json` + 可重建索引 |
+| 6 | TUI 基础（输入框/消息区/状态行/快捷键） | P0 | ✅ 已完成（v0.1） | Ink 8 + React 19 |
+| 7 | TUI 打磨（语法高亮、折叠、主题） | P1 | ⏳ 本期 → **V3-2-7** | 词法级 markdown + 粗高亮 + 折叠 + `plain` 主题 + resize |
+| 8 | Slash 命令（`/clear` `/compact` `/init`） | P1 | 🟡 部分 → **V3-2-6** | 现有 `/help` `/clear` `/model`；补 `/compact` `/init` `/memory` |
+| 9 | 跨会话记忆 `memory.md` | P1 | ⏳ 本期 → **V3-2-5** | 项目级 + 用户级注入、4KB 上限、`MEWCODE_MEMORY=0` 关闭 |
+| 10 | 会话内总是允许 | P1 | ✅ 已完成（v0.2） | 审批面板 `a` = 本会话总是允许此工具 |
+| 11 | 多会话切换 | P1 | ✅ 已完成（v0.2） | `--resume` 会话列表 + 切换 |
+| 12 | 分层保留策略（旧轮摘要 / 保留最近） | P1 | 🟡 半成 | 已保留最近 2 轮 + 摘要更早轮 + 最新轮超预算截断；v0.3 在 `/compact` 中显式展示保留轮数，不新增策略 |
+| 13 | MCP 客户端接入 | P1 | ✅ stdio 已完成（v0.2）→ 本期补 **V3-3** | 远程 HTTP/SSE（仅客户端） |
+| 14 | 自定义命令加载 | P2 | ❌ 不做（v0.4） | 需求未出现；先定信任边界 |
+| 15 | Skill（可复用指令包） | P2 | ❌ 不做（v0.4） | 与 memory.md 有重叠，等 memory 稳定后再设计 |
+| 16 | Hook（事件钩子） | P2 | ❌ 不做（v0.4） | 执行任意命令，安全边界未定义 |
+| 17 | SubAgent | P2 | ❌ 不做（v0.4） | 要同时动事件契约、权限、成本，先写 ADR |
+| 18 | Plan 模式 | P2 | ❌ 不做（v0.4） | 依赖协作/审批改造 |
+
+**口径说明**：`docs/v0.2/plan.md` §4 曾把 SubAgent、Skill/Hook/slash 插件化、OpenTUI 迁移的"何时考虑"写成 v0.3；按用户 2026-12-04 的决定（v0.3 只补 P1 未完成项），这三项正式推迟到 v0.4。v0.2 文档不改，以本表为准。
 
 ## 5. 架构影响
 
@@ -161,19 +234,23 @@
                 ▲            │                              │
                 │            ├── context/compress ── summarize（可配超时）
                 │            │            └── onCompress(start|end) ──► UI 状态行
+                │            ├── context/memory ──► agent/prompt（「项目约定」注入）
                 │            ├── usage 聚合 ──► AgentLoopResult.usage ──► ui /commands(/cost)
                 │            └── tools/*（含 mcp/adapter）
                 │                          ▲
                 └── mcp/runtime ──► mcp/client ──► StdioClientTransport | SSEClientTransport | StreamableHTTPClientTransport
                                                     （transport 由 mcp.json 的 command / url 决定）
+渲染：ui/markdown（行级结构 + 粗高亮）+ ui/theme（default | plain，NO_COLOR 自动去色）
 会话持久化：session/store v3（+ usage 汇总，v1/v2 自动迁移留 .bak）
 ```
 
-四条关键数据流：
+六条关键数据流：
 1. **对话**：`loop` → `retry` 包装（零输出才重试）→ `openai` 流式解析 → `AssistantMessage` + `usage` → UI。
 2. **压缩**：步数/上下文超阈值 → `onCompress("start")` → UI "正在压缩" → `summarize`（可超时配置）→ `onCompress("end")` + 系统消息。
 3. **成本**：每步 `usage` → loop 累加 → `AgentLoopResult.usage` → `/cost` 与会话持久化。
 4. **远程工具**：`mcp.json` server 带 `url` → 选 transport → `listTools`/`callTool` → `adapter` 转 `ToolSpec`（权限闸不变）。
+5. **记忆**：启动/每轮前 `context/memory` 读项目级 + 用户级 → `agent/prompt` 拼 system prompt（4KB 截断、`MEWCODE_MEMORY=0` 跳过）。
+6. **命令与渲染**：`/compact` 触发压缩通道、`/init` 写模板、`/memory` 只读展示；流式文本经 `ui/markdown` 行级渲染，配色由 `ui/theme` 决定。
 
 ### 5.2 契约变更
 
@@ -184,10 +261,11 @@
 | `AgentLoopResult` | `messages`/`stopReason`/`finishReason`/`steps`/`toolCallCount`/`durationMs` | **+ `usage?: UsageSummary`** | 可选字段，调用方不读也不崩 |
 | `SessionFile` | `version: 2`（`SESSION_VERSION`） | **`version: 3` + `usage` 汇总** | v1/v2 自动迁移留 `.bak`；0.2.0 读 v3 报「不支持的会话版本：3（期望 2）」 |
 | `McpServerConfig` | `command` / `args` / `env` / `trustReadOnly` | **+ `url` / `headers` / `timeoutMs`** | `command` 与 `url` 二选一；旧配置无需改 |
+| `memory.md` / 主题 / slash 命令 | — | **不改契约** | 新增 `context/memory.ts`、`ui/markdown.ts`、`ui/theme.ts`；命令沿用 `ui/commands.ts` 既有表 |
 | `ToolSpec` / `Gate` / `ToolResult` | — | **不变** | 工具与权限层零改动 |
 | `LlmChatOptions` | `signal` / `onText` | **不变** | `onRetry` 落在 `createOpenAiLlmClient` 工厂参数，不进 options |
 
-新增类型**不放进** `types.ts`（保持唯一契约文件的最小集）：`RetryPolicy`（`llm/retry.ts`）、`UsageSummary`（`agent/loop.ts` 导出）、`CompressEvent`（`context/compress.ts`）。
+新增类型**不放进** `types.ts`（保持唯一契约文件的最小集）：`RetryPolicy`（`llm/retry.ts`）、`UsageSummary`（`agent/loop.ts` 导出）、`CompressEvent`（`context/compress.ts`）、`MemorySnapshot`（`context/memory.ts`）、`ThemeName`（`ui/theme.ts`）。
 
 > 说明：按 v0.2 先例，`docs/spec.md` 保持冻结（v0.1 历史依据）。本次契约增量记录在本文 §5.2 与 `HANDOFF.md` §4/§7；若用户要求回写 `docs/spec.md`，在 V3-0-1 一并执行。
 
@@ -200,13 +278,18 @@
 | `src/llm/sse.ts` | 改 | 解析末块 `usage`（`prompt_tokens`/`completion_tokens`） |
 | `src/types.ts` | 改 | `Usage` 类型 + `LlmChatResult.usage?`（仅此一处） |
 | `src/agent/loop.ts` | 改 | 聚合 usage、`AgentLoopResult.usage`、压缩阶段事件更明确 |
+| `src/context/memory.ts` | 新增 | 项目级/用户级 `memory.md` 读取、拼接、4KB 截断、开关 |
+| `src/agent/prompt.ts` | 改 | 注入「## 项目约定」段（含冲突优先级说明） |
+| `src/ui/markdown.ts` | 新增 | 行级 markdown 渲染 + 代码块粗高亮（内置词表，无依赖） |
+| `src/ui/theme.ts` | 新增 | `default` / `plain` 两套色板，`NO_COLOR` 自动去色 |
+| `src/ui/tool-display.ts` | 改 | >8 行折叠为前 3 行，`Ctrl+O` 展开最近一条 |
 | `src/context/summarize.ts` | 改 | 超时可配（env 夹取）、把摘要 token 回报 |
 | `src/session/store.ts` | 改 | `SESSION_VERSION = 3`、`usage` 字段、v1/v2→v3 迁移 |
-| `src/ui/App.tsx` | 改 | `compressing` 状态行（与重试/MCP 合并）、压缩结束系统消息、重试提示 |
-| `src/ui/commands.ts` | 改 | `/cost` 命令 + help 文本 |
+| `src/ui/App.tsx` | 改 | `compressing` 状态行（与重试/MCP 合并）、压缩结束系统消息、重试提示、`Ctrl+O` 展开、stdout resize 监听、主题选择 |
+| `src/ui/commands.ts` | 改 | `/cost` `/compact` `/init` `/memory` 命令 + help 文本 |
 | `src/mcp/config.ts` | 改 | `url`/`headers`/`timeoutMs` 校验与二选一 |
 | `src/mcp/client.ts` | 改 | transport 选择、远程连接超时、失败隔离 |
-| `src/index.ts` | 改 | 接线：onRetry、usage、`/cost`、压缩状态、mcp 远程 |
+| `src/index.ts` | 改 | 接线：onRetry、usage、`/cost`、压缩状态、mcp 远程、memory 注入、主题 env |
 | `.github/workflows/release.yml` | 新增 | trusted publishing 发布 |
 | `STATUS.md` | 新增 | 状态从 HANDOFF 拆出（≤100 行） |
 | `tests/fixtures/mcp-http-server.mjs` | 新增 | 假 Streamable HTTP / SSE server（`node:http`，可注入 401/断流/慢响应） |
@@ -218,7 +301,8 @@
 - **会话**：v0.3 写 v3。读 v1/v2 时先备份 `<id>.json.bak` 再迁移；字段只增不改，`messages` 结构不动。**降级不兼容**：0.2.0 打开 v3 会话会报「不支持的会话版本：3（期望 2）」并跳过该会话（不崩、不丢文件）。
 - **mcp.json**：旧 `{command,args}` 配置继续可用；新增字段对旧版本是未知字段——V3-3-1 需确认 0.2.0 的校验是否会拒绝未知字段，若是则在 README"从 0.2.0 升级"小节写清"升级后再加 `url`"。
 - **types.ts**：仅加可选字段，不涉及 `AgentEvent`，UI/工具层无需改动；语义版本按 minor 升到 `0.3.0`。
-- **环境变量**：全部可选，缺省行为与 v0.2 完全一致（`MEWCODE_SUMMARY_TIMEOUT_MS` / `MEWCODE_PRICE_INPUT` / `MEWCODE_PRICE_OUTPUT` / `MEWCODE_RETRY_MAX`）。
+- **环境变量**：全部可选，缺省行为与 v0.2 完全一致（`MEWCODE_SUMMARY_TIMEOUT_MS` / `MEWCODE_PRICE_INPUT` / `MEWCODE_PRICE_OUTPUT` / `MEWCODE_RETRY_MAX` / `MEWCODE_MEMORY` / `MEWCODE_THEME`）。
+- **`memory.md`**：纯新增文件，不读就不生效；`MEWCODE_MEMORY=0` 可完全退回 v0.2 行为。旧工作区没有 `.mewcode/memory.md` 时不注入任何内容。
 - **默认行为变化**：重试默认开启（`MEWCODE_RETRY_MAX=2`），这是 v0.3 唯一的"默认行为变化"，需在 CHANGELOG 与 README 变更说明里显著标注。
 
 ## 6. 关键设计决策
@@ -289,17 +373,36 @@
 - **理由**：复盘 §7.3 第一条——978 行文档里找"当前状态"太慢，每会话开工都要多读几百行。
 - **代价**：多一个必读文件；过渡期 HANDOFF §1 与 STATUS.md 要同步一次（V3-4-1 内完成，之后只改 STATUS.md）。
 
+### D12 `memory.md` 在 prompt 层注入，4KB 上限
+
+- **决策**：注入发生在 `agent/prompt.ts` 拼 system prompt 时（**不写进 `Message` 历史、不改 `types.ts`、不落会话文件**）；读项目级 `<workspace>/.mewcode/memory.md` 与用户级 `~/.mewcode/memory.md`，项目级在前拼接，单文件按 4096 字符夹取，超限截断并在状态行提示一次。
+- **理由**：注入点放 prompt 层，`Message`/`AgentEvent`/会话 schema 都不用动；memory 是"用户维护的约定"，若写进会话历史会污染上下文（`/clear` 后仍残留、还会被当成模型发言持久化）。
+- **代价**：每轮读一次文件（本地 IO，可忽略）；memory 内容会占上下文，超长只能截断不能全量注入。
+
+### D13 `/compact` 复用既有压缩通道，不新增模型调用
+
+- **决策**：`/compact` 直接走 loop 的 `compress` + `onCompress` 通道，完成后插系统消息；保留轮数沿用 `DEFAULT_KEEP_RECENT_TURNS = 2`；没有可压缩轮次时不报错、只提示。
+- **理由**：v0.2 的压缩路径已含备份、阈值、超时回退，另写一条"手动压缩"会分叉出第二套行为与测试。
+- **代价**：`/compact` 受与自动压缩相同的 15s 超时与失败回退约束，用户不能"强制压得更狠"。
+
+### D14 TUI 打磨以"词法级、无依赖、可退色"为边界
+
+- **决策**：markdown 只做行级结构 + 关键字/字符串/注释三类粗高亮；工具输出 >8 行折叠为前 3 行；主题只有 `default`/`plain`；不做完整 Markdown、不引渲染库、不做主题文件。
+- **理由**：README 已把"纯文本、无高亮"列为已知限制，但完整渲染是独立项目；P1 的诉求是"能看清结构、不被刷屏"，词法级足够且能用纯函数测。
+- **代价**：表格/嵌套列表/链接仍按纯文本显示；代码高亮只到三类词法。
+
 ## 7. 阶段与排期
 
 | 阶段 | 内容 | task 数 | 估时（业余） | 完成标志 |
 |---|---|---|---|---|
 | V3-0 | 基线核对、契约变更方案、故障与夹具剧本 | 2 | 1–1.5 天 | 契约清单定稿、假 server 夹具可跑 |
 | V3-1 | 网络错误重试与退避 | 2 | 1.5 天 | `v0.3-s1` 打 tag，8 个用例绿 |
-| V3-2 | 真实 token 与成本、压缩过程可见 | 5 | 3.5–4 天 | `v0.3-s2` 打 tag，`/cost` 可用、v3 迁移通过 |
+| V3-2 | 真实 token 与成本、压缩过程可见、记忆与命令、TUI 打磨 | 8 | 5.5–6.5 天 | `v0.3-s2` 打 tag，`/cost` `/compact` `/init` 可用、v3 迁移通过、TUI 三种宽度手工通过 |
 | V3-3 | MCP 远程传输（出站客户端） | 3 | 2.5–3 天 | `v0.3-s3` 打 tag，假 server + 真实远端通过 |
-| V3-4 | v0.2 遗留收口、发布自动化、发布 | 3 | 2.5–3 天 | `v0.3.0` 发布，checklist 38 项全勾 |
+| V3-4 | v0.2 遗留收口、发布自动化、发布 | 3 | 2.5–3 天 | `v0.3.0` 发布，checklist 44 项全勾 |
+| 合计 | 九项功能 | **18** | **13–15.5 天 / 约 15–17 会话** | 5 个 tag |
 
-关键依赖：V3-1 独立；V3-2-2 依赖 V3-2-1；V3-2-3 依赖 V3-2-2；V3-2-4 独立于 V3-2-1~3；V3-3-2 依赖 V3-0-2 与 V3-3-1；V3-4-2 依赖 V3-4-1（需先清干净再发版）；V3-4-3 依赖全部。
+关键依赖：V3-1 独立；V3-2-2 依赖 V3-2-1；V3-2-3 依赖 V3-2-2；V3-2-4 独立于 V3-2-1~3；V3-2-5（memory）独立；V3-2-6（`/compact`）依赖 V3-2-4，`/init` 建议在 V3-2-5 之后；V3-2-7（TUI）独立但建议在 V3-2-6 之后（命令回显也走渲染）；V3-2-8 依赖 V3-2-5~7；V3-3-2 依赖 V3-0-2 与 V3-3-1；V3-4-2 依赖 V3-4-1（需先清干净再发版）；V3-4-3 依赖全部。
 
 ## 8. 依赖、成本与体积
 
@@ -307,9 +410,9 @@
 |---|---|---|
 | 新增运行时依赖 | **不加** | 远程 MCP 用 SDK 自带 `SSEClientTransport`/`StreamableHTTPClientTransport`（`@modelcontextprotocol/sdk@1.32.2` 已含）；假 server 夹具用 `node:http` |
 | 新增 dev 依赖 | **不加** | 重试用注入 `fetchImpl` + 注入时钟，不需要 sinon/vitest |
-| 源码体积 | 预计 +1,200~1,800 行 | `retry.ts` ~180、`openai.ts`/`sse.ts` +120、`store.ts` +150、`App.tsx` +80、`mcp/*` +200、测试 +900 |
-| 包体积 | 170.6KB → 约 180–195KB | `files` 白名单不变，`npm pack --dry-run` 复核 |
-| 测试数 | 499 → 约 560–590 | 重试 ~14、usage ~16、成本 ~10、v3 迁移 ~10、压缩状态 ~8、MCP 远程 ~20 |
+| 源码体积 | 预计 +1,600~2,400 行 | `retry.ts` ~180、`openai.ts`/`sse.ts` +120、`store.ts` +150、`App.tsx` +110、`mcp/*` +200、`markdown.ts` ~200、`theme.ts` ~80、`memory.ts` ~110、`commands.ts` +90、`tool-display.ts` +40、测试 +1,150 |
+| 包体积 | 170.6KB → 约 185–200KB | `files` 白名单不变，`npm pack --dry-run` 复核 |
+| 测试数 | 499 → 约 580–620 | 重试 ~14、usage ~16、成本 ~10、v3 迁移 ~10、压缩状态 ~8、memory ~8、命令 ~10、TUI 渲染 ~12、MCP 远程 ~20 |
 | CI 时间 | +5~10s | 假 HTTP server 集成测试在进程内起停 |
 | 真实 API 验收成本 | 一次性 < 10 万 token | 按 DeepSeek 定价约 $0.02–0.05；只在 V3-2-2 与 V3-4-3 各跑一次 |
 
@@ -325,6 +428,8 @@
 | R6 0.2.0 读到含 `url` 的 mcp.json 报错 | 中 | 低 | V3-3-1 确认旧版校验策略；若拒绝未知字段，在 README 升级说明里要求先升级 |
 | R7 trusted publishing 配置错误 / 首次发布失败 | 中 | 中 | 先 dry-run 到 `npm pack`、保留手工发布路径、失败立刻停下报告（不重试发版） |
 | R8 范围蔓延（SubAgent/Skill 被顺手加进来） | 中 | 中 | §4 冻结 + 计划外任务只记录不开工 + playbook §1 一会话一 task |
+| R9 `memory.md` 放大 token / 把敏感内容带进上下文 | 中 | 中 | 4KB 硬上限 + 截断提示 + `MEWCODE_MEMORY=0` 一键关闭 + 文档写明"不要放密钥" |
+| R10 TUI 渲染回归（宽字符/ANSI/中文错位） | 中 | 中 | 行级纯函数 + 三种宽度手工验收 + `plain` 主题兜底 + 不做嵌套渲染 |
 
 ## 10. 发布与回滚
 
@@ -335,15 +440,16 @@
   - 代码：`git reset --hard v0.2.0`（tag 不动）；已发 npm 包 72h 内 `npm unpublish`，否则 `npm deprecate` + 发 `0.3.1` 修复。
   - 会话数据：降级前先导出/备份 `.mewcode/sessions/`；0.2.0 无法读 v3，属已知限制，需回滚时先换回 v0.3 或手工降级文件（迁移脚本留档）。
   - 远程 MCP：`MEWCODE_MCP=0` 或从 `mcp.json` 移除该 server 即恢复。
+  - 记忆与主题：删除 `.mewcode/memory.md`（或 `MEWCODE_MEMORY=0`）、设 `MEWCODE_THEME=plain` 即回到 v0.2 体验。
 - **发布后验证**：`npm view mewagent version` = 0.3.0；干净目录 `npx mewagent@0.3.0 --mock --print "你好"`；GitHub Release 资产；provenance 标识；tag 指向发布提交。
 
 ## 11. 验收清单摘要（详见 checklist.md）
 
-1. 六项功能各自 A 级测试全绿，且每项至少一个失败路径用例。
-2. `npm run typecheck` / `npm run build` 0 错误，`npm test` 全绿且总数 ≥560。
+1. 九项功能各自 A 级测试全绿，且每项至少一个失败路径用例。
+2. `npm run typecheck` / `npm run build` 0 错误，`npm test` 全绿且总数 ≥580。
 3. v0.1 的 330 例与 v0.2 的 499 例回归全绿（阶段回归见 testing §4）。
 4. 契约变更仅限 §5.2 所列，`AgentEvent` 未变，`src/types.ts` 无多余类型。
-5. 文档：v0.3 六件套 + 阶段 acceptance + CHANGELOG + README/HANDOFF 索引同步 + `STATUS.md` 就位。
+5. 文档：v0.3 六件套 + 阶段 acceptance + CHANGELOG + README/HANDOFF 索引同步 + `STATUS.md` 就位 + P1 三项（memory/命令/TUI）各有 B 级手工证据。
 6. 安全：无密钥入库、远程 token 不落日志、默认仍需审批、`MEWCODE_MCP=0` 可完全禁用。
 
 ## 12. 变更记录
@@ -352,3 +458,5 @@
 |---|---|---|
 | 2026-12-04 | 初稿：范围锁定 C1 重试 + C2 token/成本 + C8 压缩状态 + C3 MCP 远程 + C7 遗留收口 + C6 发布自动化；落 V3-0~V3-4 共 15 个 task | 用户拍板「MCP 远程可以做，A+C3+C6」，并同意契约变更；C8 由 v0.2 复盘"首压无反馈"补入 |
 | 2026-12-04 | 估时修正：口头估算 10–11 会话 → 拆细后 12–14 会话 | C2 拆成契约/聚合/迁移/状态 4 个 task，C3 拆出夹具与安全收口，按 v0.2 一个 task 约一个会话的口径重算 |
+| 2026-12-04 | **范围修订**：补 P1 未完成三项（`memory.md` → V3-2-5、`/compact` `/init` `/memory` → V3-2-6、TUI 打磨 → V3-2-7），原 V3-2-5 阶段验收改为 V3-2-8；总计 15 → 18 个 task，12–14 → 15–17 会话 | 用户对照 `MewCode-个人版实施计划.md` §4.1 指出 v0.3 漏项，决定"只做 P1 未完成的内容，P2 留到之后的版本" |
+| 2026-12-04 | 口径澄清：v0.2 plan §4 曾把 SubAgent / Skill-Hook / OpenTUI 的"何时考虑"写成 v0.3，本版改为 v0.4；新增 §4.1 与个人版计划 §4.1 的 18 项完整对照 | 避免"承诺 v0.3 做、v0.3 又列为不做"的自相矛盾；不改 v0.2 历史文档 |

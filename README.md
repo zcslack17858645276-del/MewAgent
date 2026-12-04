@@ -644,9 +644,10 @@ v0.3 规划中（2026-12-04 定稿，见 [docs/v0.3/plan.md](https://github.com/
 
 - 网络错误重试与退避、真实 token 计数与 `/cost`、压缩过程可见；
 - MCP 远程传输（仅出站客户端）、v0.2 遗留收口、发布自动化（trusted publishing）；
+- 跨会话记忆 `memory.md`、`/compact` `/init` `/memory`、TUI 打磨（markdown / 折叠 / 主题）；
 - 明确不做：把 MewAgent 作为 MCP server 供他人接入（自用多设备连自己的远端，用同一份 `url` 配置即可）。
 
-不做：多模型路由、SubAgent、Skill/Hook、Agent Teams、桌面 GUI。
+不做：多模型路由、SubAgent、Skill/Hook、Agent Teams、桌面 GUI、自定义命令加载。
 
 ## 文档索引
 
@@ -659,12 +660,12 @@ v0.3 规划中（2026-12-04 定稿，见 [docs/v0.3/plan.md](https://github.com/
 | [docs/v0.2/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/playbook.md) | 单模型执行规则：开工/分支/提交/DoD/停止条件 |
 | [docs/v0.2/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/checklist.md) | v0.2.0 发布前 37 项验收门 |
 | [docs/v0.2/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.2/acceptance) | 阶段验收记录（v0.2-s1 ~ v0.2-s4） |
-| [docs/v0.3/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/README.md) | v0.3 文档入口：六件事范围、15 个 task、5 个阶段 tag、开工前提 |
-| [docs/v0.3/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/plan.md) | v0.3 方案：范围与验收、D1–D11 决策、契约变更（token/会话 v3/MCP 远程）、风险 |
+| [docs/v0.3/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/README.md) | v0.3 文档入口：九件事范围、18 个 task、5 个阶段 tag、开工前提 |
+| [docs/v0.3/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/plan.md) | v0.3 方案：范围与验收、D1–D14 决策、契约变更（token/会话 v3/MCP 远程）、与个人版计划 §4.1 的完整对照、风险 |
 | [docs/v0.3/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/tasks.md) | v0.3 任务看板（唯一状态来源，V3-0-1 起） |
-| [docs/v0.3/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/testing.md) | v0.3 分级验收：15 个 task 的 A/B 步骤、阶段回归、MCP 假 server 夹具约定 |
+| [docs/v0.3/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/testing.md) | v0.3 分级验收：18 个 task 的 A/B 步骤、阶段回归、MCP 假 server 夹具约定 |
 | [docs/v0.3/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/playbook.md) | v0.3 执行规则：口径、分支、DoD、停止条件、发布与回滚 |
-| [docs/v0.3/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/checklist.md) | v0.3.0 发布前 38 项验收门 |
+| [docs/v0.3/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/checklist.md) | v0.3.0 发布前 44 项验收门 |
 | [docs/adr/0001-dependency-policy.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/adr/0001-dependency-policy.md) | ADR-0001：依赖策略与 MCP SDK 选型 |
 | [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) | 版本变更记录（0.1.0 / 0.2.0） |
 | [docs/spec.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/spec.md) | v0.1 规格说明（历史，回归依据） |

@@ -18,7 +18,7 @@
 | V3-1-1 | 重试与退避实现 | 新增 `src/llm/retry.ts`；改 `src/llm/openai.ts`（接线 + `onRetry`）；改 `src/index.ts`（状态行提示）；`tests/retry.test.ts` | 可重试类（网络错误/408/409/425/429/5xx）在零输出时重试；400/401/403/404/422 不重试；首个 delta 后断流不重试；429 读 `Retry-After`；指数退避 `min(2^n×500ms,8s)`±20%；`MEWCODE_RETRY_MAX=0` 可关；退避中 abort 立即退出；`typecheck` 0 错 | 1 天 | V3-0-1 | todo |
 | V3-1-2 | 重试验收与阶段 tag | `tests/retry.test.ts` 补 8 例；`docs/v0.3/acceptance/v0.3-s1.md`；tag `v0.3-s1` | testing V3-1-1 的 6 个 A 级用例 + V3-1-2 的 2 个手工用例全过；真实 429/超时各手工复现一次；回归 `npm test` 全绿；tag 指向验收提交 | 0.5 天 | V3-1-1 | todo |
 
-## V3-2 · 真实 token 与成本、压缩可见（3.5–4 天）
+## V3-2 · token 与成本、压缩可见、记忆与命令、TUI 打磨（5.5–6.5 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
@@ -26,7 +26,10 @@
 | V3-2-2 | 成本聚合与 `/cost` | 改 `src/agent/loop.ts`（聚合 → `AgentLoopResult.usage?`）；改 `src/ui/commands.ts`（`/cost` + help）；改 `src/index.ts`；`tests/cost.test.ts` | 每步 usage 累加正确；无 usage 时估算并标 `estimated`；`/cost` 显示输入/输出/累计/估算轮次；配了 `MEWCODE_PRICE_INPUT`+`MEWCODE_PRICE_OUTPUT` 才显示金额；`/cost` 不进消息历史 | 1 天 | V3-2-1 | todo |
 | V3-2-3 | 会话 v3 迁移 | 改 `src/session/store.ts`（`SESSION_VERSION=3` + `usage` 汇总 + v1/v2 迁移留 `.bak`）；`tests/session-v3.test.ts` | v2 会话读入后升 v3、写 `.bak`、`usage` 补空汇总；v1 双跳迁移；损坏/未知版本文件不崩且原因可读；0.2.0 逻辑读 v3 报「不支持的会话版本：3（期望 2）」；索引重建不受影响 | 1 天 | V3-2-2 | todo |
 | V3-2-4 | 压缩中状态与超时配置 | 改 `src/ui/App.tsx`（`compressing` 状态行、Esc、压缩结束系统消息、优先级合并）；改 `src/context/summarize.ts`（`MEWCODE_SUMMARY_TIMEOUT_MS` 夹取）；`tests/compress-state.test.ts` | env 合法值生效、越界夹取到 500/120000、非法值回默认并提示一次；压缩中状态行可见且与重试/MCP 提示不打架；Esc 中断后回到空闲且历史完整；超时走既有回退路径 | 0.5–1 天 | V3-1-1 | todo |
-| V3-2-5 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；checklist §2 中与 token/会话相关条目预勾 | 0.5 天 | V3-2-2, V3-2-3, V3-2-4 | todo |
+| V3-2-5 | 跨会话记忆 `memory.md` | 新增 `src/context/memory.ts`；改 `src/agent/prompt.ts`（注入「## 项目约定」）；改 `src/index.ts`（接线 + 截断提示）；`tests/memory.test.ts` | 无文件→无注入段；项目级存在→注入且含来源；项目级 + 用户级拼接顺序正确；>4096 字符截断并标记 `truncated`；`MEWCODE_MEMORY=0` 完全不注入；`typecheck` 0 错 | 1 天 | V3-0-1 | todo |
+| V3-2-6 | `/compact` `/init` `/memory` | 改 `src/ui/commands.ts`（三条命令 + help）；改 `src/index.ts`（命令接线）；`tests/commands-compact.test.ts` | `/compact` 触发压缩并显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错；`/init` 生成四节模板 + 3–5 条建议；已存在时不覆盖、只提示路径；`/memory` 显示来源/字符数/截断/开关；三条命令均不进消息历史 | 1 天 | V3-2-4 | todo |
+| V3-2-7 | TUI 打磨（markdown / 折叠 / 主题） | 新增 `src/ui/markdown.ts`、`src/ui/theme.ts`；改 `src/ui/tool-display.ts`（折叠 + `Ctrl+O`）、`src/ui/App.tsx`（resize 监听、主题）；`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 行级渲染 8 例（标题/列表/引用/代码块/行内 code/未知语言/中文/超长行）；>8 行折叠为前 3 行且 `Ctrl+O` 可切换；`MEWCODE_THEME=plain` 输出无 ANSI；`NO_COLOR` 自动 plain；80/120/40 列不崩不叠字（B 级手工） | 1–1.5 天 | V3-2-6 | todo |
+| V3-2-8 | 阶段验收与 tag | `docs/v0.3/acceptance/v0.3-s2.md`；tag `v0.3-s2` | testing §4「v0.3-s2」回归表全绿；真实 API 一轮 `/cost` 有数值；真实长会话触发压缩并看到状态行；`/compact` `/init` `/memory` 手工通过；memory 注入在新会话可见；三种宽度 TUI 手工通过；checklist 相关条目预勾 | 0.5–1 天 | V3-2-2, V3-2-3, V3-2-5, V3-2-6, V3-2-7 | todo |
 
 ## V3-3 · MCP 远程传输（2.5–3 天）
 
@@ -42,7 +45,7 @@
 |---|---|---|---|---|---|---|
 | V3-4-1 | v0.2 遗留收口 | `STATUS.md`（≤100 行）；改 `HANDOFF.md` §1/§6/§8、`AGENTS.md` §0、`CLAUDE.md`、根 `README.md` 索引；`docs/testing.md` HF-2/HF-3 8 条状态回填；npm `0.0.0-stage` 处置记录；旧分支待删清单 | `npm view mewagent versions` 只剩 `0.2.0`（或在 72h 窗口外已 deprecate 并有记录）；`STATUS.md` ≤100 行且索引可达；HF-2/3 8 条状态更新（通过/失败/仍待）；旧分支清单交用户（不自行删除）；demo 手跑一次留日志 | 0.5–1 天 | V3-3-3 | todo |
 | V3-4-2 | 发布自动化 | `.github/workflows/release.yml`；`docs/v0.3/playbook.md` §3 发布流程；README「维护者发布」小节 | workflow 语法正确（`gh workflow view` 或 YAML 校验）；trigger = `workflow_dispatch` + `v*` tag；含 typecheck/test/build/pack 校验；`id-token: write` + `npm publish --provenance`；dry-run 到 `npm pack --dry-run` 通过；Trusted Publisher 配置步骤写清（用户一次性操作） | 0.5–1 天 | V3-4-1 | todo |
-| V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 38 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥560；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | todo |
+| V3-4-3 | 最终验收与 0.3.0 发布 | `docs/v0.3/acceptance/v0.3.0-release.md`、`v0.3.0-final.md`；`CHANGELOG.md` 0.3.0 段；tag `v0.3.0`；GitHub Release | testing §4「v0.3.0」全回归；checklist 44 项全勾；v0.1 330 + v0.2 499 全绿且总数 ≥580；GitHub Release 资产/pin 正确；发布后 `npm view` = 0.3.0、干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过；provenance 可见 | 1 天 | V3-4-1, V3-4-2 | todo |
 
 ## 计划外任务
 

@@ -7,10 +7,11 @@
 
 1. **单人、单模型、单会话串行**：一个会话只做一个 task。若确实要并行（例如等 CI 时写文档），也只能有一个 task 处于 `doing`。
 2. **不新增依赖**：运行时与开发依赖都不加。远程 MCP 用 SDK 自带的 `SSEClientTransport` / `StreamableHTTPClientTransport`；测试夹具用 `node:http`。若实现期发现必须新增，**先写 ADR**（`docs/adr/`）并等用户批准，不能先写代码后补。
-3. **契约变更已预批，但只限清单内**：`LlmChatResult.usage?`、`SessionFile v3 + usage`、`McpServerConfig.url/headers/timeoutMs`、`AgentLoopResult.usage?`、`AgentLoopOptions.onRetry?`（可选）。`AgentEvent` 不动；清单外的契约改动需要重新拍板。
+3. **契约变更已预批，但只限清单内**：`LlmChatResult.usage?`、`SessionFile v3 + usage`、`McpServerConfig.url/headers/timeoutMs`、`AgentLoopResult.usage?`、`AgentLoopOptions.onRetry?`（可选）。`AgentEvent` 不动；`memory.md` / 主题 / slash 命令**不改契约**（注入在 prompt 层、命令走既有 `ui/commands.ts` 表）。清单外的契约改动需要重新拍板。
 4. **文档先于代码**：v0.3 的六件套已定稿；实现中若发现计划与现实不符，先改 plan（§12 记录）再改代码。
 5. **发布动作留给用户**：npm 账号、2FA/OTP、Trusted Publisher 网页配置、删远端分支、打最终发布 tag，都由用户执行或明确授权后执行；CI 自动发布仅在 V3-4-2 完成后、且用户已在 npm 侧配置好时才可用。
 6. **不发布"本机当 MCP server / 云端供他人使用"**：该形态已明确排除，不写进 README、不做验收、不占排期。
+7. **P1 三项（记忆/命令/TUI）不引依赖、不越界**：markdown 只做行级渲染与三类词法高亮（不引 `marked`/`highlight.js`）；`memory.md` 只读不写、4KB 硬上限；`/compact` 复用既有压缩通道，不新写第二套压缩逻辑。
 
 ## 1. 三条硬规则
 
@@ -27,7 +28,7 @@ git pull
 git status                  # 必须干净
 git log --oneline -5
 node -v                     # ≥ 22
-npm test                    # 全绿；v0.3 完成后总数 ≥560
+npm test                    # 全绿；v0.3 完成后总数 ≥580
 Get-Content STATUS.md -TotalCount 20   # V3-4-1 之后的状态入口
 ```
 
@@ -37,7 +38,9 @@ Get-Content STATUS.md -TotalCount 20   # V3-4-1 之后的状态入口
 
 - 每完成一个小步就 `npm run typecheck`，不要等最后一起修。
 - 改 `src/types.ts` / `src/session/store.ts` / `src/mcp/config.ts` 时，先写/改测试再改实现（这三处是契约边界）。
-- 新入口（`/cost`、`/mcp` 远程、`mcp.json` 新字段）必须验证"不进入消息历史"与"失败时不崩"。
+- 新入口（`/cost`、`/compact`、`/init`、`/memory`、`/mcp` 远程、`mcp.json` 新字段）必须验证"不进入消息历史"与"失败时不崩"。
+- 动 UI 渲染（markdown/折叠/主题）时，先在 40/80/120 列三种宽度手动看一眼，再跑 `tests/markdown.test.ts`、`tests/tool-fold.test.ts`；不要只信单测。
+- 动 `memory.md` 注入时，确认 `MEWCODE_MEMORY=0` 仍能完全退回 v0.2 行为（这是唯一的"关掉即安全"承诺）。
 - 出现"顺手重构"的冲动：记到 tasks.md 的"计划外任务"，不动手。
 - 中途被用户打断：把当前状态写进 `HANDOFF.md` §7（会话记录），保证下个会话能接。
 
@@ -76,7 +79,7 @@ Get-Content STATUS.md -TotalCount 20   # V3-4-1 之后的状态入口
 | `v0.3-s1` | 重试实现 + 验收通过 | `npm test` 全绿、`retry` 用例全过 |
 | `v0.3-s2` | token/成本/压缩可见完成 | 阶段回归全绿、`/cost` 真实可用 |
 | `v0.3-s3` | MCP 远程完成 | 假 server + 真实远端通过、脱敏断言通过 |
-| `v0.3.0` | checklist 38 项全勾 | 全回归 + 发布后验证准备就绪 |
+| `v0.3.0` | checklist 44 项全勾 | 全回归 + 发布后验证准备就绪 |
 
 发布流程（V3-4-2 之后）：
 1. 用户确认 `STATUS.md` 与 checklist 状态。

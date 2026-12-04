@@ -1,6 +1,6 @@
 # MewAgent v0.3.0 发布验收清单
 
-> 用途：`v0.3.0` 发布前的最后一道门。编号 **1–38 为放行门槛（P0）**，必须全 `✅` 或 `⚠️` 且附理由签字；§6、§7 是不阻塞发布的加分项与发布后复核。
+> 用途：`v0.3.0` 发布前的最后一道门。编号 **1–44 为放行门槛（P0）**，必须全 `✅` 或 `⚠️` 且附理由签字；§6、§7 是不阻塞发布的加分项与发布后复核。
 > 配套：[plan.md](./plan.md) §2.3 成功标准、[testing.md](./testing.md) §4 阶段回归、[tasks.md](./tasks.md) 状态。
 > 用法同 v0.2：逐条对照 tasks.md 证据与 testing 输出；证据一栏写"命令 + 结果摘要"或文件路径，不写"已验证"。
 
@@ -29,13 +29,19 @@
 | 12 | `MEWCODE_SUMMARY_TIMEOUT_MS` 生效、越界夹取、非法值回落 | 3000/100/abc 三种取值手跑 + 单测 | | |
 | 13 | 远程 MCP 双 transport 全链路：握手 → `listTools` → `callTool`（SSE 与 Streamable HTTP 各一组） | `tests/mcp-remote.test.ts`；一个真实远端 B 级 | | |
 | 14 | 远程 MCP 故障隔离 + token 脱敏 + `MEWCODE_MCP=0` 全禁用 + 默认审批 | 401/slow/abort 三例；grep 断言；环境变量禁用；`trustReadOnly` 缺省 | | |
+| 39 | `memory.md` 注入生效：项目级 + 用户级拼接顺序正确；超 4KB 截断并提示一次 | `tests/memory.test.ts`；新会话直接问项目约定；写 >4KB 文件看提示 | | |
+| 40 | `MEWCODE_MEMORY=0` 完全关闭记忆（不读文件、不注入） | 设 0 重启；`/memory` 显示已关闭；prompt 无「项目约定」段 | | |
+| 41 | `/compact` 显示「已压缩 N 轮（保留最近 2 轮）」；无可压轮次给提示且不报错 | 长会话手动执行一次；新会话（空历史）执行一次 | | |
+| 42 | `/init` 生成四节模板 + 3–5 条建议且不覆盖已有文件；`/memory` 字段齐全 | 临时工作区跑两次；再执行 `/memory` | | |
+| 43 | 流式回复渲染标题/列表/代码块；>8 行工具输出默认折叠、`Ctrl+O` 可展开 | `tests/markdown.test.ts`、`tests/tool-fold.test.ts`；长输出手跑一次 | | |
+| 44 | `MEWCODE_THEME=plain` 无 ANSI；`NO_COLOR` 自动去色；40/80/120 列 resize 不崩不叠字 | 三种宽度手跑；对比 plain 输出字符串 | | |
 
 ## 2. 质量门禁（P0）
 
 | # | 检查项 | 怎么验 | 证据 | 结果 |
 |---|---|---|---|---|
 | 15 | `npm run typecheck` 0 错误 | 直接跑，贴尾部输出 | | |
-| 16 | `npm test` 全绿且总数 ≥ 560 | 贴 tests/pass/fail/skipped 行 | | |
+| 16 | `npm test` 全绿且总数 ≥ 580 | 贴 tests/pass/fail/skipped 行 | | |
 | 17 | `npm run build` 通过，`dist/index.js` 可执行 | 构建 + `node dist/index.js --mock --print "你好"` | | |
 | 18 | 每个新增能力至少一个失败路径用例 | 对照 testing §3 的表逐 task 抽查 | | |
 | 19 | mock 冒烟两条（单问答、工具调用） | `npm run dev -- --mock --print …` 两条命令 | | |
@@ -69,7 +75,7 @@
 | # | 检查项 | 怎么验 | 证据 | 结果 |
 |---|---|---|---|---|
 | 34 | 版本号统一为 0.3.0（package.json + CHANGELOG + tag 说明） | grep 版本号 | | |
-| 35 | `npm pack --dry-run` 文件清单符合白名单（dist + README + 示例），体积在 180–200KB | 贴清单尾部与 size | | |
+| 35 | `npm pack --dry-run` 文件清单符合白名单（dist + README + 示例），体积在 185–200KB | 贴清单尾部与 size | | |
 | 36 | `release.yml` 有效（触发/权限/步骤），首次发布或 `workflow_dispatch` 成功、provenance 可见 | `gh workflow view release.yml`；npm 包页截图 | | |
 | 37 | 发布后验证：`npm view mewagent version` = 0.3.0；干净目录 `npx mewagent@0.3.0 --mock --print "你好"` 通过 | 两条命令 + 输出 | | |
 | 38 | tag `v0.3.0` 指向发布提交、GitHub Release 资产正确、回滚方案已演练/确认 | `git show v0.3.0 --stat`；Release 页；playbook §8 逐条确认 | | |
@@ -81,6 +87,9 @@
 - [ ] `/cost` 输出一屏内可读，不刷屏
 - [ ] 远程 MCP 首启不因某个 server 慢而明显变慢（≤1s 额外）
 - [ ] 一次典型多轮对话的总成本在用户可接受范围（记录实际数值）
+- [ ] `memory.md` 内容克制（≤1KB 时效果最好），新会话不用再复述背景
+- [ ] markdown 渲染不喧宾夺主（不出现满屏颜色），`plain` 主题在无颜色终端可读
+- [ ] 工具输出折叠后扫读更快（主观判断，记录一条评价）
 
 ## 7. 发布后 24 小时
 
@@ -94,5 +103,5 @@
 
 | 角色 | 姓名 | 日期 | 结论 |
 |---|---|---|---|
-| 开发（agent） | | | 38 项证据齐备，A 级全绿 |
+| 开发（agent） | | | 44 项证据齐备，A 级全绿 |
 | 验收（用户） | | | 同意发布 / 有条件发布（附条件） |

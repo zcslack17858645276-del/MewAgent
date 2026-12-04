@@ -25,7 +25,7 @@ git pull
 node -v            # ≥ 22
 npm install
 npm run typecheck  # 0 错误
-npm test           # 全绿，总数 ≥ 560（v0.3 完成后）
+npm test           # 全绿，总数 ≥ 580（v0.3 完成后）
 npm run build
 npm run dev -- --mock --print "你好"                      # 离线冒烟
 npm run dev -- --mock --print "读一下 README 第一段"       # 工具链路冒烟
@@ -58,6 +58,8 @@ npm run dev -- --print "用一句话介绍这个项目"
 | `MEWCODE_SUMMARY_TIMEOUT_MS` | 压缩摘要超时（毫秒） | `3000` / `60000` | `15000`，夹取 500–120000 |
 | `MEWCODE_PRICE_INPUT` | 输入价（每百万 token，美元） | `0.27` | 不显示金额 |
 | `MEWCODE_PRICE_OUTPUT` | 输出价（每百万 token，美元） | `1.1` | 不显示金额 |
+| `MEWCODE_MEMORY` | 是否注入 `memory.md` | `0` 关闭 / `1` 开启 | `1`（`0` 时完全跳过读取） |
+| `MEWCODE_THEME` | TUI 配色 | `default` / `plain` | `default`；`NO_COLOR` 存在时自动 `plain` |
 
 ### 2.3 测试数据与夹具
 
@@ -149,6 +151,39 @@ npm run dev -- --print "用一句话介绍这个项目"
 | P0 B | 压缩中按 Esc | 中断回到空闲，原历史完整可继续输入；不出现半截摘要 |
 | P1 B | 压缩与重试同时发生 | 状态行优先显示压缩，结束后显示重试提示；不互相覆盖乱码 |
 
+### V3-2-5 跨会话记忆 `memory.md`
+
+| 级别 | 步骤 | 预期 |
+|---|---|---|
+| P0 A | `node --import tsx --test tests/memory.test.ts` | 无文件→返回空、prompt 无「项目约定」段；项目级有文件→注入且来源为项目路径；项目级 + 用户级都存在→拼接顺序为项目级在前 |
+| P0 A | 4KB 截断用例（写入 5000 字符） | `truncated: true`，注入内容 ≤4096 字符，尾部有截断标记；控制台提示只出现一次 |
+| P0 A | `MEWCODE_MEMORY=0` 用例 | 读取被跳过（不访问文件），prompt 无该段 |
+| P0 A | 中文/CRLF/无结尾换行三种文件形态 | 内容原样注入，不出现乱码或双倍空行 |
+| P0 B | 新开会话，`memory.md` 写「本项目用 npm 不用 pnpm」 | 直接提问"这个项目用什么包管理"时模型答 npm，不需用户重述背景 |
+| P1 A | `/memory` 输出 | 显示来源路径、字符数、是否截断、开关状态 |
+
+### V3-2-6 `/compact` `/init` `/memory`
+
+| 级别 | 步骤 | 预期 |
+|---|---|---|
+| P0 A | `node --import tsx --test tests/commands-compact.test.ts` | `/compact` 调用压缩通道并插入「已压缩 N 轮（保留最近 2 轮原文）」；无可压轮次→「没有可压缩的轮次（当前 N 轮）」且不抛错 |
+| P0 A | `/compact` 不进消息历史 | 命令文本不出现在 `messages`，上下键翻不到 |
+| P0 A | 临时工作区执行 `/init` | 生成 `.mewcode/memory.md`，含四节标题与 3–5 条建议；`package.json` 的 name/scripts 被引用 |
+| P0 A | 再执行一次 `/init` | 不覆盖（文件 mtime 不变），提示已存在路径 |
+| P0 A | `/memory` 字段断言 | 来源、字符数、截断标记、开关四项齐全 |
+| P0 B | 长会话（>8 轮）手动 `/compact` 后继续对话 | 上文摘要仍在，模型仍知道早前结论；`/cost` 计入摘要 token |
+
+### V3-2-7 TUI 打磨（markdown / 折叠 / 主题）
+
+| 级别 | 步骤 | 预期 |
+|---|---|---|
+| P0 A | `node --import tsx --test tests/markdown.test.ts` | 行级 8 例：`#` 标题、`-`/`1.` 列表、`>` 引用、代码围栏、行内 code、未知语言不着色、中文不裂字、超长行不抛错 |
+| P0 A | `node --import tsx --test tests/tool-fold.test.ts` | ≤8 行原样输出；>8 行折叠为前 3 行 + 「…（共 N 行，Ctrl+O 展开）」；展开/折叠切换正确 |
+| P0 A | `MEWCODE_THEME=plain` 渲染用例 | 输出字符串不含 `\u001b[` ANSI 序列；`NO_COLOR=1` 时自动等同 plain |
+| P0 B | 80 / 120 / 40 列三种宽度跑一段含中文、代码块、ANSI 的回复 | 不叠字、不越界、不崩；40 列时折叠提示仍可读 |
+| P0 B | 工具输出 >8 行后按 `Ctrl+O` | 展开最近一条；再按折叠；不影响输入框焦点与历史滚动 |
+| P1 B | `MEWCODE_THEME=default` 与 v0.2 观感对比 | 仅新增结构与配色，无闪烁、无重复行 |
+
 ### V3-3-1 远程配置与 transport
 
 | 级别 | 步骤 | 预期 |
@@ -205,9 +240,9 @@ npm run dev -- --print "用一句话介绍这个项目"
 
 | 级别 | 步骤 | 预期 |
 |---|---|---|
-| P0 A | `npm run typecheck && npm test && npm run build` | 全 0 错、全绿、总数 ≥560 |
+| P0 A | `npm run typecheck && npm test && npm run build` | 全 0 错、全绿、总数 ≥580 |
 | P0 C | `docs/v0.3/testing.md` §4「v0.3.0」全回归 | 全绿 |
-| P0 A | checklist 38 项逐条 | 全 `✅`（或 `⚠️` 有签字理由） |
+| P0 A | checklist 44 项逐条 | 全 `✅`（或 `⚠️` 有签字理由） |
 | P0 B | 打 tag `v0.3.0` → 触发 release workflow | npm 上 0.3.0 可见、provenance 可见、GitHub Release 有资产 |
 | P0 B | 干净目录 `npx mewagent@0.3.0 --mock --print "你好"` | 正常输出两轮 mock 对话 |
 | P0 B | 发布后 24h：一次真实使用 + `/cost` | 无崩溃；token 统计与供应商后台一致 |
@@ -217,7 +252,7 @@ npm run dev -- --print "用一句话介绍这个项目"
 | 阶段 | 必跑 A 级 | 必做 B 级 |
 |---|---|---|
 | `v0.3-s1`（重试） | `npm run typecheck`、`npm test`、`tests/retry.test.ts` | 断网重试观感、真实 429 一次 |
-| `v0.3-s2`（token/成本/压缩） | 同上 + `tests/usage-parse.test.ts`、`tests/cost.test.ts`、`tests/session-v3.test.ts`、`tests/compress-state.test.ts` | 真实一轮 `/cost`、长会话触发压缩 + Esc |
+| `v0.3-s2`（token/成本/压缩/记忆/命令/TUI） | 同上 + `tests/usage-parse.test.ts`、`tests/cost.test.ts`、`tests/session-v3.test.ts`、`tests/compress-state.test.ts`、`tests/memory.test.ts`、`tests/commands-compact.test.ts`、`tests/markdown.test.ts`、`tests/tool-fold.test.ts` | 真实一轮 `/cost`、长会话触发压缩 + Esc、`/compact` `/init` `/memory` 手工过、memory 注入可见、三种宽度 TUI + `Ctrl+O` |
 | `v0.3-s3`（MCP 远程） | 同上 + `tests/mcp-config.test.ts`、`tests/mcp-remote.test.ts`、redact 断言、旧 stdio 回归 | 一个真实远端 `listTools`+`callTool` |
 | `v0.3.0`（发布） | 全部 + v0.1 330 / v0.2 499 回归 + `npm pack --dry-run` | checklist §1–§7 全跑、发布后 24h |
 
@@ -269,6 +304,10 @@ npm run dev -- --print "用一句话介绍这个项目"
 | 旧会话打不开 | 是否 v3 文件被 0.2.0 读过（会报版本错误）；看 `.bak` 是否生成 |
 | 远程 MCP 401 | 变量名是否拼错；`${ENV}` 是否在 `headers` 值里；代理是否影响 TLS |
 | CI 上测试失败但本地绿 | Node 版本（22 vs 26）、Windows 路径分隔符、换行符（CRLF/LF） |
+| `memory.md` 写了却没生效 | 是否在 `.mewcode/` 下（不是仓库根）、`MEWCODE_MEMORY` 是否被设为 `0`、是否超过 4KB 被截断 |
+| 主题没变 | `MEWCODE_THEME` 拼写；是否 `NO_COLOR` 被设置；是否在启动前已读取（改完要重启） |
+| `Ctrl+O` 没反应 | 是否焦点在输入框；是否最近一条输出 ≤8 行（不折叠） |
+| `/init` 没写文件 | 工作区是否可写；文件是否已存在（设计上不覆盖） |
 
 ## 7. AI 不能替代的测试
 
@@ -276,7 +315,7 @@ npm run dev -- --print "用一句话介绍这个项目"
 2. 真实网络抖动/限流的观感（重试提示是否让人安心）。
 3. 真实远端 MCP 的认证、TLS、配额与副作用。
 4. 跨平台安装（HF-2/HF-3 8 条）与 Windows/macOS/Linux 终端差异。
-5. TUI 交互手感：Esc、上下键、中文 IME、窄终端换行。
+5. TUI 交互手感：Esc、上下键、中文 IME、窄终端换行、`Ctrl+O` 折叠、主题可读性。
 6. npm 2FA/OTP、Trusted Publisher 配置、账号与包归属。
 7. 成本判断：这个价格下用户是否愿意常用（需要用户视角）。
 8. 发布后 24 小时的真实日常使用。
@@ -318,6 +357,9 @@ $env:MEWCODE_MCP="1"; npm run dev
 | V3-2-2 | `tests/cost.test.ts` |
 | V3-2-3 | `tests/session-v3.test.ts` |
 | V3-2-4 | `tests/compress-state.test.ts` |
+| V3-2-5 | `tests/memory.test.ts` |
+| V3-2-6 | `tests/commands-compact.test.ts` |
+| V3-2-7 | `tests/markdown.test.ts`、`tests/tool-fold.test.ts` |
 | V3-3-1/V3-3-3 | `tests/mcp-config.test.ts`、`tests/mcp-redact.test.ts` |
 | V3-3-2 | `tests/mcp-remote.test.ts` |
 | V3-4-2 | 无新增（workflow 用 dry-run 验证） |
@@ -327,3 +369,4 @@ $env:MEWCODE_MCP="1"; npm run dev
 | 日期 | 变更 |
 |---|---|
 | 2026-12-04 | 初稿：按 plan V3-0~V3-4 的 15 个 task 写验收；新增 4 个环境变量、MCP 假 server 夹具约定、阶段回归表 |
+| 2026-12-04 | 范围修订：新增 V3-2-5（memory）/ V3-2-6（`/compact` `/init` `/memory`）/ V3-2-7（TUI 打磨）三节与两个环境变量；原 V3-2-5 阶段验收改为 V3-2-8；总数门槛 560 → 580，checklist 38 → 44 |
