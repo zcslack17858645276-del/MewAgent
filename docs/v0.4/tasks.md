@@ -39,9 +39,15 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V4-2-1 | Skill 加载器 | 新增 `src/context/skills.ts`；`tests/skills.test.ts` | 扫描用户级/项目级目录；frontmatter `name`/`description` 缺省回退目录名；正文 ≤8KB 超限截断并提示一次；`MEWCODE_SKILLS=0` 全关；项目级需 `MEWCODE_PROJECT_SKILLS=1` | 1 天 | V4-1-2 | todo |
+| V4-2-1 | Skill 加载器 | 新增 `src/context/skills.ts`；`tests/skills.test.ts` | 扫描用户级/项目级目录；frontmatter `name`/`description` 缺省回退目录名；正文 ≤8KB 超限截断并提示一次；`MEWCODE_SKILLS=0` 全关；项目级需 `MEWCODE_PROJECT_SKILLS=1` | 1 天 | V4-1-2 | done |
 | V4-2-2 | `/skill` 与会话级注入 | 改 `src/ui/commands.ts`（`/skill` 三条用法）、`src/agent/prompt.ts`（「## 当前技能」）、`src/index.ts`（激活状态与每轮重读）、`src/ui/App.tsx`（状态行）、`src/ui/skill-status.ts`；`tests/commands-skill.test.ts` | `/skill` 列表、`/skill <name>` 激活、`/skill off` 关闭、未知技能给可操作错误；激活后每轮 prompt 含技能段且顺序为记忆→技能；`/clear` 清空激活；状态行显示技能名 | 1 天 | V4-2-1 | todo |
 | V4-2-3 | 阶段验收与 tag `v0.4-s1` | `docs/v0.4/acceptance/v0.4-s1.md`；tag `v0.4-s1` | testing §4「v0.4-s1」回归表全绿；命令与技能 B 级手工项（真文件、`/help`、状态行）有记录；全量测试 ≥665 且无回归；tag 指向验收提交 | 0.5 天 | V4-1-2, V4-2-2 | todo |
+
+> **V4-2-1 证据（会话 92，2026-12-05）**
+> - 新增 `src/context/skills.ts`：用户级 `<用户配置目录>/skills/<name>/SKILL.md` 默认启用、项目级 `<workspace>/.mewcode/skills/` 需 `MEWCODE_PROJECT_SKILLS=1`、`MEWCODE_SKILLS=0` 全关；`readdirSync` 列举 + 逐目录读 `SKILL.md`；frontmatter 只认 `name`/`description`（未知键忽略），`name` 缺省或非法时回退目录名，`description` 缺省取正文首个非空行（去 `#` 前缀）；正文 >8KB 截断到 8192 并追加「…（技能正文超过 8KB，已截断）」，`truncated: true` 且 notice 只出现一次；坏 frontmatter/空正文/坏目录名/读失败跳过并汇总一条 notice；项目级覆盖用户级同名；只有项目级目录真实存在且未开启时才提示开关。
+> - `tests/skills.test.ts` 16 例：加载、缺省名/描述、非法 frontmatter name 回退、项目级默认关与开关、覆盖与提示、`MEWCODE_SKILLS=0`、坏目录名、无 `SKILL.md` 静默、5000 字符不截断、9000 字符截断（≤8192 + 标记 + 只提示一次）、缺结束 `---`、未知键与空正文、读失败降级、排序、CRLF/无 frontmatter。
+> - `node ./node_modules/typescript/bin/tsc --noEmit` exit 0；`node --import tsx --test tests/skills.test.ts` → 16/16；`npm test` → **703（702 pass + 1 skip + 0 fail）**；`npm run build` exit 0；dist 冒烟（真实 `dist/context/skills.js` + 临时技能目录）→ `enabled:true`、`names:["demo"]`、描述与正文正确。
+> - 证据：`spikes/.out/v4-2-1/{typecheck,skills,full,build}.txt`。
 
 ## V4-3 · Hook（2 天）
 

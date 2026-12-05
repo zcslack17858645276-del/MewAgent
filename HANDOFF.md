@@ -1122,6 +1122,15 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **状态**：本修复合入本地 main；测试基线 687；下一 task 仍是 V4-2-1。
 - **教训**：凡是"返回 Promise 的 UI 动作"，必须在发起时占住 busy 并在返回时校验快照版本；只做 `then` 回调没有互斥，用户手速比网络快。
 
+### 2026-12-05 · 会话 92（V4-2-1：Skill 加载器）
+
+- **做了什么**：新增 `src/context/skills.ts`——目录约定沿用 ADR-0003：用户级 `<用户配置目录>/skills/<name>/SKILL.md` 默认启用，项目级 `<workspace>/.mewcode/skills/` 需 `MEWCODE_PROJECT_SKILLS=1`，`MEWCODE_SKILLS=0` 全关。frontmatter 只认 `name`/`description`（未知键忽略、支持引号）；`name` 缺省或非法时回退目录名，`description` 缺省取正文首个非空行（去 `#` 前缀，截 120 字符）。正文超过 8KB **截断**到 8192（提示文案计入上限）并置 `truncated: true`，notice 里只出现一次；坏 frontmatter / 空正文 / 坏目录名 / 读失败逐条跳过并汇总成一行「技能：跳过/提示 N 项（…）」，项目级目录存在但未开启时附开关提示；项目级覆盖用户级同名并说明。目录里没有 `SKILL.md` 的子目录静默忽略（允许放资源文件）。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/skills.test.ts` 16/16；`npm test` **703（702 pass + 1 skip + 0 fail）**；`npm run build` exit 0；dist 冒烟（真实 `dist/context/skills.js` + 临时技能目录）`enabled:true`、`names:["demo"]`、description/body 正确。证据 `spikes/.out/v4-2-1/{typecheck,skills,full,build}.txt`。
+- **产出**：`docs/v0.4/tasks.md` V4-2-1 → `done` + 证据块；`STATUS.md` 基线 703、下一步 V4-2-2。
+- **遗留**：注入与 `/skill` 命令属 V4-2-2（本轮只做加载器，尚未接线）；正文上限按字符数（非字节）计，8KB 对中文更宽松，若后续要严格字节上限在 V4-2-2 一并调整。
+- **下次第一步**：V4-2-2 —— 读 `docs/v0.4/tasks.md` V4-2-2 行与 `docs/v0.4/testing.md` §3 对应小节；`prompt.ts` 注入段要放在记忆段之后，并保证无技能时输出与 v0.3 逐字节一致。
+
+
 
 ## 8. 文档索引
 
