@@ -1,7 +1,7 @@
 # STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 最后更新：2026-12-05 · 会话 93（V4-2-2 `/skill` 与会话级注入）
+> 最后更新：2026-12-05 · 会话 94（V4-2-3 阶段验收与 tag `v0.4-s1`）
 
 ## 版本与阶段
 
@@ -9,7 +9,7 @@
 |---|---|
 | 已发布 | `mewagent@0.2.0`（npm latest，MIT） |
 | 待发布 | `v0.3.0`：tag 已推送、Release run 失败在 npm `ENEEDAUTH`（Trusted Publisher 未配置）；代码与文档已就绪 |
-| 进行中 | v0.4：V4-0-1、V4-1-1、V4-1-2、V4-2-1、V4-2-2 已完成，下一 task V4-2-3（阶段验收与 tag `v0.4-s1`） |
+| 进行中 | v0.4：V4-0-1、V4-1-1、V4-1-2、V4-2-1、V4-2-2、V4-2-3 已完成（S1 已验收，tag `v0.4-s1` 本地），下一 task V4-3-1（Hook） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；16 task / 约 12–15 会话；`src/types.ts` 零改动、零新依赖 |
 | 测试基线 | `npm test` → 717（716 pass + 1 skip + 0 fail），27 suites |
 | 类型/构建 | `tsc --noEmit` 0 错；`npm run build` 0 |
@@ -19,12 +19,14 @@
 | tag | 状态 |
 |---|---|
 | `v0.3-s1` / `v0.3-s2` / `v0.3-s3` / `v0.3.0` | 已推送远端 |
-| `v0.4-s1`…`v0.4.0` | 未创建（随阶段验收） |
+| `v0.4-s1` | **已创建（本地 annotated，未推送）**，指向 S1 验收提交 |
+| `v0.4-s2`…`v0.4.0` | 未创建（随阶段验收） |
 
 ## 下一步
 
-1. **V4-2-3（阶段验收与 tag `v0.4-s1`）**：写 `docs/v0.4/acceptance/v0.4-s1.md`；跑 `docs/v0.4/testing.md` §4「v0.4-s1」回归 + 命令与技能 B 级手工项；通过后本地打 annotated tag。先读 `docs/v0.4/tasks.md` V4-2-3 行与 `docs/v0.4/checklist.md` 相关条目。
-2. **v0.3.0 发布（用户操作）**：npmjs.com 配 Trusted Publisher（repo `zcslack17858645276-del/MewAgent`、workflow `release.yml`、environment 留空）→ `gh run rerun 47481788516 --failed`（tag 已在远端，无需重打）。
+1. **V4-3-1（Hook 配置与执行器）**：新增 `src/hooks/config.ts`、`src/hooks/runner.ts` 与 `tests/hooks.test.ts`；先读 `docs/v0.4/tasks.md` V4-3-1 行、`docs/v0.4/testing.md` V4-3-1 小节与 `docs/adr/0003-extension-trust.md`。
+2. **S1 的 B 级手工项**：`docs/v0.4/acceptance/v0.4-s1.md` §2 的 5 项（真 TUI `/help`/补全/状态行/真技能/真命令），需你在 TUI 里过一遍并回填 ⏳ → ✅。
+3. **v0.3.0 发布（用户操作）**：npmjs.com 配 Trusted Publisher（repo `zcslack17858645276-del/MewAgent`、workflow `release.yml`、environment 留空）→ `gh run rerun 47481788516 --failed`（tag 已在远端，无需重打）。
 3. **B 级回填**：`docs/v0.3/checklist.md` 的 6 ⚠️ + 4 ⏳；`acceptance/v0.3.0-release.md` 签字。
 4. 发布后：24h 真实使用复核，收集 v0.3 复盘素材。
 

@@ -1,4 +1,4 @@
-# MewAgent v0.4 任务看板
+﻿# MewAgent v0.4 任务看板
 
 > **唯一状态来源**：本文件。状态只允许 `todo` / `doing` / `blocked` / `done`，一次只有一个 task 处于 `doing`。
 > 估时口径：一个"会话"≈ 半个工作日。0.5 天的小 task 允许与同阶段相邻 task 合并到一个会话，但状态与证据仍按 task 分开记。
@@ -41,7 +41,7 @@
 |---|---|---|---|---|---|---|
 | V4-2-1 | Skill 加载器 | 新增 `src/context/skills.ts`；`tests/skills.test.ts` | 扫描用户级/项目级目录；frontmatter `name`/`description` 缺省回退目录名；正文 ≤8KB 超限截断并提示一次；`MEWCODE_SKILLS=0` 全关；项目级需 `MEWCODE_PROJECT_SKILLS=1` | 1 天 | V4-1-2 | done |
 | V4-2-2 | `/skill` 与会话级注入 | 改 `src/ui/commands.ts`（`/skill` 三条用法）、`src/agent/prompt.ts`（「## 当前技能」）、`src/index.ts`（激活状态与每轮重读）、`src/ui/App.tsx`（状态行）、`src/ui/skill-status.ts`；`tests/commands-skill.test.ts` | `/skill` 列表、`/skill <name>` 激活、`/skill off` 关闭、未知技能给可操作错误；激活后每轮 prompt 含技能段且顺序为记忆→技能；`/clear` 清空激活；状态行显示技能名 | 1 天 | V4-2-1 | done |
-| V4-2-3 | 阶段验收与 tag `v0.4-s1` | `docs/v0.4/acceptance/v0.4-s1.md`；tag `v0.4-s1` | testing §4「v0.4-s1」回归表全绿；命令与技能 B 级手工项（真文件、`/help`、状态行）有记录；全量测试 ≥665 且无回归；tag 指向验收提交 | 0.5 天 | V4-1-2, V4-2-2 | todo |
+| V4-2-3 | 阶段验收与 tag `v0.4-s1` | `docs/v0.4/acceptance/v0.4-s1.md`；tag `v0.4-s1` | testing §4「v0.4-s1」回归表全绿；命令与技能 B 级手工项（真文件、`/help`、状态行）有记录；全量测试 ≥665 且无回归；tag 指向验收提交 | 0.5 天 | V4-1-2, V4-2-2 | done |
 
 > **V4-2-1 证据（会话 92，2026-12-05）**
 > - 新增 `src/context/skills.ts`：用户级 `<用户配置目录>/skills/<name>/SKILL.md` 默认启用、项目级 `<workspace>/.mewcode/skills/` 需 `MEWCODE_PROJECT_SKILLS=1`、`MEWCODE_SKILLS=0` 全关；`readdirSync` 列举 + 逐目录读 `SKILL.md`；frontmatter 只认 `name`/`description`（未知键忽略），`name` 缺省或非法时回退目录名，`description` 缺省取正文首个非空行（去 `#` 前缀）；正文 >8KB 截断到 8192 并追加「…（技能正文超过 8KB，已截断）」，`truncated: true` 且 notice 只出现一次；坏 frontmatter/空正文/坏目录名/读失败跳过并汇总一条 notice；项目级覆盖用户级同名；只有项目级目录真实存在且未开启时才提示开关。
@@ -59,6 +59,13 @@
 > - 验证：`node ./node_modules/typescript/bin/tsc --noEmit` exit 0；`node --import tsx --test tests/commands-skill.test.ts tests/prompt.test.ts` → 20/20；`npm test` → **717（716 pass + 1 skip + 0 fail）**；`npm run build` exit 0；dist 冒烟（真实 `dist/context/skills.js` + 临时技能目录）→ `promptHasSkillSection:true`、`promptHasBody:true`、`listedHasRelease:true`、`activated: 已激活技能：release（发布前检查）。`
 > - 证据：`spikes/.out/v4-2-2/{typecheck,unit,full,build,smoke}.txt`。
 > - 未做（留给 V4-2-3 阶段验收）：TUI 手工会话（激活后状态行、`/clear` 清空、真实技能目录）与 `v0.4-s1` 回归表。
+
+> **V4-2-3 证据（会话 94，2026-12-05）**
+> - 验收记录：`docs/v0.4/acceptance/v0.4-s1.md`（A 级 10 项、B 级 5 项 ⏳、费用 0、风险 4 条、结论「允许 tag」）。
+> - A 级：`node ./node_modules/typescript/bin/tsc --noEmit` exit 0；定向 5 文件（`custom-commands`/`skills`/`commands-skill`/`ui-commands`/`prompt`）**99/99**；`npm test` **717（716 pass + 1 skip + 0 fail）**；`npm run build` exit 0；`git diff v0.3.0 -- src/types.ts` 0 行；依赖仍 4/4；`npm pack --dry-run` 117 files / 232.5 kB。
+> - 代理冒烟：`node spikes/.out/v4-2-3/smoke.mjs` → `allOk=true`（`/help` 九条含 `/skill`、补全含自定义命令、`技能: release`、`$N` 展开）。
+> - B 级 5 项（真 TUI `/help` 与补全、状态行两种宽度、真技能目录、真文件命令跑一轮）已记入验收记录，按 testing §4 不阻塞本阶段 tag、阻塞 `v0.4.0` 发布。
+> - tag：`v0.4-s1`（annotated，本地），指向本验收提交；gh token 仍 401，未推送。
 
 ## V4-3 · Hook（2 天）
 

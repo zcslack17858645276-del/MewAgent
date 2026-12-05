@@ -1138,6 +1138,16 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留**：TUI 手工会话（激活后状态行、`/clear` 清空、窄终端）留给 V4-2-3 阶段验收一起做；技能正文上限仍按字符数（见会话 92 的说明）。
 - **下次第一步**：V4-2-3 —— 写 `docs/v0.4/acceptance/v0.4-s1.md`，按 `docs/v0.4/testing.md` §4「v0.4-s1」跑回归与手工项，通过后本地打 tag `v0.4-s1`。
 
+### 2026-12-05 · 会话 94（V4-2-3：S1 阶段验收与 tag `v0.4-s1`）
+
+- **做了什么**：①按 `docs/v0.4/testing.md` §4「v0.4-s1」跑 A 级回归：typecheck、定向 5 测试文件、全量 `npm test`、build、契约冻结（`git diff v0.3.0 -- src/types.ts` 0 行）、依赖不变、`npm pack --dry-run`；②新增代理冒烟 `spikes/.out/v4-2-3/smoke.mjs`（dist 纯函数：`/help` 九条含 `/skill`、补全含自定义命令、`技能: release`、`$N` 展开）；③写 `docs/v0.4/acceptance/v0.4-s1.md`（A 级 10 项、B 级 5 项 ⏳、费用 0、风险 4 条、结论「允许 tag」）；④`tasks.md` V4-2-3 → `done` + 证据块，`STATUS.md` 与本节同步；⑤本地打 annotated tag `v0.4-s1`（指向验收提交，未推送）。
+- **验证（A 级）**：`tsc --noEmit` exit 0；定向 5 文件 **99/99**；`npm test` **717（716 pass + 1 skip + 0 fail）**；`npm run build` exit 0；types 0 行；依赖 4/4；pack 117 files / 232.5 kB；代理冒烟 `allOk=true`。证据 `spikes/.out/v4-2-3/{typecheck,suite,full,build,pack,smoke}.txt`。
+- **B 级（待用户）**：真 TUI `/help` 与 Tab 补全、状态行（80/120 列）、真技能目录、真文件自定义命令跑一轮、`/clear` 后状态行清空；已记入验收记录 §2，按 §4 不阻塞阶段 tag、阻塞 `v0.4.0` 发布。
+- **产出/提交**：分支 `v4/v4-2-3-acceptance-s1` → squash 合入本地 main；annotated tag `v0.4-s1` 指向该提交；gh token 仍 401，未 push。
+- **当前状态**：v0.4 的 S1 已完成（6/16 task `done`），下一 task V4-3-1（Hook 配置与执行器）；`src/types.ts` 仍零改动。
+- **遗留/坑**：验收时 `NO_COLOR=1` 只影响真 TUI 的颜色，不影响纯函数断言；冒烟脚本从 `spikes/.out/` 引用 `dist` 需要 `../../../dist` 三级相对路径。
+- **下次第一步**：V4-3-1 —— 先读 `docs/v0.4/tasks.md` V4-3-1 行、`docs/v0.4/testing.md` V4-3-1 小节与 `docs/adr/0003-extension-trust.md`（Hook 信任边界）。
+
 
 
 
