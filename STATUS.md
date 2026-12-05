@@ -11,7 +11,7 @@
 | 待发布 | `v0.3.0`：tag 已推送、Release run 失败在 npm `ENEEDAUTH`（Trusted Publisher 未配置）；代码与文档已就绪 |
 | 进行中 | v0.4：V4-0-1、V4-1-1、V4-1-2 已完成，下一 task V4-2-1（Skill 加载器） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；16 task / 约 12–15 会话；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | `npm test` → 685（684 pass + 1 skip + 0 fail），27 suites |
+| 测试基线 | `npm test` → 687（686 pass + 1 skip + 0 fail），27 suites |
 | 类型/构建 | `tsc --noEmit` 0 错；`npm run build` 0 |
 
 ## tag

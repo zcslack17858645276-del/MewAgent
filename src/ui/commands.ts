@@ -167,8 +167,10 @@ export interface SlashContext {
   readonly memory?: (() => MemorySnapshot) | undefined;
   /** `/init`：生成项目级 memory.md（V3-2-6）；未接线时给出提示。 */
   readonly initMemory?: (() => InitMemoryResult) | undefined;
-  /** `/compact`：强制压缩一次早期对话（V3-2-6，需要调用方拿到压缩器）。 */
-  readonly compact?: ((messages: readonly Message[]) => Promise<CompactRunResult | undefined>) | undefined;
+  /** `/compact`：强制压缩一次早期对话（V3-2-6）；signal 供 Esc 取消（V4-1-3 修复）。 */
+  readonly compact?:
+    | ((messages: readonly Message[], signal?: AbortSignal) => Promise<CompactRunResult | undefined>)
+    | undefined;
   /** `/mcp`：当前 MCP 运行时状态（V3-3-3）；未接线时命令给出提示而不是崩。 */
   readonly mcp?: (() => McpSnapshot) | undefined;
   /** V4-1-2：把自定义命令展开成 prompt；未命中返回 undefined（走未知命令提示）。 */
@@ -442,11 +444,13 @@ export function executeSlash(
   command: SlashCommand,
   context: SlashContext,
   messages: readonly Message[],
+  signal?: AbortSignal,
 ): SlashOutcome | Promise<SlashOutcome>;
 export function executeSlash(
   command: SlashCommand,
   context: SlashContext,
   messages: readonly Message[] = [],
+  signal?: AbortSignal,
 ): SlashOutcome | Promise<SlashOutcome> {
   switch (command.kind) {
     case "help":
@@ -504,7 +508,7 @@ export function executeSlash(
       if (messages.length === 0) {
         return MESSAGE("当前还没有可压缩的对话，先聊几轮再试 /compact。");
       }
-      return compact([...messages]).then((result): SlashOutcome => {
+      return compact([...messages], signal).then((result): SlashOutcome => {
         if (result === undefined) {
           return MESSAGE(
             "没有可压缩的早期对话：至少需要超过 2 轮且能成功摘要；再聊几轮后重试 /compact。",

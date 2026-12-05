@@ -113,6 +113,7 @@ export interface AppProps {
     | ((
         line: string,
         messages: readonly Message[],
+        signal?: AbortSignal,
       ) => SlashOutcome | Promise<SlashOutcome> | undefined)
     | undefined;
   /**
@@ -141,7 +142,7 @@ export interface AppProps {
   readonly streamThrottleMs?: number;
 }
 
-type Phase = "idle" | "streaming" | "tool_running";
+type Phase = "idle" | "streaming" | "tool_running" | "compacting";
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -260,6 +261,10 @@ export function App({
   const fenceOpenRef = useRef(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  // V4-1-3：异步 slash 命令（/compact）自己的取消句柄；不能复用 abortRef，那一轮可能不存在。
+  const commandAbortRef = useRef<AbortController | null>(null);
+  // V4-1-3：历史版本号。异步命令返回时若历史已被改动，结果必须丢弃（否则整体覆盖会丢消息）。
+  const historyVersionRef = useRef(0);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputBoxRef = useRef<DOMElement | null>(null);
 
@@ -302,6 +307,8 @@ export function App({
   const commitMessages = useCallback((next: Message[]) => {
     messagesRef.current = next;
     setMessages(next);
+    // 每次覆盖历史都递增版本；异步命令据此判断自己的快照是否已过期。
+    historyVersionRef.current += 1;
   }, []);
 
   /** V2-3-3：执行器返回的结果统一写进历史区；clear 还要清空本地上下文与排队。 */
@@ -515,13 +522,39 @@ export function App({
       }
       if (route.kind === "slash") {
         // V3-2-6：/compact 需要压缩历史，结果可能是 Promise；其余命令同步返回。
-        const outcome = slash?.(route.line, [...messagesRef.current]);
+        // V4-1-3：异步命令执行期间进入 compacting 相，拦住新的提交（slash 会被 routeSubmit 拒绝，
+        // 普通消息进入排队），并记录历史版本，返回时再核对一次，避免覆盖期间产生的新历史。
+        const versionAtStart = historyVersionRef.current;
+        const controller = new AbortController();
+        const outcome = slash?.(route.line, [...messagesRef.current], controller.signal);
         if (outcome !== undefined) {
           if (isPromiseLike(outcome)) {
+            commandAbortRef.current = controller;
+            setPhase("compacting");
             void outcome
-              .then(applySlashOutcome)
+              .then((resolved) => {
+                if (historyVersionRef.current !== versionAtStart) {
+                  appendEntry(
+                    "error",
+                    "压缩期间历史已变化，已丢弃本次结果；请重新执行 /compact。",
+                  );
+                  return;
+                }
+                applySlashOutcome(resolved);
+              })
               .catch((error: unknown) => {
-                appendEntry("error", `命令执行失败：${error instanceof Error ? error.message : String(error)}`);
+                if (controller.signal.aborted) {
+                  appendEntry("info", "已取消；历史未改变。");
+                  return;
+                }
+                appendEntry(
+                  "error",
+                  `命令执行失败：${error instanceof Error ? error.message : String(error)}`,
+                );
+              })
+              .finally(() => {
+                commandAbortRef.current = null;
+                setPhase("idle");
               });
             return;
           }
@@ -648,6 +681,8 @@ export function App({
 
     if (key.ctrl && typed === "c") {
       if (busy) {
+        // V4-1-3：/compact 等待摘要时没有 turn 的 controller，要取消命令自己的句柄。
+        commandAbortRef.current?.abort();
         abortRef.current?.abort();
       } else {
         exit();
@@ -668,6 +703,8 @@ export function App({
 
     if (key.escape) {
       if (busy) {
+        // V4-1-3：压缩/命令执行中 Esc 取消的是命令，不是（可能不存在的）turn。
+        commandAbortRef.current?.abort();
         abortRef.current?.abort();
         return;
       }
@@ -740,6 +777,11 @@ export function App({
     // V3-2-4：压缩优先于重试/MCP 提示（压缩期间不会重试，但保证一行只显示一件事）。
     if (compressVisible) {
       return COMPRESS_STATUS_TEXT;
+    }
+
+    // V4-1-3：异步命令（/compact）等待结果期间占住 busy，避免继续提交造成历史覆盖。
+    if (phase === "compacting") {
+      return "正在执行命令… Esc 取消";
     }
 
     if (phase === "tool_running") {
@@ -834,9 +876,11 @@ export function App({
           placeholder={
             pendingApproval !== null
               ? "审批中：按键交给上方提示（y/a/n/Esc）"
-              : busy
-                ? "生成中，可先输入下一条（Enter 排队，Shift+Enter 换行）"
-                : "输入问题（Enter 发送，Shift+Enter 换行；/help 查看命令）"
+              : phase === "compacting"
+                ? "正在执行 /compact…（Esc 取消；新消息会排队）"
+                : busy
+                  ? "生成中，可先输入下一条（Enter 排队，Shift+Enter 换行）"
+                  : "输入问题（Enter 发送，Shift+Enter 换行；/help 查看命令）"
           }
           promptColor={busy || pendingApproval !== null ? theme.quote : theme.accent}
           plain={theme.mode === "plain"}

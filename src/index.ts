@@ -830,8 +830,10 @@ export async function main(
      */
     const compactMessages = async (
       messages: readonly Message[],
+      signal?: AbortSignal,
     ): Promise<CompactRunResult | undefined> => {
-      const result = await compress([...messages], 1, undefined);
+      // V4-1-3：把 Esc 的中断信号交给压缩器，避免等待 15s 摘要期间无法取消。
+      const result = await compress([...messages], 1, signal);
       if (result.strategy !== "summary" || result.summary === undefined) {
         return undefined;
       }
@@ -872,9 +874,10 @@ export async function main(
     const handleSlash = (
       line: string,
       messages: readonly Message[] = [],
+      signal?: AbortSignal,
     ): SlashOutcome | Promise<SlashOutcome> | undefined => {
       const parsed = parseSlash(line);
-      return parsed === undefined ? undefined : executeSlash(parsed, slashContext, messages);
+      return parsed === undefined ? undefined : executeSlash(parsed, slashContext, messages, signal);
     };
     const launchTui = deps.startTui ?? startTui;
     try {

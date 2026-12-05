@@ -47,6 +47,7 @@ export interface StartTuiOptions {
     | ((
         line: string,
         messages: readonly Message[],
+        signal?: AbortSignal,
       ) => SlashOutcome | Promise<SlashOutcome> | undefined)
     | undefined;
   /** V2-4-4：MCP 运行时状态行（未配置/已关闭时为 undefined）。 */

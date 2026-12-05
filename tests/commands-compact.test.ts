@@ -87,6 +87,54 @@ describe("/compact（V3-2-6）", () => {
     }
   });
 
+  it("把 AbortSignal 传给压缩器（V4-1-3：Esc 才能取消等待中的摘要）", async () => {
+    let received: AbortSignal | undefined;
+    const context = makeContext({
+      compact: (_messages, signal) => {
+        received = signal;
+        return Promise.resolve(undefined);
+      },
+    });
+    const controller = new AbortController();
+    await executeSlash(
+      { kind: "compact", args: [] },
+      context,
+      [{ role: "user", content: "hi" }],
+      controller.signal,
+    );
+    assert.equal(received, controller.signal);
+  });
+
+  it("压缩被取消时 Promise 以 AbortError 拒绝，交给 UI 提示「已取消」", async () => {
+    const context = makeContext({
+      compact: (_messages, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              const error = new Error("已取消");
+              error.name = "AbortError";
+              reject(error);
+            },
+            { once: true },
+          );
+        }),
+    });
+    const controller = new AbortController();
+    const pending = executeSlash(
+      { kind: "compact", args: [] },
+      context,
+      [{ role: "user", content: "hi" }],
+      controller.signal,
+    );
+    controller.abort();
+    assert.ok(pending instanceof Promise, "/compact 应返回 Promise");
+    await assert.rejects(
+      pending,
+      (error: unknown) => error instanceof Error && error.name === "AbortError",
+    );
+  });
+
   it("成功时返回 compact 结果：替换历史 + 说清释放了多少 token", async () => {
     const messages: readonly Message[] = [
       { role: "user", content: "旧问题" },

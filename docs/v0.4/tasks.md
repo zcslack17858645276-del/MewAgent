@@ -29,6 +29,11 @@
 > - `node --import tsx --test tests/custom-commands.test.ts tests/ui-commands.test.ts` → 63/63；`npm test` → **685（684 pass + 1 skip + 0 fail）**；`npm run build` → exit 0。
 > - dist 冒烟 `spikes/.out/v4-1-2-smoke.mjs`（真实 `dist/commands/custom.js` + 临时 `~/.mewcode/commands/review.md`）→ `enabled: true`、`names: ["review"]`、`expanded: "审查 src/a.ts 的改动，重点看边界条件。"`。
 > - 证据：`spikes/.out/v4-1-2-{typecheck,typecheck-exit,tests,smoke}.txt`。
+>
+> **V4-1-2 补充：`/compact` 异步竞态修复（会话 90 复盘，用户 review 提出）**
+> - 问题：`/compact` 等待摘要期间 `phase` 仍是 `idle`，期间新消息 / `/clear` / 再按 `/compact` 都会导致结果 `commitMessages` 整体覆盖历史（会话文件也被整份重写），造成丢消息或跨会话污染。
+> - 修复：`App.tsx` 增 `compacting` 相（`routeSubmit` 对 slash 返回忙碌拒绝、普通消息排队）+ `historyVersionRef` 返回时核对快照版本、不一致就丢弃并提示；新增 `commandAbortRef`，`Esc`/`Ctrl+C` 可取消等待中的摘要（`SlashContext.compact` 增可选 `signal`，`index.ts` 透传给压缩器）。
+> - 测试：`tests/commands-compact.test.ts` 增 2 例（signal 透传、abort 以 `AbortError` 拒绝）；`npm test` → **687（686 pass + 1 skip + 0 fail）**；typecheck 0；build 0；证据 `spikes/.out/v4-1-2-fix/{typecheck,test}.txt`。
 
 ## V4-2 · Skill（1–1.5 天）
 

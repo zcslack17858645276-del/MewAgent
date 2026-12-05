@@ -1113,6 +1113,16 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留/坑**：①B 级手工项（真 TUI 里 `/review` 走一轮、`/help` 显示自定义命令）待阶段验收；②项目级命令默认关闭，B 级验证时需显式 `MEWCODE_PROJECT_COMMANDS=1`；③PowerShell 5.1 `Set-Content -Encoding UTF8` 会给文件加 BOM，改仓库文件后必须用 `UTF8Encoding($false)` 去掉。
 - **下次第一步**：V4-2-1（Skill 加载器）——先读 `docs/v0.4/tasks.md` V4-2-1 行与 `docs/v0.4/testing.md` §3 的 V4-2-1 小节。
 
+### 2026-12-05 · 会话 91（V4-1-2 补充：`/compact` 异步竞态修复）
+
+- **背景**：用户在真 TUI 里用 `/review` 后 review 出一批问题，其中一条判为**必须修**：`/compact` 返回 Promise 期间 `phase` 仍是 `idle`，`busy` 为假，于是压缩等待摘要时仍可提交消息、再按 `/compact`、按 `/clear`；结果回来时 `commitMessages([...outcome.messages])` + `persistMessages` 整体覆盖，导致丢消息、旧历史写进新会话（跨会话污染）、两次摘要并发覆盖。
+- **修复**：①`App.tsx` 的 `Phase` 增 `"compacting"`，异步 slash 开始时置该相并在 `finally` 回 `idle`——期间 `routeSubmit` 对 slash 返回忙碌拒绝、普通消息进入排队；状态行显示「正在执行命令… Esc 取消」，输入框占位符同步；②新增 `historyVersionRef`，`commitMessages` 每次覆盖递增，异步结果返回时比对启动时的版本，不一致就丢弃并提示「压缩期间历史已变化…」，即使将来有别的路径改了历史也不会盲覆盖；③新增 `commandAbortRef`，`Esc`/`Ctrl+C` 在 `compacting` 相取消命令（`SlashContext.compact` 增可选 `signal`，`index.ts` 的 `compactMessages` 透传给压缩器），取消后提示「已取消；历史未改变。」。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/commands-compact.test.ts` 19/19（新增 signal 透传与 AbortError 拒绝 2 例）；`npm test` **687（686 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v4-1-2-fix/{typecheck,test}.txt`。
+- **文档**：`docs/v0.4/tasks.md` V4-1-2 证据块补「异步竞态修复」小节；`docs/v0.4/testing.md` V4-1-2 表补两条 B 级（压缩中提交被挡住/排队、Esc 取消后历史不变）。
+- **状态**：本修复合入本地 main；测试基线 687；下一 task 仍是 V4-2-1。
+- **教训**：凡是"返回 Promise 的 UI 动作"，必须在发起时占住 busy 并在返回时校验快照版本；只做 `then` 回调没有互斥，用户手速比网络快。
+
+
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |
