@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveUserConfigDir } from "../config.js";
 
@@ -79,9 +79,10 @@ export function loadCustomCommands(options: LoadCustomCommandsOptions): CustomCo
   });
 
   const projectEnabled = isProjectCommandsEnabled(env);
+  const projectDir = path.join(options.workspace, ".mewcode", COMMAND_DIR_NAME);
   const projectCommands = projectEnabled
     ? readCommandDir({
-        dir: path.join(options.workspace, ".mewcode", COMMAND_DIR_NAME),
+        dir: projectDir,
         source: "project",
         readFile,
         listDir,
@@ -99,7 +100,9 @@ export function loadCustomCommands(options: LoadCustomCommandsOptions): CustomCo
   }
 
   const commands = [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const notice = formatProblems(problems, projectEnabled, commands.length);
+  // 只有项目级目录真实存在时才提示开关，否则每次启动都会多一行与用户无关的说明。
+  const projectDirPresent = !projectEnabled && existsSync(projectDir);
+  const notice = formatProblems(problems, projectDirPresent, commands.length);
   return notice === undefined ? { enabled: true, commands } : { enabled: true, commands, notice };
 }
 
@@ -252,10 +255,14 @@ export function expandCommandTemplate(body: string, args: readonly string[]): st
   return expanded;
 }
 
-function formatProblems(problems: readonly string[], projectEnabled: boolean, count: number): string | undefined {
+function formatProblems(
+  problems: readonly string[],
+  projectDirPresent: boolean,
+  count: number,
+): string | undefined {
   const parts: string[] = [];
-  if (!projectEnabled) {
-    parts.push("项目级未启用（MEWCODE_PROJECT_COMMANDS=1 可开启）");
+  if (projectDirPresent) {
+    parts.push("项目级 commands/ 存在但未启用（MEWCODE_PROJECT_COMMANDS=1 可开启）");
   }
   if (problems.length > 0) {
     const shown = problems.slice(0, MAX_NOTICE_ITEMS).join("；");

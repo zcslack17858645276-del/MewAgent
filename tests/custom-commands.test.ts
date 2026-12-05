@@ -72,7 +72,7 @@ test("项目级默认不加载；MEWCODE_PROJECT_COMMANDS=1 才加载", () => {
 
   const disabled = loadCustomCommands({ workspace: sandbox.workspace, env: sandbox.env, userConfigDir: sandbox.home });
   assert.deepEqual(disabled.commands.map((command) => command.name), ["review"]);
-  assert.match(disabled.notice ?? "", /项目级未启用/);
+  assert.match(disabled.notice ?? "", /项目级 commands\/ 存在但未启用/);
 
   const enabledEnv = { MEWCODE_PROJECT_COMMANDS: "1" };
   const enabled = loadCustomCommands({ workspace: sandbox.workspace, env: enabledEnv, userConfigDir: sandbox.home });
@@ -201,8 +201,8 @@ test("目录不存在时不报错也不产生 notice", () => {
   const sandbox = makeSandbox();
   const result = loadCustomCommands({ workspace: sandbox.workspace, env: sandbox.env, userConfigDir: sandbox.home });
   assert.deepEqual(result.commands, []);
-  // 项目级默认关的说明仍会给出，这是有意为之（提示开关存在）。
-  assert.match(result.notice ?? "", /项目级未启用/);
+  // 项目级目录不存在时不再提示开关，避免每次启动多一行无关说明。
+  assert.equal(result.notice, undefined);
 });
 
 test("项目级同名命令覆盖用户级并提示", () => {
