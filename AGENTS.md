@@ -7,8 +7,8 @@
 
 1. `STATUS.md` —— **当前状态单一入口**（版本、阶段、下一步、阻塞，≤100 行）。
 2. `HANDOFF.md` —— 已定决策、Git 流程、S0–S4 红线、历史会话交接。
-3. `docs/v0.3/tasks.md` —— **当前唯一任务看板**（v0.2 及更早看板为历史）；一次只做一个 task，状态 `todo → doing → done`。
-4. `docs/v0.3/testing.md` —— 当前 task 的 A/B 级测试步骤与证据要求。
+3. `docs/v0.4/tasks.md` —— **当前唯一任务看板**（v0.3 及更早看板为历史）；一次只做一个 task，状态 `todo → doing → done`。
+4. `docs/v0.4/testing.md` —— 当前 task 的 A/B 级测试步骤与证据要求。
 5. `MewCode-TS实施方案.md` —— 施工图纸（§3 架构与契约、§4 阶段任务、§5 工作流、§6 关键模块细节）。
 
 ## 1. 技术栈

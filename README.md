@@ -628,7 +628,7 @@ npm run build         # 输出 dist/
 
 - 测试覆盖：SSE 解析、OpenAI 客户端（含重试与 usage）、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话 v3 迁移与多会话、摘要压缩与超时配置、Slash 解析/执行/候选补全（八条命令）、MCP 配置/客户端/远程传输/适配器/权限集成、diff 生成与解析、Markdown 渲染与工具输出折叠、TUI 组件辅助函数等。
 - CI：`.github/workflows/ci.yml`，Ubuntu + Node 22，执行 `npm ci` → `npm run typecheck` → `npm test`；每次 push 全绿。
-- 分级验收见 `docs/v0.3/testing.md`（A 级自动化 / B 级手工）；发布门禁见 `docs/v0.3/checklist.md`；阶段验收记录在 `docs/v0.3/acceptance/`。
+- 分级验收见 `docs/v0.4/testing.md`（当前版本；v0.3 历史步骤见 `docs/v0.3/testing.md`）；发布门禁见 `docs/v0.4/checklist.md`；阶段验收记录在 `docs/v0.4/acceptance/`（随阶段创建）与 `docs/v0.3/acceptance/`。
 
 ## 维护者发布（Trusted Publishing）
 
@@ -691,23 +691,31 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 - MCP 远程传输（SSE / Streamable HTTP、`${ENV}` 展开、headers 脱敏、失败隔离）；
 - 发布自动化（Trusted Publishing + provenance）、`STATUS.md`、分支清理清单。
 
-下一步（v0.4 待定，见 [STATUS.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/STATUS.md)）：发布 0.3.0 后的真实使用反馈收集；候选方向（SubAgent、Skill/Hook、OpenTUI）尚未拍板。
+下一步（v0.4 已规划，见 [docs/v0.4/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/plan.md)）：补齐个人版计划的 P2 五项扩展点——**自定义命令**（`~/.mewcode/commands/*.md`）、**Skill**（会话级技能包）、**Hook**（工具/会话事件钩子）、**SubAgent**（独立上下文子 loop）、**Plan 模式**（只读规划模式）。规划期间不改 `src/types.ts`、不加依赖；项目级扩展默认关闭。
 
-不做：多模型路由、SubAgent、Skill/Hook、Agent Teams、桌面 GUI、自定义命令加载、把 MewAgent 作为 MCP server 供他人接入。
+不做（v0.4 仍不做）：多模型路由、Agent Teams、Git Worktree 隔离、桌面 GUI / OpenTUI、图片多模态、Skill/Hook 市场与安装器、把 MewAgent 作为 MCP server 供他人接入。
 
 ## 文档索引
 
 | 文档 | 内容 |
 | --- | --- |
 | [STATUS.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/STATUS.md) | **当前状态单一入口**：版本、阶段、下一步、阻塞（≤100 行） |
-| [docs/v0.2/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/README.md) | v0.2 文档入口：范围、28 个 task（含 1 个计划外）、测试手册、执行规范、发布清单 |
+| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | **当前版本（v0.4 规划完成）**文档入口：P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
+| [docs/v0.4/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/plan.md) | v0.4 方案：范围与验收、D1–D10 决策、架构影响、与个人版计划 §4.1 的 P2 对照、风险 |
+| [docs/v0.4/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/tasks.md) | v0.4 任务看板（唯一状态来源） |
+| [docs/v0.4/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/testing.md) | v0.4 分级验收：16 个 task 的 A/B 步骤、阶段回归表、临时目录夹具约定 |
+| [docs/v0.4/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/playbook.md) | v0.4 执行规则：单模型单会话、分支、DoD、停止条件、扩展点特有失败模式 |
+| [docs/v0.4/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/checklist.md) | v0.4.0 发布前 44 项验收门 |
+| [docs/adr/0002-subagent-contract.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/adr/0002-subagent-contract.md) | ADR-0002：SubAgent 的契约、成本与权限边界 |
+| [docs/adr/0003-extension-trust.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/adr/0003-extension-trust.md) | ADR-0003：命令 / Skill / Hook 的信任模型与目录约定 |
+| [docs/v0.2/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/README.md) | v0.2 历史文档入口：范围、28 个 task（含 1 个计划外）、测试手册、执行规范、发布清单 |
 | [docs/v0.2/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/plan.md) | v0.2 方案：五件事、D1–D10 决策、契约变更、风险 |
 | [docs/v0.2/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/tasks.md) | v0.2 任务看板（唯一状态来源） |
 | [docs/v0.2/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/testing.md) | v0.2 分级验收步骤与阶段回归 |
 | [docs/v0.2/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/playbook.md) | 单模型执行规则：开工/分支/提交/DoD/停止条件 |
 | [docs/v0.2/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.2/checklist.md) | v0.2.0 发布前 37 项验收门 |
 | [docs/v0.2/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.2/acceptance) | 阶段验收记录（v0.2-s1 ~ v0.2-s4） |
-| [docs/v0.3/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/README.md) | v0.3 文档入口：九件事范围、18 个 task、5 个阶段 tag、开工前提 |
+| [docs/v0.3/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/README.md) | v0.3 历史文档入口：九件事范围、18 个 task、5 个阶段 tag、开工前提 |
 | [docs/v0.3/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/plan.md) | v0.3 方案：范围与验收、D1–D14 决策、契约变更（token/会话 v3/MCP 远程）、与个人版计划 §4.1 的完整对照、风险 |
 | [docs/v0.3/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/tasks.md) | v0.3 任务看板（唯一状态来源，V3-0-1 起） |
 | [docs/v0.3/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/testing.md) | v0.3 分级验收：18 个 task 的 A/B 步骤、阶段回归、MCP 假 server 夹具约定 |

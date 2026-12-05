@@ -1,0 +1,68 @@
+# MewAgent v0.4 任务看板
+
+> **唯一状态来源**：本文件。状态只允许 `todo` / `doing` / `blocked` / `done`，一次只有一个 task 处于 `doing`。
+> 估时口径：一个"会话"≈ 半个工作日。0.5 天的小 task 允许与同阶段相邻 task 合并到一个会话，但状态与证据仍按 task 分开记。
+> 依赖列写 task ID；`—` 表示可立即开工。开工时把对应行置 `doing` 并在 `HANDOFF.md` §7 记一行；完成时贴证据（命令/退出码/关键输出）到本文件对应 task 的证据块。
+> 回归基线：v0.3 的 665 例必须继续全绿；`src/types.ts` 必须与 v0.3.0 逐字节一致。
+
+## V4-0 · 文档与信任边界（1–1.5 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-0-1 | v0.4 规划文档与 ADR | `docs/v0.4/{README,plan,tasks,testing,playbook,checklist}.md`；`docs/adr/0002-subagent-contract.md`、`docs/adr/0003-extension-trust.md`；STATUS / 根 README / AGENTS / HANDOFF 索引 | 六件套齐全、相互链接可达；两份 ADR 有状态/背景/决策/后果；`STATUS.md` ≤100 行且指向 v0.4；根 README 文档索引能进 v0.4；`git status` 只有文档改动 | 1 天 | — | done |
+
+## V4-1 · 自定义命令加载（1–1.5 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-1-1 | 命令加载器 | 新增 `src/commands/custom.ts`；`tests/custom-commands.test.ts` | 用户级默认加载、项目级需 `MEWCODE_PROJECT_COMMANDS=1`、`MEWCODE_COMMANDS=0` 全关；非法名/超 8KB/坏 frontmatter/读失败跳过并汇总 notice；文件名→命令名；frontmatter 只认 `description` | 1 天 | V4-0-1 | todo |
+| V4-1-2 | 模板展开与 slash 集成 | 改 `src/ui/commands.ts`（`prompt` 结果、help、候选）、`src/ui/App.tsx`（路由）、`src/index.ts`（查表接线）；`tests/ui-commands.test.ts` 增例 | `$ARGUMENTS`/`$1..$9`/无占位符追加三种展开正确且只展开一次；内置优先、同名跳过提示；`/help` 列出自定义命令；补全候选包含自定义名；未知名提示带排查建议 | 1 天 | V4-1-1 | todo |
+
+## V4-2 · Skill（1–1.5 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-2-1 | Skill 加载器 | 新增 `src/context/skills.ts`；`tests/skills.test.ts` | 扫描用户级/项目级目录；frontmatter `name`/`description` 缺省回退目录名；正文 ≤8KB 超限截断并提示一次；`MEWCODE_SKILLS=0` 全关；项目级需 `MEWCODE_PROJECT_SKILLS=1` | 1 天 | V4-1-2 | todo |
+| V4-2-2 | `/skill` 与会话级注入 | 改 `src/ui/commands.ts`（`/skill` 三条用法）、`src/agent/prompt.ts`（「## 当前技能」）、`src/index.ts`（激活状态与每轮重读）、`src/ui/App.tsx`（状态行）、`src/ui/skill-status.ts`；`tests/commands-skill.test.ts` | `/skill` 列表、`/skill <name>` 激活、`/skill off` 关闭、未知技能给可操作错误；激活后每轮 prompt 含技能段且顺序为记忆→技能；`/clear` 清空激活；状态行显示技能名 | 1 天 | V4-2-1 | todo |
+| V4-2-3 | 阶段验收与 tag `v0.4-s1` | `docs/v0.4/acceptance/v0.4-s1.md`；tag `v0.4-s1` | testing §4「v0.4-s1」回归表全绿；命令与技能 B 级手工项（真文件、`/help`、状态行）有记录；全量测试 ≥665 且无回归；tag 指向验收提交 | 0.5 天 | V4-1-2, V4-2-2 | todo |
+
+## V4-3 · Hook（2 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-3-1 | 配置与执行器 | 新增 `src/hooks/config.ts`、`src/hooks/runner.ts`；`tests/hooks.test.ts` | 配置校验（坏 JSON/未知 event/缺 command/非法 timeoutMs）给出可读错误；spawn `shell:true`；stdin JSON 含 event/tool/result；stdout/stderr 各截 2KB；默认 5s 超时 kill；`before_tool` 退出码 2 拦截并把原因回填；其它失败只告警 | 1.5 天 | V4-2-3 | todo |
+| V4-3-2 | 工具钩子接线 | 新增 `src/tools/hooked-registry.ts`；改 `src/index.ts`（session 事件、配置加载、notice）；`tests/hooks-registry.test.ts` | 未配置时行为与 v0.3 一致；`match` 正则匹配；项目级需 `MEWCODE_PROJECT_HOOKS=1` 且启动告警；`MEWCODE_HOOKS=0` 全关；子代理内部工具不触发钩子 | 1 天 | V4-3-1 | todo |
+| V4-3-3 | 阶段验收与 tag `v0.4-s2` | `docs/v0.4/acceptance/v0.4-s2.md`；tag `v0.4-s2` | testing §4「v0.4-s2」全绿；真实脚本（成功/拦截/超时）手工过；无配置时零开销；全量测试无回归 | 0.5 天 | V4-3-2 | todo |
+
+## V4-4 · SubAgent（2.5–3 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-4-1 | 子代理工具 | 新增 `src/tools/subagent.ts`；`tests/subagent.test.ts` | 假 LLM 两轮（工具→文本）跑通；嵌套 registry 不含 `subagent`（递归防护）；`maxSteps` 1–15 夹取；abort 透传；结果 30KB 截断且带步数/token；`readOnly: true` | 1.5 天 | V4-3-3 | todo |
+| V4-4-2 | 接线、进度与成本 | 改 `src/index.ts`（注册工具、`onUsage` 累加、`onProgress`）、`src/ui/App.tsx`（状态行）、`src/ui/subagent-status.ts`；`tests/subagent-status.test.ts` | 子代理 token 计入 `/cost`；状态行「子代理运行中…」出现与消失；单次 >40k token 提示；计划模式下子代理可用而内部写操作被拒；主 UI 不出现子代理流式文本 | 1 天 | V4-4-1 | todo |
+| V4-4-3 | 阶段验收与 tag `v0.4-s3` | `docs/v0.4/acceptance/v0.4-s3.md`；tag `v0.4-s3` | testing §4「v0.4-s3」全绿；真实一次"读模块给结论"子代理任务（B 级）记录；`/cost` 增量可说明；全量无回归 | 0.5 天 | V4-4-2 | todo |
+
+## V4-5 · Plan 模式（1.5–2 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-5-1 | 控制器、prompt 与命令 | 新增 `src/agent/plan-mode.ts`；改 `src/agent/prompt.ts`、`src/ui/commands.ts`（`/plan`）、`src/ui/App.tsx`（状态行）；`tests/plan-mode.test.ts` | `/plan` 切换、`/plan on|off` 生效；生成中被 `BUSY_SLASH_MESSAGE` 拒绝；prompt 含「## 计划模式」且无计划模式时与 v0.3 一致；状态行后缀正确 | 1 天 | V4-4-3 | todo |
+| V4-5-2 | 权限闸包装 | 改 `src/index.ts`（`gate` 包装）；`tests/plan-mode-gate.test.ts` | 计划模式下 write/edit/bash 被拒且原因可操作；read/glob/grep/subagent 放行；未知工具仍走原 gate 提示；退出计划模式后恢复；不弹审批 | 1 天 | V4-5-1 | todo |
+| V4-5-3 | 阶段验收与 tag `v0.4-s4` | `docs/v0.4/acceptance/v0.4-s4.md`；tag `v0.4-s4` | testing §4「v0.4-s4」全绿；B 级"让模型改文件被拒"手工记录；状态行与 prompt 目测；全量无回归 | 0.5 天 | V4-5-2 | todo |
+
+## V4-6 · 验收与发布（1.5–2 天）
+
+| ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| V4-6-1 | v0.4.0 发布 | `docs/v0.4/acceptance/v0.4.0-release.md`、`v0.4.0-final.md`；`CHANGELOG.md` 0.4.0；`package.json`/lock 0.4.0；checklist 44 项；tag `v0.4.0` | testing §4「v0.4.0」全回归绿；`src/types.ts` 与 `v0.3.0` 逐字节一致；依赖数量不变；checklist 全勾（B 级 ⏳ 单列）；tag 指向验收提交；发布后 `npm view` 与干净目录 `npx` 通过（B 级） | 1.5 天 | V4-5-3 | todo |
+
+> **计划外任务**：暂无。出现时记在本节末尾，不直接开工。
+
+## 证据
+
+> **V4-0-1 证据（会话 89，2026-12-05）**
+> - **文档**：`docs/v0.4/` 六件套（README 70 行 / plan 328 / tasks 59 / testing 233 / playbook 97 / checklist 102）+ `docs/adr/0002-subagent-contract.md`（78 行）、`docs/adr/0003-extension-trust.md`（85 行）。
+> - **链接**：8 份文档内相对 `.md` 链接逐条解析 → `bad_links=0`。
+> - **索引**：`STATUS.md` 63 行（≤100）改为 v0.4 规划完成口径；根 `README.md` 的 Roadmap / 不做清单 / 文档索引新增 v0.4 与两份 ADR；`AGENTS.md` §0 与 `CLAUDE.md` 的看板/测试指针改指 `docs/v0.4/`；`HANDOFF.md` §1 状态行、§4 新增「v0.4 范围」决策行、§6 看板、§7 会话 89、§8 索引。
+> - **范围校验**：`git status --short` 仅 `AGENTS.md`、`CLAUDE.md`、`HANDOFF.md`、`README.md`、`STATUS.md`、`docs/adr/0002*`、`docs/adr/0003*`、`docs/v0.4/`；未改 `src/`、`tests/`、`package.json`，未动 tag，未加依赖。
+> - **回归**：`node ./node_modules/typescript/bin/tsc --noEmit` exit 0；`npm test` **665（664 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v4-0-1/{typecheck,full,build}.txt`。
