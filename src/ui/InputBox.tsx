@@ -16,7 +16,7 @@ import {
   getSlashSuggestions,
   isExactSlashSuggestion,
 } from "./commands.js";
-import type { SlashSuggestion } from "./commands.js";
+import type { CustomCommandInfo, SlashSuggestion } from "./commands.js";
 import {
   CONTINUATION,
   PROMPT,
@@ -44,6 +44,8 @@ export interface InputBoxProps {
   readonly promptColor?: string | undefined;
   /** V3-2-7：纯文本模式（`MEWCODE_THEME=plain`）下不输出任何 ANSI 样式。 */
   readonly plain?: boolean | undefined;
+  /** V4-1-2：自定义命令（补全候选用）；缺省时只有内置命令。 */
+  readonly customCommands?: readonly CustomCommandInfo[] | undefined;
 }
 
 /** 非 bracketed-paste 路径下的多字符输入（终端模拟器粘贴/输入法整段上屏）。 */
@@ -95,6 +97,7 @@ export function InputBox({
   active = true,
   promptColor = "cyan",
   plain = false,
+  customCommands,
 }: InputBoxProps): ReactElement {
   const applyEdit = useCallback(
     (edit: EditResult) => {
@@ -134,7 +137,7 @@ export function InputBox({
   }, [value]);
 
   const suggestions =
-    active && !suggestionsDismissed ? getSlashSuggestions(value) : [];
+    active && !suggestionsDismissed ? getSlashSuggestions(value, customCommands ?? []) : [];
   const activeSuggestionIndex =
     suggestions.length === 0
       ? 0

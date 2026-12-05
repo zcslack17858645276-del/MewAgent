@@ -9,7 +9,7 @@ import type { AppConfig } from "../config.js";
 import { App } from "./App.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./App.js";
 import type { ApprovalController } from "./approval.js";
-import type { SlashOutcome } from "./commands.js";
+import type { CustomCommandInfo, SlashOutcome } from "./commands.js";
 import type { CompressStatusController } from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
 import type { Theme } from "./theme.js";
@@ -59,6 +59,10 @@ export interface StartTuiOptions {
   readonly compressNotice?: string | undefined;
   /** V3-2-5：memory.md 截断/读取失败时的一次性启动提示。 */
   readonly memoryNotice?: string | undefined;
+  /** V4-1-1：自定义命令加载摘要（启动时一次性提示）。 */
+  readonly commandsNotice?: string | undefined;
+  /** V4-1-2：自定义命令清单（补全与 /help）。 */
+  readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（入口按 MEWCODE_THEME / NO_COLOR 解析后传入）。 */
   readonly theme?: Theme | undefined;
 }
@@ -98,6 +102,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     compressStatus,
     compressNotice,
     memoryNotice,
+    commandsNotice,
+    customCommands,
     theme,
   } = options;
   const instance = render(
@@ -121,6 +127,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       compressStatus={compressStatus}
       compressNotice={compressNotice}
       memoryNotice={memoryNotice}
+      commandsNotice={commandsNotice}
+      customCommands={customCommands}
       theme={theme}
     />,
     {

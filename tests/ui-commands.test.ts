@@ -593,3 +593,65 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     assert.equal(isExactSlashSuggestion(" /help", help), false);
   });
 });
+
+describe("自定义命令（V4-1-2）", () => {
+  const custom = [{ name: "review", description: "审查改动" }] as const;
+
+  function customContextStub(expanded: string | undefined): SlashContext {
+    const { context } = makeContextStub();
+    return {
+      ...context,
+      customCommands: custom,
+      expandCommand: (name, args) =>
+        name === "review" && expanded !== undefined
+          ? `${expanded}${args.length === 0 ? "" : ` ${args.join(" ")}`}`
+          : undefined,
+    };
+  }
+
+  it("未知命令命中自定义命令时返回 prompt（不写历史区、按普通消息入队）", () => {
+    const outcome = executeSlash(parsedCommand("/review src/index.ts"), customContextStub("请审查"));
+    assert.deepEqual(outcome, {
+      kind: "prompt",
+      text: "请审查 src/index.ts",
+      name: "review",
+    });
+  });
+
+  it("没有命中自定义命令时仍是未知命令提示，并说明自定义命令放哪", () => {
+    const outcome = executeSlash(parsedCommand("/missing"), customContextStub("不会命中"));
+    assert.equal(outcome.kind, "message");
+    if (outcome.kind !== "message") {
+      return;
+    }
+    assert.ok(outcome.text.includes("未知命令：/missing"));
+    assert.ok(outcome.text.includes(".mewcode/commands/"));
+  });
+
+  it("/help 追加自定义命令清单；没有自定义命令时输出与 v0.3 一致", () => {
+    const withCustom = executeSlash(parsedCommand("/help"), customContextStub("x"));
+    assert.equal(withCustom.kind, "message");
+    if (withCustom.kind === "message") {
+      assert.ok(withCustom.text.includes("自定义命令（~/.mewcode/commands/）："));
+      assert.ok(withCustom.text.includes("/review  审查改动"));
+    }
+
+    const withoutCustom = executeSlash(parsedCommand("/help"), makeContextStub().context);
+    assert.equal(withoutCustom.kind, "message");
+    if (withoutCustom.kind === "message") {
+      assert.ok(!withoutCustom.text.includes("自定义命令"));
+    }
+  });
+
+  it("补全候选把自定义命令排在内置之后，并按前缀过滤", () => {
+    assert.deepEqual(
+      getSlashSuggestions("/r", custom).map((suggestion) => suggestion.name),
+      ["review"],
+    );
+    assert.deepEqual(
+      getSlashSuggestions("/re", custom).map((suggestion) => suggestion.usage),
+      ["/review"],
+    );
+    assert.deepEqual(getSlashSuggestions("/rev "), []);
+  });
+});

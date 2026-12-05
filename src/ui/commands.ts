@@ -171,6 +171,16 @@ export interface SlashContext {
   readonly compact?: ((messages: readonly Message[]) => Promise<CompactRunResult | undefined>) | undefined;
   /** `/mcp`：当前 MCP 运行时状态（V3-3-3）；未接线时命令给出提示而不是崩。 */
   readonly mcp?: (() => McpSnapshot) | undefined;
+  /** V4-1-2：把自定义命令展开成 prompt；未命中返回 undefined（走未知命令提示）。 */
+  readonly expandCommand?: ((name: string, args: readonly string[]) => string | undefined) | undefined;
+  /** V4-1-2：自定义命令清单（`/help` 与补全候选使用），按名字升序。 */
+  readonly customCommands?: readonly CustomCommandInfo[] | undefined;
+}
+
+/** 自定义命令的展示信息（commands.ts 不依赖加载器的其余字段）。 */
+export interface CustomCommandInfo {
+  readonly name: string;
+  readonly description: string;
 }
 
 /**
@@ -193,13 +203,26 @@ export interface CompactRunResult {
  * - `message`：直接写进历史区（help / 当前模型 / 切换结果 / 用法提示 / 未知命令）。
  * - `clear`：清空上下文并把 header 切到新会话（session 用于更新 header 与提示）。
  * - `compact`：用 `messages` 替换当前历史（V3-2-6，手动压缩）。
+ * - `prompt`：自定义命令展开结果（V4-1-2），按普通用户消息入队，**不再按命令解析**。
  */
 export type SlashOutcome =
   | { readonly kind: "message"; readonly text: string }
   | { readonly kind: "clear"; readonly text: string; readonly session: SlashSessionSummary }
-  | { readonly kind: "compact"; readonly text: string; readonly messages: readonly Message[] };
+  | { readonly kind: "compact"; readonly text: string; readonly messages: readonly Message[] }
+  | { readonly kind: "prompt"; readonly text: string; readonly name: string };
 
 const MESSAGE = (text: string): SlashOutcome => ({ kind: "message", text });
+
+/** `/help` 末尾追加自定义命令清单；没有自定义命令时不追加（保持 v0.3 输出不变）。 */
+function formatCustomHelp(commands: readonly CustomCommandInfo[] | undefined): string {
+  if (commands === undefined || commands.length === 0) {
+    return "";
+  }
+  const lines = commands.map((command) =>
+    command.description === "" ? `  /${command.name}` : `  /${command.name}  ${command.description}`,
+  );
+  return `\n\n自定义命令（~/.mewcode/commands/）：\n${lines.join("\n")}`;
+}
 
 /**
  * `/cost` 的数据快照（V3-2-2，纯数据，由 index.ts 从 loop 的 `UsageSummary` 注入）。
@@ -427,7 +450,7 @@ export function executeSlash(
 ): SlashOutcome | Promise<SlashOutcome> {
   switch (command.kind) {
     case "help":
-      return MESSAGE(`${SLASH_HELP_TEXT}\n\n当前模型：${context.currentModel}`);
+      return MESSAGE(`${SLASH_HELP_TEXT}${formatCustomHelp(context.customCommands)}\n\n当前模型：${context.currentModel}`);
 
     case "clear": {
       const session = context.clearSession();
@@ -519,9 +542,17 @@ export function executeSlash(
     }
 
     case "unknown": {
+      // V4-1-2：内置没命中时查自定义命令；命中即展开成 prompt（只展开一次）。
+      const expand = context.expandCommand;
+      if (expand !== undefined && command.name !== "") {
+        const text = expand(command.name, command.args);
+        if (text !== undefined) {
+          return { kind: "prompt", text, name: command.name };
+        }
+      }
       const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
       return MESSAGE(
-        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory /mcp）。`,
+        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory /mcp）。\n自定义命令：放到 ~/.mewcode/commands/<名字>.md（项目级放 <workspace>/.mewcode/commands/ 并设 MEWCODE_PROJECT_COMMANDS=1）。`,
       );
     }
   }
@@ -596,7 +627,7 @@ export function createSlashContext(
   controller: SlashModelController,
   clearSession: () => SlashSessionSummary,
   cost: () => CostSnapshot,
-  extras: Pick<SlashContext, "memory" | "initMemory" | "compact" | "mcp"> = {},
+  extras: Pick<SlashContext, "memory" | "initMemory" | "compact" | "mcp" | "expandCommand" | "customCommands"> = {},
 ): SlashContext {
   return {
     get currentModel() {
@@ -609,6 +640,8 @@ export function createSlashContext(
     initMemory: extras.initMemory,
     compact: extras.compact,
     mcp: extras.mcp,
+    expandCommand: extras.expandCommand,
+    customCommands: extras.customCommands,
   };
 }
 
@@ -620,7 +653,7 @@ export function createSlashContext(
 
 /** 输入框候选的一条命令：name 用于匹配，usage/description 用于展示。 */
 export interface SlashSuggestion {
-  readonly name: SlashCommandName;
+  readonly name: string;
   readonly usage: string;
   readonly description: string;
 }
@@ -646,7 +679,10 @@ export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
  * - 多行输入（粘贴）不给候选，避免把正文里的 `/` 当成命令；
  * - 前缀大小写不敏感；已经输全命令名时仍返回该项（Enter 直接执行，Tab 可补全）。
  */
-export function getSlashSuggestions(input: string): readonly SlashSuggestion[] {
+export function getSlashSuggestions(
+  input: string,
+  customCommands: readonly CustomCommandInfo[] = [],
+): readonly SlashSuggestion[] {
   if (!input.startsWith("/") || input.includes("\n")) {
     return [];
   }
@@ -657,7 +693,16 @@ export function getSlashSuggestions(input: string): readonly SlashSuggestion[] {
   }
 
   const prefix = token.toLowerCase();
-  return SLASH_SUGGESTIONS.filter((suggestion) => suggestion.name.startsWith(prefix));
+  const builtin = SLASH_SUGGESTIONS.filter((suggestion) => suggestion.name.startsWith(prefix));
+  // 自定义命令排在内置之后，名字由加载器去重（内置优先），这里只做前缀过滤。
+  const custom = customCommands
+    .filter((command) => command.name.startsWith(prefix))
+    .map((command) => ({
+      name: command.name,
+      usage: `/${command.name}`,
+      description: command.description,
+    }));
+  return [...builtin, ...custom];
 }
 
 /**

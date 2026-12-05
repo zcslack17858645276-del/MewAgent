@@ -49,12 +49,14 @@ import { createDefaultRegistry } from "./tools/index.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./ui/App.js";
 import { createApprovalController } from "./ui/approval.js";
 import {
+  SLASH_COMMAND_NAMES,
   createSlashContext,
   createSlashModelController,
   executeSlash,
   parseSlash,
 } from "./ui/commands.js";
 import type { CompactRunResult, CostSnapshot, McpSnapshot, SlashOutcome } from "./ui/commands.js";
+import { expandCommandTemplate, loadCustomCommands } from "./commands/custom.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
 import { startSessionPicker } from "./ui/start-session-picker.js";
@@ -707,6 +709,31 @@ export async function main(
     const tools = createDefaultRegistry(mcp.tools);
     // V3-2-5：启动时读一次记忆，既用于首轮 prompt，也用于把截断/读失败提示带进 TUI。
     const memory = loadMemory(config.workspace, env);
+    // V4-1-1/V4-1-2：启动时加载一次自定义命令；内置同名一律让路（内置优先），冲突进一次性提示。
+    const customCommands = loadCustomCommands({ workspace: config.workspace, env });
+    const builtinCommandNames = new Set<string>(SLASH_COMMAND_NAMES);
+    const usableCommands = customCommands.commands.filter(
+      (command) => !builtinCommandNames.has(command.name),
+    );
+    const shadowedNames = customCommands.commands
+      .filter((command) => builtinCommandNames.has(command.name))
+      .map((command) => `/${command.name}`);
+    const commandsNotice = [
+      customCommands.notice,
+      shadowedNames.length === 0
+        ? undefined
+        : `自定义命令与内置命令重名，已忽略：${shadowedNames.join("、")}`,
+    ]
+      .filter((part): part is string => part !== undefined && part !== "")
+      .join("；");
+    const customCommandInfos = usableCommands.map((command) => ({
+      name: command.name,
+      description: command.description,
+    }));
+    const expandCustomCommand = (name: string, args: readonly string[]): string | undefined => {
+      const command = usableCommands.find((candidate) => candidate.name === name);
+      return command === undefined ? undefined : expandCommandTemplate(command.body, args);
+    };
     const buildTurnSystemPrompt = (): string => {
       // 每轮重读：`/init` 生成或用户编辑 memory.md 后，下一轮立即生效（plan D12）。
       const current = loadMemory(config.workspace, env);
@@ -839,6 +866,8 @@ export async function main(
       initMemory: () => initMemoryFile(config.workspace, env),
       compact: compactMessages,
       mcp: buildMcpSnapshot,
+      expandCommand: expandCustomCommand,
+      customCommands: customCommandInfos,
     });
     const handleSlash = (
       line: string,
@@ -867,6 +896,8 @@ export async function main(
         compressStatus,
         compressNotice: summaryTimeout.notice,
         memoryNotice: memory.notice,
+        commandsNotice,
+        customCommands: customCommandInfos,
         theme,
       });
     } finally {

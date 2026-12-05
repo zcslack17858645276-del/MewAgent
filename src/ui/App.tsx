@@ -42,7 +42,7 @@ import type { RetryStatusController } from "./retry-status.js";
 import { formatRetryStatus } from "./retry-status.js";
 import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
-import type { SlashOutcome } from "./commands.js";
+import type { CustomCommandInfo, SlashOutcome } from "./commands.js";
 import { formatDiffCounts, parseEditDiffOutput, type ParsedDiff } from "./diff-view.js";
 import { HistoryItem, createDiffEntry, createHistoryEntry, createStreamEntry, createToolEntry } from "./HistoryItem.js";
 import type { HistoryEntry, HistoryEntryKind, StreamFence } from "./HistoryItem.js";
@@ -131,6 +131,10 @@ export interface AppProps {
   readonly compressNotice?: string | undefined;
   /** V3-2-5：`memory.md` 被截断或读取失败时的一次性提示。 */
   readonly memoryNotice?: string | undefined;
+  /** V4-1-1：自定义命令加载摘要（跳过项/项目级未启用等）；undefined 表示无需提示。 */
+  readonly commandsNotice?: string | undefined;
+  /** V4-1-2：自定义命令清单（补全候选与 `/help` 展示）。 */
+  readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（由入口按 `MEWCODE_THEME` / `NO_COLOR` 解析）；缺省带色。 */
   readonly theme?: Theme | undefined;
   /** 流式刷新间隔，默认 50ms（方案 §6.9）；测试可调小。 */
@@ -168,6 +172,8 @@ export function App({
   compressStatus,
   compressNotice,
   memoryNotice,
+  commandsNotice,
+  customCommands,
   theme = DEFAULT_THEME,
   streamThrottleMs = 50,
 }: AppProps): ReactElement {
@@ -199,6 +205,10 @@ export function App({
     // V3-2-5：memory.md 截断/读失败提示同一原则：启动时一次。
     if (memoryNotice !== undefined) {
       pushInfo(memoryNotice);
+    }
+    // V4-1-1：自定义命令的加载摘要（跳过项、项目级未启用等）同样只在启动时提示一次。
+    if (commandsNotice !== undefined) {
+      pushInfo(commandsNotice);
     }
     pushInfo(
       "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
@@ -307,6 +317,12 @@ export function App({
       if (outcome.kind === "compact") {
         commitMessages([...outcome.messages]);
         persistMessages?.([...outcome.messages]);
+      }
+      // V4-1-2：自定义命令展开成 prompt 后按普通消息排队；user 条目由 start() 自己写，
+      // 这里不能再写一次，否则同一句话会出现两遍。
+      if (outcome.kind === "prompt") {
+        setQueue((previous) => [...previous, outcome.text]);
+        return;
       }
       appendEntry("info", outcome.text);
     },
@@ -824,6 +840,7 @@ export function App({
           }
           promptColor={busy || pendingApproval !== null ? theme.quote : theme.accent}
           plain={theme.mode === "plain"}
+          customCommands={customCommands}
         />
       </Box>
 

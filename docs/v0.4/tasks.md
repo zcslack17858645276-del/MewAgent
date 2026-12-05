@@ -15,8 +15,20 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V4-1-1 | 命令加载器 | 新增 `src/commands/custom.ts`；`tests/custom-commands.test.ts` | 用户级默认加载、项目级需 `MEWCODE_PROJECT_COMMANDS=1`、`MEWCODE_COMMANDS=0` 全关；非法名/超 8KB/坏 frontmatter/读失败跳过并汇总 notice；文件名→命令名；frontmatter 只认 `description` | 1 天 | V4-0-1 | todo |
-| V4-1-2 | 模板展开与 slash 集成 | 改 `src/ui/commands.ts`（`prompt` 结果、help、候选）、`src/ui/App.tsx`（路由）、`src/index.ts`（查表接线）；`tests/ui-commands.test.ts` 增例 | `$ARGUMENTS`/`$1..$9`/无占位符追加三种展开正确且只展开一次；内置优先、同名跳过提示；`/help` 列出自定义命令；补全候选包含自定义名；未知名提示带排查建议 | 1 天 | V4-1-1 | todo |
+| V4-1-1 | 命令加载器 | 新增 `src/commands/custom.ts`；`tests/custom-commands.test.ts` | 用户级默认加载、项目级需 `MEWCODE_PROJECT_COMMANDS=1`、`MEWCODE_COMMANDS=0` 全关；非法名/超 8KB/坏 frontmatter/读失败跳过并汇总 notice；文件名→命令名；frontmatter 只认 `description` | 1 天 | V4-0-1 | done |
+| V4-1-2 | 模板展开与 slash 集成 | 改 `src/ui/commands.ts`（`prompt` 结果、help、候选）、`src/ui/App.tsx`（路由）、`src/index.ts`（查表接线）；`tests/ui-commands.test.ts` 增例 | `$ARGUMENTS`/`$1..$9`/无占位符追加三种展开正确且只展开一次；内置优先、同名跳过提示；`/help` 列出自定义命令；补全候选包含自定义名；未知名提示带排查建议 | 1 天 | V4-1-1 | done |
+
+> **V4-1-1 证据（会话 90，2026-12-05）**
+> - `node ./node_modules/typescript/bin/tsc --noEmit` → exit 0。
+> - `node --import tsx --test tests/custom-commands.test.ts` → 16/16 pass（默认加载与排序、项目级默认关/开关、`MEWCODE_COMMANDS=0` 不列目录、开关解析矩阵、非法文件名、超 8KB、坏 frontmatter 三类、未知键与引号、单文件读失败、目录读失败、目录不存在、项目级覆盖用户级、`expandCommandTemplate` 三种占位符 + `$&` 不被二次展开 + 有占位符不追加参数）。
+> - `spikes/.out/v4-1-1-tests.txt`。
+
+> **V4-1-2 证据（会话 90，2026-12-05）**
+> - `/review src/a.ts` 命中自定义命令 → 返回 `{ kind: "prompt", text: "审查 src/a.ts 的改动…", name: "review" }`，App 入队、命令本身不进消息历史（`tests/ui-commands.test.ts`「自定义命令（V4-1-2）」4 例）。
+> - 未命中 → 未知命令提示含 `.mewcode/commands/` 排查建议；`/help` 有自定义清单、无自定义时输出与 v0.3 一致；补全候选内置在前、自定义在后并做前缀过滤。
+> - `node --import tsx --test tests/custom-commands.test.ts tests/ui-commands.test.ts` → 63/63；`npm test` → **685（684 pass + 1 skip + 0 fail）**；`npm run build` → exit 0。
+> - dist 冒烟 `spikes/.out/v4-1-2-smoke.mjs`（真实 `dist/commands/custom.js` + 临时 `~/.mewcode/commands/review.md`）→ `enabled: true`、`names: ["review"]`、`expanded: "审查 src/a.ts 的改动，重点看边界条件。"`。
+> - 证据：`spikes/.out/v4-1-2-{typecheck,typecheck-exit,tests,smoke}.txt`。
 
 ## V4-2 · Skill（1–1.5 天）
 
