@@ -33,6 +33,8 @@ import type { AppConfig, UserConfig } from "./config.js";
 import { createCompressor } from "./context/compress.js";
 import type { CompressFn, CompressResult } from "./context/compress.js";
 import { initMemoryFile, loadMemory } from "./context/memory.js";
+import { loadSkills } from "./context/skills.js";
+import type { SkillCatalog } from "./context/skills.js";
 import { resolveSummaryTimeoutEnv } from "./context/summarize.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./context/tokens.js";
 import { describeFailure, describeHttpStatus, describeToolFailure, isNetworkFailure } from "./errors.js";
@@ -55,7 +57,13 @@ import {
   executeSlash,
   parseSlash,
 } from "./ui/commands.js";
-import type { CompactRunResult, CostSnapshot, McpSnapshot, SlashOutcome } from "./ui/commands.js";
+import type {
+  CompactRunResult,
+  CostSnapshot,
+  McpSnapshot,
+  SkillActivateResult,
+  SlashOutcome,
+} from "./ui/commands.js";
 import { expandCommandTemplate, loadCustomCommands } from "./commands/custom.js";
 import { runSetupWizard } from "./ui/start-setup.js";
 import type { SetupOutcome, SetupWizardRequest } from "./ui/start-setup.js";
@@ -64,6 +72,7 @@ import type { SessionPickResult, StartSessionPickerOptions } from "./ui/start-se
 import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
+import { createSkillStatusController } from "./ui/skill-status.js";
 import { createCompressStatusController } from "./ui/compress-status.js";
 import { createTheme, resolveThemeMode } from "./ui/theme.js";
 import { probeConnection } from "./setup/probe.js";
@@ -645,6 +654,8 @@ export async function main(
     const theme = createTheme(resolveThemeMode(env));
     // V3-1：重试提示需要跨客户端重建（/model）保留，因此控制器在 Client 之外创建。
     const retryStatus = createRetryStatusController();
+    // V4-2-2：技能激活状态跨轮保留（/model 重建客户端也不丢），/clear 时清空。
+    const skillStatus = createSkillStatusController();
     const retryMax = readRetryMax(env);
     // V3-2-3：用量口径改为「本会话累计」——恢复会话时从文件里的 usage 续算，新会话从零开始。
     let costTotals: UsageSummary =
@@ -709,6 +720,9 @@ export async function main(
     const tools = createDefaultRegistry(mcp.tools);
     // V3-2-5：启动时读一次记忆，既用于首轮 prompt，也用于把截断/读失败提示带进 TUI。
     const memory = loadMemory(config.workspace, env);
+    // V4-2-2：启动时读一次技能清单（提示用）；激活后的正文每轮重读，便于编辑后下一轮生效。
+    const skills = loadSkills({ workspace: config.workspace, env });
+    let activeSkillName: string | null = null;
     // V4-1-1/V4-1-2：启动时加载一次自定义命令；内置同名一律让路（内置优先），冲突进一次性提示。
     const customCommands = loadCustomCommands({ workspace: config.workspace, env });
     const builtinCommandNames = new Set<string>(SLASH_COMMAND_NAMES);
@@ -737,10 +751,20 @@ export async function main(
     const buildTurnSystemPrompt = (): string => {
       // 每轮重读：`/init` 生成或用户编辑 memory.md 后，下一轮立即生效（plan D12）。
       const current = loadMemory(config.workspace, env);
+      // V4-2-2：技能正文同样每轮重读；技能被删除时静默跳过注入，状态行仍保留激活名。
+      const currentSkill =
+        activeSkillName === null
+          ? undefined
+          : loadSkills({ workspace: config.workspace, env }).skills.find(
+              (skill) => skill.name === activeSkillName,
+            );
       return buildSystemPrompt({
         workspace: config.workspace,
         toolNames: tools.names(),
         ...(current.text === "" ? {} : { memory: current.text }),
+        ...(currentSkill === undefined
+          ? {}
+          : { skill: { name: currentSkill.name, body: currentSkill.body } }),
       });
     };
     // S3-2：交互审批桥——gate 的 ask 挂起，App 渲染 ApprovalPrompt，按键后 respond。
@@ -814,6 +838,9 @@ export async function main(
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
       costTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
+      // V4-2-2：新会话不继承旧会话激活的技能。
+      activeSkillName = null;
+      skillStatus.clear();
       compress = buildCompressor(summaryState, client);
       return { id: sessionId, title: "新会话" };
     };
@@ -863,6 +890,31 @@ export async function main(
         ...(server.headerMasks === undefined ? {} : { headerMasks: server.headerMasks }),
       })),
     });
+    const buildSkillCatalog = (): SkillCatalog => loadSkills({ workspace: config.workspace, env });
+    // V4-2-2：/skill <name> 每次激活都重读磁盘，校验名字后再改状态；失败原因带可用名单。
+    const activateSkill = (name: string | null): SkillActivateResult => {
+      if (name === null) {
+        activeSkillName = null;
+        skillStatus.clear();
+        return { ok: true, name: null, description: "" };
+      }
+      const catalog = buildSkillCatalog();
+      if (!catalog.enabled) {
+        return { ok: false, reason: "技能已关闭（MEWCODE_SKILLS=0），无法激活。" };
+      }
+      const found = catalog.skills.find((skill) => skill.name === name);
+      if (found === undefined) {
+        const names = catalog.skills.map((skill) => skill.name);
+        const available =
+          names.length === 0
+            ? "当前没有已加载的技能：把技能放到 ~/.mewcode/skills/<name>/SKILL.md 后重试。"
+            : `可用技能：${names.join("、")}`;
+        return { ok: false, reason: `没有名为 ${name} 的技能。${available}` };
+      }
+      activeSkillName = found.name;
+      skillStatus.set(found.name);
+      return { ok: true, name: found.name, description: found.description };
+    };
     const slashContext = createSlashContext(modelController, startNewSession, buildCostSnapshot, {
       memory: () => loadMemory(config.workspace, env),
       initMemory: () => initMemoryFile(config.workspace, env),
@@ -870,6 +922,9 @@ export async function main(
       mcp: buildMcpSnapshot,
       expandCommand: expandCustomCommand,
       customCommands: customCommandInfos,
+      skills: buildSkillCatalog,
+      activeSkill: () => activeSkillName,
+      activateSkill,
     });
     const handleSlash = (
       line: string,
@@ -899,6 +954,8 @@ export async function main(
         compressStatus,
         compressNotice: summaryTimeout.notice,
         memoryNotice: memory.notice,
+        skillsNotice: skills.notice,
+        skillStatus,
         commandsNotice,
         customCommands: customCommandInfos,
         theme,

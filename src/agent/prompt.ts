@@ -6,8 +6,8 @@
 import { MEMORY_CONFLICT_NOTE, MEMORY_SECTION_TITLE } from "../context/memory.js";
 import type { Message } from "../types.js";
 
-/** system prompt 文案版本号；只用于观测/排查，不参与逻辑。V3-2-5 起支持记忆段。 */
-export const SYSTEM_PROMPT_VERSION = 2;
+/** system prompt 文案版本号；只用于观测/排查，不参与逻辑。V4-2-2 起支持技能段。 */
+export const SYSTEM_PROMPT_VERSION = 3;
 
 export interface SystemPromptOptions {
   /** 会话工作区绝对路径；告诉模型文件操作的边界。 */
@@ -19,6 +19,11 @@ export interface SystemPromptOptions {
    * 空/缺省时不追加任何段落，保持与 v0.2 完全一致。
    */
   memory?: string;
+  /**
+   * 当前激活的技能（V4-2-2）：正文来自磁盘上的 `SKILL.md`，每轮由调用方重新读取。
+   * 缺省或正文为空时不追加段落（保证无技能时 prompt 与 v0.3 逐字节一致）。
+   */
+  skill?: { readonly name: string; readonly body: string };
 }
 
 /** 构造 system prompt 文本（纯函数，便于单测与调试时打印）。 */
@@ -39,6 +44,7 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
     "- 不要输出与任务无关的客套话；不要声称做过未做的事。",
     "- 涉及写文件、删除、执行命令时，先说明将要做什么（确认由上层权限闸负责）。",
     ...buildMemorySection(options.memory),
+    ...buildSkillSection(options.skill),
   ].join("\n");
 }
 
@@ -52,6 +58,18 @@ function buildMemorySection(memory: string | undefined): string[] {
     return [];
   }
   return ["", MEMORY_SECTION_TITLE, MEMORY_CONFLICT_NOTE, text];
+}
+
+/**
+ * 技能段放在记忆段之后：项目约定是长期背景，技能是"这次任务专用的一套做法"，
+ * 后出现的更具体，模型更容易把它当成当前任务的执行细则。
+ */
+function buildSkillSection(skill: SystemPromptOptions["skill"]): string[] {
+  const body = skill?.body.trim();
+  if (skill === undefined || body === undefined || body === "") {
+    return [];
+  }
+  return ["", `## 当前技能：${skill.name}`, body];
 }
 
 /**

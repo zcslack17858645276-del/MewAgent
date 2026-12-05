@@ -73,3 +73,32 @@ test("withSystemPrompt：旧 system 被替换，其余消息顺序不变", () =>
     { role: "assistant", content: "b", toolCalls: [] },
   ]);
 });
+
+test("buildSystemPrompt：技能段在记忆段之后，且包含技能名与正文", () => {
+  const prompt = buildSystemPrompt({
+    workspace: "C:\\ws",
+    memory: "项目用 npm",
+    skill: { name: "release", body: "发布前先跑 typecheck" },
+  });
+
+  assert.ok(prompt.includes("## 项目约定"));
+  assert.ok(prompt.includes("## 当前技能：release"));
+  assert.ok(prompt.includes("发布前先跑 typecheck"));
+  assert.ok(
+    prompt.indexOf("## 项目约定") < prompt.indexOf("## 当前技能：release"),
+    "记忆段应在技能段之前",
+  );
+});
+
+test("buildSystemPrompt：没有技能时与无技能参数逐字节一致", () => {
+  const options = { workspace: "C:\\ws", toolNames: ["glob"] } as const;
+  assert.equal(
+    buildSystemPrompt(options),
+    buildSystemPrompt({ ...options, skill: undefined }),
+  );
+  assert.equal(
+    buildSystemPrompt(options),
+    buildSystemPrompt({ ...options, skill: { name: "empty", body: "   " } }),
+  );
+  assert.ok(!buildSystemPrompt(options).includes("## 当前技能"));
+});

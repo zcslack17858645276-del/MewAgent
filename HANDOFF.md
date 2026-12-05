@@ -1130,6 +1130,15 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留**：注入与 `/skill` 命令属 V4-2-2（本轮只做加载器，尚未接线）；正文上限按字符数（非字节）计，8KB 对中文更宽松，若后续要严格字节上限在 V4-2-2 一并调整。
 - **下次第一步**：V4-2-2 —— 读 `docs/v0.4/tasks.md` V4-2-2 行与 `docs/v0.4/testing.md` §3 对应小节；`prompt.ts` 注入段要放在记忆段之后，并保证无技能时输出与 v0.3 逐字节一致。
 
+### 2026-12-05 · 会话 93（V4-2-2：`/skill` 与会话级注入）
+
+- **做了什么**：`src/agent/prompt.ts` 的 `SystemPromptOptions` 增可选 `skill`，`SYSTEM_PROMPT_VERSION` 升到 3；技能段排在记忆段之后（`## 当前技能：<name>` + 正文），无技能时输出与 v0.3 逐字节一致。新增 `src/ui/skill-status.ts`（`createSkillStatusController` + `formatSkillStatus`，同名设置不重复通知）。`src/ui/commands.ts` 增 `/skill` 三种用法（列表/激活/`off`）与 `formatSkillReport`、`SkillActivateResult`；命令名、help、候选、未知命令提示同步九条（`memory → skill → mcp`）。`src/index.ts` 持有 `activeSkillName`：启动读一次技能清单给 `skillsNotice`；`/skill <name>` 每次重读磁盘校验并更新状态桥；每轮 `buildTurnSystemPrompt` 重读记忆与激活技能正文；`/clear` 清空激活。`src/ui/App.tsx` 订阅状态桥，空闲状态行后缀「技能: <name>」；`start-tui.tsx` 透传。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/commands-skill.test.ts` 12/12 + `tests/prompt.test.ts` 8/8（新增 2 例：记忆→技能顺序、无技能逐字节一致）；`npm test` **717（716 pass + 1 skip + 0 fail）**；`npm run build` exit 0；dist 冒烟（真实 `dist/context/skills.js` + 临时技能目录）`promptHasSkillSection:true`、`listedHasRelease:true`、`activated: 已激活技能：release（发布前检查）。`。证据 `spikes/.out/v4-2-2/{typecheck,unit,full,build,smoke}.txt`。
+- **产出**：`docs/v0.4/tasks.md` V4-2-2 → `done` + 证据块；`docs/v0.4/testing.md` V4-2-2 表补状态桥 A 级与两种宽度状态行 B 级；`STATUS.md` 基线 717、下一步 V4-2-3。
+- **遗留**：TUI 手工会话（激活后状态行、`/clear` 清空、窄终端）留给 V4-2-3 阶段验收一起做；技能正文上限仍按字符数（见会话 92 的说明）。
+- **下次第一步**：V4-2-3 —— 写 `docs/v0.4/acceptance/v0.4-s1.md`，按 `docs/v0.4/testing.md` §4「v0.4-s1」跑回归与手工项，通过后本地打 tag `v0.4-s1`。
+
+
 
 
 ## 8. 文档索引

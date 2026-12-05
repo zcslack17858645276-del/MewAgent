@@ -121,7 +121,9 @@ npm run dev -- --mock        # 输入 /review README 看是否展开成消息
 |---|---|---|
 | A | `node --import tsx --test tests/commands-skill.test.ts tests/prompt.test.ts` | `/skill` 列表、激活、`off`、未知技能错误；prompt 顺序：规则 → 记忆 → 技能 → 计划模式；无技能时与 v0.3 逐字节一致 |
 | A | `/clear` 后 | 激活状态清空，prompt 不再含技能段 |
+| A | 状态桥（`tests/commands-skill.test.ts`） | set/clear 通知、同名不重复通知、`formatSkillStatus(null)` 为空串 |
 | B | 激活一个真实技能后问一个相关问题 | 回答体现技能里的约定 |
+| B | 激活后看状态行；窄终端（<60 列）再看一次 | 空闲行显示「技能: <name>」，窄终端不换行顶乱布局；`/clear` 后后缀消失 |
 
 ### V4-3-1 配置与执行器
 

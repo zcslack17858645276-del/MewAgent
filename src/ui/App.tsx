@@ -40,6 +40,8 @@ import {
 } from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
 import { formatRetryStatus } from "./retry-status.js";
+import { formatSkillStatus } from "./skill-status.js";
+import type { SkillStatusController } from "./skill-status.js";
 import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
 import type { CustomCommandInfo, SlashOutcome } from "./commands.js";
@@ -134,6 +136,10 @@ export interface AppProps {
   readonly memoryNotice?: string | undefined;
   /** V4-1-1：自定义命令加载摘要（跳过项/项目级未启用等）；undefined 表示无需提示。 */
   readonly commandsNotice?: string | undefined;
+  /** V4-2-2：技能加载摘要（项目级未启用/跳过项等）；undefined 表示无需提示。 */
+  readonly skillsNotice?: string | undefined;
+  /** V4-2-2：技能激活状态桥；存在时空闲状态行显示「技能: <name>」。 */
+  readonly skillStatus?: SkillStatusController | undefined;
   /** V4-1-2：自定义命令清单（补全候选与 `/help` 展示）。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（由入口按 `MEWCODE_THEME` / `NO_COLOR` 解析）；缺省带色。 */
@@ -174,6 +180,8 @@ export function App({
   compressNotice,
   memoryNotice,
   commandsNotice,
+  skillsNotice,
+  skillStatus,
   customCommands,
   theme = DEFAULT_THEME,
   streamThrottleMs = 50,
@@ -210,6 +218,10 @@ export function App({
     // V4-1-1：自定义命令的加载摘要（跳过项、项目级未启用等）同样只在启动时提示一次。
     if (commandsNotice !== undefined) {
       pushInfo(commandsNotice);
+    }
+    // V4-2-2：技能加载摘要同样只在启动时提示一次。
+    if (skillsNotice !== undefined) {
+      pushInfo(skillsNotice);
     }
     pushInfo(
       "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
@@ -253,6 +265,8 @@ export function App({
   // V3-2-4：压缩状态行可见性。压缩本身在 runTurn 内，UI 只订阅桥的 start/end。
   const [compressVisible, setCompressVisible] = useState(false);
   const compressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // V4-2-2：当前激活的技能名；空闲状态行显示「技能: <name>」。
+  const [skillName, setSkillName] = useState<string | null>(() => skillStatus?.current() ?? null);
   // V3-2-7：Ctrl+O 展开的最近一条工具输出（null = 全部折叠）。
   const [expandedToolId, setExpandedToolId] = useState<number | null>(null);
   // V3-2-7：终端列数；resize 时更新以触发重渲染（Ink 会重新计算换行）。
@@ -611,6 +625,19 @@ export function App({
     return retryStatus.subscribe(syncRetry);
   }, [retryStatus]);
 
+  // V4-2-2：技能桥 → 空闲状态行后缀；/clear 由 index.ts 清空后这里自动跟着变。
+  useEffect(() => {
+    if (skillStatus === undefined) {
+      return;
+    }
+
+    const syncSkill = (): void => {
+      setSkillName(skillStatus.current());
+    };
+    syncSkill();
+    return skillStatus.subscribe(syncSkill);
+  }, [skillStatus]);
+
   // V3-2-4：压缩桥 → 状态行 + 「已压缩 N 轮」系统消息。
   //
   // 每次请求前都会过一遍压缩器，多数时候是空操作（几十毫秒），所以状态行延迟
@@ -802,16 +829,28 @@ export function App({
 
     // V3-2-7：窄终端（<60 列）用短提示，避免状态行自己换行把布局顶乱。
     const narrow = columns < 60;
+    // V4-2-2：激活技能后空闲状态行带后缀；窄终端更短，避免自我换行。
+    const skillSuffix = skillName === null ? "" : narrow ? ` · 技能:${skillName}` : ` · ${formatSkillStatus(skillName)}`;
     if (mock) {
       return narrow
-        ? "就绪（mock）· Enter 发送 · /help"
-        : "就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
+        ? `就绪（mock）· Enter 发送 · /help${skillSuffix}`
+        : `就绪（mock 离线）· Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出${skillSuffix}`;
     }
 
     return narrow
-      ? "就绪 · Enter 发送 · /help"
-      : "就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出";
-  }, [columns, compressVisible, mock, pendingApproval, phase, queue.length, retryNotice, toolStatus]);
+      ? `就绪 · Enter 发送 · /help${skillSuffix}`
+      : `就绪 · Enter 发送 · Shift+Enter 换行 · Esc 清空 · /help 命令 · Ctrl+C 退出${skillSuffix}`;
+  }, [
+    columns,
+    compressVisible,
+    mock,
+    pendingApproval,
+    phase,
+    queue.length,
+    retryNotice,
+    skillName,
+    toolStatus,
+  ]);
 
   // V3-2-7：最近一条工具输出放在动态区渲染——<Static> 只打印一次，
   // 展开/折叠必须走可重绘的节点；更新更晚的工具出现后，旧条目自然落回 Static。

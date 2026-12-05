@@ -40,7 +40,7 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V4-2-1 | Skill 加载器 | 新增 `src/context/skills.ts`；`tests/skills.test.ts` | 扫描用户级/项目级目录；frontmatter `name`/`description` 缺省回退目录名；正文 ≤8KB 超限截断并提示一次；`MEWCODE_SKILLS=0` 全关；项目级需 `MEWCODE_PROJECT_SKILLS=1` | 1 天 | V4-1-2 | done |
-| V4-2-2 | `/skill` 与会话级注入 | 改 `src/ui/commands.ts`（`/skill` 三条用法）、`src/agent/prompt.ts`（「## 当前技能」）、`src/index.ts`（激活状态与每轮重读）、`src/ui/App.tsx`（状态行）、`src/ui/skill-status.ts`；`tests/commands-skill.test.ts` | `/skill` 列表、`/skill <name>` 激活、`/skill off` 关闭、未知技能给可操作错误；激活后每轮 prompt 含技能段且顺序为记忆→技能；`/clear` 清空激活；状态行显示技能名 | 1 天 | V4-2-1 | todo |
+| V4-2-2 | `/skill` 与会话级注入 | 改 `src/ui/commands.ts`（`/skill` 三条用法）、`src/agent/prompt.ts`（「## 当前技能」）、`src/index.ts`（激活状态与每轮重读）、`src/ui/App.tsx`（状态行）、`src/ui/skill-status.ts`；`tests/commands-skill.test.ts` | `/skill` 列表、`/skill <name>` 激活、`/skill off` 关闭、未知技能给可操作错误；激活后每轮 prompt 含技能段且顺序为记忆→技能；`/clear` 清空激活；状态行显示技能名 | 1 天 | V4-2-1 | done |
 | V4-2-3 | 阶段验收与 tag `v0.4-s1` | `docs/v0.4/acceptance/v0.4-s1.md`；tag `v0.4-s1` | testing §4「v0.4-s1」回归表全绿；命令与技能 B 级手工项（真文件、`/help`、状态行）有记录；全量测试 ≥665 且无回归；tag 指向验收提交 | 0.5 天 | V4-1-2, V4-2-2 | todo |
 
 > **V4-2-1 证据（会话 92，2026-12-05）**
@@ -48,6 +48,17 @@
 > - `tests/skills.test.ts` 16 例：加载、缺省名/描述、非法 frontmatter name 回退、项目级默认关与开关、覆盖与提示、`MEWCODE_SKILLS=0`、坏目录名、无 `SKILL.md` 静默、5000 字符不截断、9000 字符截断（≤8192 + 标记 + 只提示一次）、缺结束 `---`、未知键与空正文、读失败降级、排序、CRLF/无 frontmatter。
 > - `node ./node_modules/typescript/bin/tsc --noEmit` exit 0；`node --import tsx --test tests/skills.test.ts` → 16/16；`npm test` → **703（702 pass + 1 skip + 0 fail）**；`npm run build` exit 0；dist 冒烟（真实 `dist/context/skills.js` + 临时技能目录）→ `enabled:true`、`names:["demo"]`、描述与正文正确。
 > - 证据：`spikes/.out/v4-2-1/{typecheck,skills,full,build}.txt`。
+
+> **V4-2-2 证据（会话 93，2026-12-05）**
+> - `src/agent/prompt.ts`：`SystemPromptOptions` 增可选 `skill: { name, body }`；`SYSTEM_PROMPT_VERSION` 2→3；技能段在记忆段之后追加 `## 当前技能：<name>` + 正文；正文空白/缺省时不追加，输出与 v0.3 逐字节一致。
+> - 新增 `src/ui/skill-status.ts`：`createSkillStatusController()`（`set`/`clear`/`subscribe`/`current`，同名重复设置不通知）+ `formatSkillStatus()`（未激活为空串）。index.ts 持有 `activeSkillName`，`/clear` 时清空。
+> - `/skill` 三种用法：无参列表（数量/来源/当前激活/截断标记/开关与放置路径）；`<name>` 激活（未知名字转述原因、附可用名单与「下一步：/skill 查看」）；`off` 关闭；参数超过一个给用法。命令名、`/help`、候选同步为九条，顺序 `memory → skill → mcp`；未知命令提示同步。
+> - index.ts：启动读一次技能清单作为 `skillsNotice`；`/skill <name>` 每次激活前重读磁盘校验；每轮 `buildTurnSystemPrompt` 重读记忆与激活技能正文（编辑 SKILL.md 后下一轮生效，技能被删除则静默跳过注入）。
+> - `src/ui/App.tsx`：新增 `skillsNotice`/`skillStatus` props；订阅状态桥，空闲状态行后缀「技能: <name>」（窄终端「技能:<name>」）；`start-tui.tsx` 透传。
+> - 测试：`tests/commands-skill.test.ts` 12 例（解析、命令表/help/候选、未接线、关闭、空列表、列表标记、激活成功/失败、off、参数过多、createSlashContext 透传、状态桥）；`tests/prompt.test.ts` 追加 2 例（记忆→技能顺序、无技能逐字节一致）；`ui-commands`/`cost`/`commands-compact` 的命令表断言同步九条。
+> - 验证：`node ./node_modules/typescript/bin/tsc --noEmit` exit 0；`node --import tsx --test tests/commands-skill.test.ts tests/prompt.test.ts` → 20/20；`npm test` → **717（716 pass + 1 skip + 0 fail）**；`npm run build` exit 0；dist 冒烟（真实 `dist/context/skills.js` + 临时技能目录）→ `promptHasSkillSection:true`、`promptHasBody:true`、`listedHasRelease:true`、`activated: 已激活技能：release（发布前检查）。`
+> - 证据：`spikes/.out/v4-2-2/{typecheck,unit,full,build,smoke}.txt`。
+> - 未做（留给 V4-2-3 阶段验收）：TUI 手工会话（激活后状态行、`/clear` 清空、真实技能目录）与 `v0.4-s1` 回归表。
 
 ## V4-3 · Hook（2 天）
 

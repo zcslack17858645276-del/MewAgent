@@ -1,7 +1,7 @@
 # STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 最后更新：2026-12-05 · 会话 90（V4-1 自定义命令加载与 slash 集成）
+> 最后更新：2026-12-05 · 会话 93（V4-2-2 `/skill` 与会话级注入）
 
 ## 版本与阶段
 
@@ -9,9 +9,9 @@
 |---|---|
 | 已发布 | `mewagent@0.2.0`（npm latest，MIT） |
 | 待发布 | `v0.3.0`：tag 已推送、Release run 失败在 npm `ENEEDAUTH`（Trusted Publisher 未配置）；代码与文档已就绪 |
-| 进行中 | v0.4：V4-0-1、V4-1-1、V4-1-2、V4-2-1 已完成，下一 task V4-2-2（`/skill` 与会话级注入） |
+| 进行中 | v0.4：V4-0-1、V4-1-1、V4-1-2、V4-2-1、V4-2-2 已完成，下一 task V4-2-3（阶段验收与 tag `v0.4-s1`） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；16 task / 约 12–15 会话；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | `npm test` → 703（702 pass + 1 skip + 0 fail），27 suites |
+| 测试基线 | `npm test` → 717（716 pass + 1 skip + 0 fail），27 suites |
 | 类型/构建 | `tsc --noEmit` 0 错；`npm run build` 0 |
 
 ## tag
@@ -23,7 +23,7 @@
 
 ## 下一步
 
-1. **V4-2-2（`/skill` 与会话级注入）**：`src/ui/commands.ts`、`src/agent/prompt.ts`、`src/index.ts`、`src/ui/skill-status.ts`；先读 `docs/v0.4/tasks.md` V4-2-2 行与 `docs/v0.4/testing.md` §3。
+1. **V4-2-3（阶段验收与 tag `v0.4-s1`）**：写 `docs/v0.4/acceptance/v0.4-s1.md`；跑 `docs/v0.4/testing.md` §4「v0.4-s1」回归 + 命令与技能 B 级手工项；通过后本地打 annotated tag。先读 `docs/v0.4/tasks.md` V4-2-3 行与 `docs/v0.4/checklist.md` 相关条目。
 2. **v0.3.0 发布（用户操作）**：npmjs.com 配 Trusted Publisher（repo `zcslack17858645276-del/MewAgent`、workflow `release.yml`、environment 留空）→ `gh run rerun 47481788516 --failed`（tag 已在远端，无需重打）。
 3. **B 级回填**：`docs/v0.3/checklist.md` 的 6 ⚠️ + 4 ⏳；`acceptance/v0.3.0-release.md` 签字。
 4. 发布后：24h 真实使用复核，收集 v0.3 复盘素材。

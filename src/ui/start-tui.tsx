@@ -12,6 +12,7 @@ import type { ApprovalController } from "./approval.js";
 import type { CustomCommandInfo, SlashOutcome } from "./commands.js";
 import type { CompressStatusController } from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
+import type { SkillStatusController } from "./skill-status.js";
 import type { Theme } from "./theme.js";
 import type { Message } from "../types.js";
 
@@ -62,6 +63,10 @@ export interface StartTuiOptions {
   readonly memoryNotice?: string | undefined;
   /** V4-1-1：自定义命令加载摘要（启动时一次性提示）。 */
   readonly commandsNotice?: string | undefined;
+  /** V4-2-2：技能加载摘要（启动时一次性提示）。 */
+  readonly skillsNotice?: string | undefined;
+  /** V4-2-2：技能激活状态桥（空闲状态行显示「技能: <name>」）。 */
+  readonly skillStatus?: SkillStatusController | undefined;
   /** V4-1-2：自定义命令清单（补全与 /help）。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（入口按 MEWCODE_THEME / NO_COLOR 解析后传入）。 */
@@ -104,6 +109,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     compressNotice,
     memoryNotice,
     commandsNotice,
+    skillsNotice,
+    skillStatus,
     customCommands,
     theme,
   } = options;
@@ -129,6 +136,8 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       compressNotice={compressNotice}
       memoryNotice={memoryNotice}
       commandsNotice={commandsNotice}
+      skillsNotice={skillsNotice}
+      skillStatus={skillStatus}
       customCommands={customCommands}
       theme={theme}
     />,

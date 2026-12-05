@@ -5,6 +5,7 @@
 // 本模块不做执行、不读配置，保证可单测、可被将来 Web/GUI 复用。
 
 import type { InitMemoryResult, MemorySnapshot } from "../context/memory.js";
+import type { SkillCatalog } from "../context/skills.js";
 import type { LlmClient, Message } from "../types.js";
 
 /** 内置命令名（顺序即 /help 展示顺序）。 */
@@ -16,6 +17,7 @@ export const SLASH_COMMAND_NAMES = [
   "compact",
   "init",
   "memory",
+  "skill",
   "mcp",
 ] as const;
 
@@ -30,6 +32,7 @@ export type SlashCommand =
   | { readonly kind: "compact"; readonly args: readonly string[] }
   | { readonly kind: "init"; readonly args: readonly string[] }
   | { readonly kind: "memory"; readonly args: readonly string[] }
+  | { readonly kind: "skill"; readonly args: readonly string[] }
   | { readonly kind: "mcp"; readonly args: readonly string[] }
   | {
       readonly kind: "unknown";
@@ -48,6 +51,7 @@ export const SLASH_HELP_TEXT = [
   "  /compact         手动压缩早期对话（摘要后保留最近 2 轮原文）",
   "  /init            生成项目级 memory.md 模板（已存在不覆盖）",
   "  /memory          查看 memory.md 的来源、字符数与截断/开关状态",
+  "  /skill [name|off] 查看可用技能；带名字则激活（注入 system prompt），off 关闭",
   "  /mcp             查看 MCP server 状态（传输方式、工具、失败原因；headers 只显示变量名）",
   "",
   "快捷键：",
@@ -105,6 +109,8 @@ export function parseSlash(input: string): SlashCommand | undefined {
       return { kind: "init", args };
     case "memory":
       return { kind: "memory", args };
+    case "skill":
+      return { kind: "skill", args };
     case "mcp":
       return { kind: "mcp", args };
   }
@@ -173,6 +179,12 @@ export interface SlashContext {
     | undefined;
   /** `/mcp`：当前 MCP 运行时状态（V3-3-3）；未接线时命令给出提示而不是崩。 */
   readonly mcp?: (() => McpSnapshot) | undefined;
+  /** `/skill`：当前技能清单（V4-2-2）；未接线时命令给出提示。 */
+  readonly skills?: (() => SkillCatalog) | undefined;
+  /** `/skill`：当前激活的技能名；`null` 表示未激活。 */
+  readonly activeSkill?: (() => string | null) | undefined;
+  /** `/skill <name>` / `/skill off`：校验并切换激活状态（index.ts 负责状态与状态行）。 */
+  readonly activateSkill?: ((name: string | null) => SkillActivateResult) | undefined;
   /** V4-1-2：把自定义命令展开成 prompt；未命中返回 undefined（走未知命令提示）。 */
   readonly expandCommand?: ((name: string, args: readonly string[]) => string | undefined) | undefined;
   /** V4-1-2：自定义命令清单（`/help` 与补全候选使用），按名字升序。 */
@@ -346,6 +358,43 @@ export function formatInitReport(result: InitMemoryResult): string {
         "下一步：确认 .mewcode 目录可写，或按上面的路径手动创建 memory.md。",
       ].join("\n");
   }
+}
+
+/**
+ * `/skill` 的激活结果（V4-2-2，由 index.ts 实现并校验）。
+ * 失败时 `reason` 面向用户，必须包含「下一步」（可用技能名或检查路径）。
+ */
+export type SkillActivateResult =
+  | { readonly ok: true; readonly name: string | null; readonly description: string }
+  | { readonly ok: false; readonly reason: string };
+
+/** 渲染 `/skill` 列表：开关、来源、当前激活与截断状态都要能看出来。 */
+export function formatSkillReport(catalog: SkillCatalog, active: string | null): string {
+  if (!catalog.enabled) {
+    return [
+      "技能：已关闭（MEWCODE_SKILLS=0）。",
+      "删除 MEWCODE_SKILLS 或设为 1 即可恢复；关闭时不会读取任何 SKILL.md。",
+    ].join("\n");
+  }
+
+  const head = `技能（${catalog.skills.length} 个，当前：${active ?? "未激活"}）`;
+  if (catalog.skills.length === 0) {
+    return [
+      "技能：未加载到任何技能。",
+      "把技能放在 ~/.mewcode/skills/<name>/SKILL.md（用户级默认加载）；",
+      "项目级 <workspace>/.mewcode/skills/ 需要 MEWCODE_PROJECT_SKILLS=1 才加载。",
+    ].join("\n");
+  }
+
+  const lines = [head];
+  for (const skill of catalog.skills) {
+    const mark = skill.name === active ? "（当前）" : "";
+    const source = skill.source === "project" ? "项目级" : "用户级";
+    const truncated = skill.truncated ? " [正文已截断]" : "";
+    lines.push(`- ${skill.name}（${source}）${mark}${truncated} — ${skill.description}`);
+  }
+  lines.push("", "/skill <name> 激活并注入 system prompt；/skill off 关闭。");
+  return lines.join("\n");
 }
 
 /**
@@ -534,6 +583,37 @@ export function executeSlash(
       return MESSAGE(formatMemoryReport(memory()));
     }
 
+    case "skill": {
+      if (command.args.length > 1) {
+        return MESSAGE(
+          "用法：/skill（列出可用技能）、/skill <name>（激活）、/skill off（关闭当前技能）",
+        );
+      }
+      const target = command.args[0];
+      const skills = context.skills;
+      if (skills === undefined) {
+        return MESSAGE("当前环境不支持 /skill：未接入技能加载器。");
+      }
+      if (target === undefined) {
+        return MESSAGE(formatSkillReport(skills(), context.activeSkill?.() ?? null));
+      }
+      const activate = context.activateSkill;
+      if (activate === undefined) {
+        return MESSAGE("当前环境不支持 /skill：未接入技能加载器。");
+      }
+      if (target === "off" || target === "none") {
+        activate(null);
+        return MESSAGE("已关闭当前技能。之后的轮次不再注入技能正文；/skill 查看可用技能。");
+      }
+      const result = activate(target);
+      if (!result.ok) {
+        return MESSAGE(`${result.reason}\n下一步：/skill 查看可用技能名。`);
+      }
+      return MESSAGE(
+        `已激活技能：${result.name}（${result.description}）。\n技能正文已注入 system prompt；/skill off 关闭。`,
+      );
+    }
+
     case "mcp": {
       if (command.args.length > 0) {
         return MESSAGE("用法：/mcp（不带参数：查看当前 MCP server 状态与失败原因）");
@@ -556,7 +636,7 @@ export function executeSlash(
       }
       const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
       return MESSAGE(
-        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory /mcp）。\n自定义命令：放到 ~/.mewcode/commands/<名字>.md（项目级放 <workspace>/.mewcode/commands/ 并设 MEWCODE_PROJECT_COMMANDS=1）。`,
+        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory /skill /mcp）。\n自定义命令：放到 ~/.mewcode/commands/<名字>.md（项目级放 <workspace>/.mewcode/commands/ 并设 MEWCODE_PROJECT_COMMANDS=1）。`,
       );
     }
   }
@@ -631,7 +711,18 @@ export function createSlashContext(
   controller: SlashModelController,
   clearSession: () => SlashSessionSummary,
   cost: () => CostSnapshot,
-  extras: Pick<SlashContext, "memory" | "initMemory" | "compact" | "mcp" | "expandCommand" | "customCommands"> = {},
+  extras: Pick<
+    SlashContext,
+    | "memory"
+    | "initMemory"
+    | "compact"
+    | "mcp"
+    | "expandCommand"
+    | "customCommands"
+    | "skills"
+    | "activeSkill"
+    | "activateSkill"
+  > = {},
 ): SlashContext {
   return {
     get currentModel() {
@@ -646,6 +737,9 @@ export function createSlashContext(
     mcp: extras.mcp,
     expandCommand: extras.expandCommand,
     customCommands: extras.customCommands,
+    skills: extras.skills,
+    activeSkill: extras.activeSkill,
+    activateSkill: extras.activateSkill,
   };
 }
 
@@ -671,6 +765,7 @@ export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
   { name: "compact", usage: "/compact", description: "手动压缩早期对话（保留最近 2 轮原文）" },
   { name: "init", usage: "/init", description: "生成项目级 memory.md 模板（已存在不覆盖）" },
   { name: "memory", usage: "/memory", description: "查看 memory.md 的来源、字符数与开关状态" },
+  { name: "skill", usage: "/skill [name|off]", description: "查看/激活技能（正文注入 system prompt）" },
   { name: "mcp", usage: "/mcp", description: "查看 MCP server 状态、传输方式与失败原因" },
 ];
 
