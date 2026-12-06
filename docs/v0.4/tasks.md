@@ -101,10 +101,16 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V4-4-1 | 子代理工具 | 新增 `src/tools/subagent.ts`；`tests/subagent.test.ts` | 假 LLM 两轮（工具→文本）跑通；嵌套 registry 不含 `subagent`（递归防护）；`maxSteps` 1–15 夹取；abort 透传；结果 30KB 截断且带步数/token；`readOnly: true` | 1.5 天 | V4-3-3 | todo |
+| V4-4-1 | 子代理工具 | 新增 `src/tools/subagent.ts`；`tests/subagent.test.ts` | 假 LLM 两轮（工具→文本）跑通；嵌套 registry 不含 `subagent`（递归防护）；`maxSteps` 1–15 夹取；abort 透传；结果 30KB 截断且带步数/token；`readOnly: true` | 1.5 天 | V4-3-3 | done |
 | V4-4-2 | 接线、进度与成本 | 改 `src/index.ts`（注册工具、`onUsage` 累加、`onProgress`）、`src/ui/App.tsx`（状态行）、`src/ui/subagent-status.ts`；`tests/subagent-status.test.ts` | 子代理 token 计入 `/cost`；状态行「子代理运行中…」出现与消失；单次 >40k token 提示；计划模式下子代理可用而内部写操作被拒；主 UI 不出现子代理流式文本 | 1 天 | V4-4-1 | todo |
 | V4-4-3 | 阶段验收与 tag `v0.4-s3` | `docs/v0.4/acceptance/v0.4-s3.md`；tag `v0.4-s3` | testing §4「v0.4-s3」全绿；真实一次"读模块给结论"子代理任务（B 级）记录；`/cost` 增量可说明；全量无回归 | 0.5 天 | V4-4-2 | todo |
 
+> **V4-4-1 证据（会话 98，2026-12-06）**
+> - 新增 `src/tools/subagent.ts`（约 250 行）：`createSubagentTool(options)` 返回 `readOnly:true` 的 `subagent` 工具；嵌套 `runAgent` 用 `withoutSubagent(baseTools)` 构造的 registry（结构上排除递归）；`emit` 丢弃、进度走 `onProgress("start"|"end")`、用量走 `onUsage`、`contextTokens` 透传但**不传 `compress`**、同一 `gate` 实例逐次过闸。
+> - 参数与边界：`task` 必填非空；`maxSteps` 夹取 1–15（默认 10，非数字回落默认，小数取整）；`signal` 支持固定值与 `getSignal()` 动态取当前轮；结果 `ok:true` 且形如 `子代理完成（N 步，M token）：<最终回答>`，`max_steps`/`aborted` 也 `ok:true` 并在头部标注；30KB 截断（标记计入上限）；单次 >40k token 追加拆分提示。
+> - 测试：`tests/subagent.test.ts` **16 / 16**（元数据、两轮工具→文本、嵌套 registry 不含 `subagent`、`resolveMaxSteps` 六种输入、15 步上限、`maxSteps=0`→1、signal 预中断、`getSignal` 优先、30KB 截断、`onUsage` 回传与 >40k 提示、gate 拒绝不执行且不崩、`onProgress` 含异常路径、空 task、嵌套 LLM 抛错收敛、system prompt 追加「## 子代理」、`truncateSubagentResult` 边界）。
+> - 验证：`tsc --noEmit` exit 0；`npm test` **763（762 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `子代理完成（2 步，290 token）：结论：模块结构清晰…`、`usages=[290]`、`phases=["start","end"]`。证据 `spikes/.out/v4-4-1/{subagent,typecheck,full,build,smoke}.txt`。
+> - 未接线：本 task 只提供工具定义，注册进 registry、`/cost` 与状态行在 V4-4-2；`src/types.ts` 未动、未加依赖。
 ## V4-5 · Plan 模式（1.5–2 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |

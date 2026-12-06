@@ -1176,6 +1176,15 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留/教训**：①`hooks.json` 的 `match` 必须用**真实工具名**（`read_file`/`write_file`/`edit_file`/`bash`/`glob`/`grep`），用中文标签或 `write` 会静默不命中——已在验收文档与用户层配置里修正；②用户机器上仍保留 `~/.mewcode/hooks.json` 测试夹具，测完应清理，否则每次写文件都会多一条提示与一次进程开销；③gh token 仍 401，tag 只在本地。
 - **下次第一步**：V4-4-1 —— 按 `docs/adr/0002-subagent-contract.md` 新增 `src/tools/subagent.ts`（假 LLM 工具）、`tests/subagent.test.ts`，复用 `runAgent`、`withoutHooks()`、深度 1、进度/成本走回调。
 
+### 2026-12-06 · 会话 98（V4-4-1：子代理工具）
+
+- **做了什么**：新增 `src/tools/subagent.ts`（`createSubagentTool`，`readOnly:true`）与 `tests/subagent.test.ts`。嵌套 `runAgent` 用 `withoutSubagent(baseTools)` 构造 registry（排除自身，结构上防递归）；不扩 `AgentEvent`（`emit` 丢弃）、进度走 `onProgress`、用量走 `onUsage`、`contextTokens` 透传但不传 `compress`、父级 `gate` 逐次复用；`maxSteps` 夹取 1–15；结果 `ok:true` 且带步数/用量，30KB 截断、>40k token 追加提示。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/subagent.test.ts` **16 / 16**；`npm test` **763（762 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `子代理完成（2 步，290 token）：结论：模块结构清晰…`、`usages=[290]`、`phases=["start","end"]`。证据 `spikes/.out/v4-4-1/`。
+- **产出**：`docs/v0.4/tasks.md` V4-4-1 → `done` + 证据块；`STATUS.md`（基线 763、下一步 V4-4-2）；本节。
+- **当前状态**：v0.4 的 10/16 task `done`，下一 task V4-4-2（接线、进度与成本）。
+- **遗留/设计说明**：①本 task 只提供工具定义，尚未注册进入口，`/cost` 与状态行在 V4-4-2；②`ToolRunContext` 没有 `signal` 字段，所以用 `getSignal?: () => AbortSignal | undefined` 从入口取当前轮 signal（不改进程契约）；③子代理内部的 `readOnly` 工具也会过一次 gate（loop 对所有调用调 gate），V4-4-2 接真实 gate 时要确认这不影响体验。
+- **下次第一步**：V4-4-2 —— `src/index.ts` 注册 `createSubagentTool`（`onUsage` 累加 `costTotals`、`onProgress` 驱动 `subagentStatus`、`getSignal`），新增 `src/ui/subagent-status.ts` + `tests/subagent-status.test.ts`，`App` 状态行显示「子代理运行中…」。
+
 
 
 
