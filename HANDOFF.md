@@ -1184,6 +1184,14 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **当前状态**：v0.4 的 10/16 task `done`，下一 task V4-4-2（接线、进度与成本）。
 - **遗留/设计说明**：①本 task 只提供工具定义，尚未注册进入口，`/cost` 与状态行在 V4-4-2；②`ToolRunContext` 没有 `signal` 字段，所以用 `getSignal?: () => AbortSignal | undefined` 从入口取当前轮 signal（不改进程契约）；③子代理内部的 `readOnly` 工具也会过一次 gate（loop 对所有调用调 gate），V4-4-2 接真实 gate 时要确认这不影响体验。
 - **下次第一步**：V4-4-2 —— `src/index.ts` 注册 `createSubagentTool`（`onUsage` 累加 `costTotals`、`onProgress` 驱动 `subagentStatus`、`getSignal`），新增 `src/ui/subagent-status.ts` + `tests/subagent-status.test.ts`，`App` 状态行显示「子代理运行中…」。
+### 2026-12-06 · 会话 99（V4-4-2：子代理接线、进度与成本）
+
+- **做了什么**：`src/index.ts` 把 `subagent` 注册成第 7 个工具（`createSubagentTool`：`baseTools` 取未包装的本地工具、惰性 `systemPrompt`、`gate` 一次性赋值、`getSignal` 取当前轮 signal、`onUsage` 用 `addUsage` 累加 `costTotals`、`onProgress` 驱动控制器），先组 `ToolRegistry` 再由 `HookedToolRegistry` 包一层——子代理内部工具不触发 Hook，子代理本身仍受 Hook/权限闸约束；`runTurn` 在 `finally` 清空 `currentTurnSignal`。新增 `src/ui/subagent-status.ts`（`SUBAGENT_STATUS_TEXT`、幂等 start/end/clear/subscribe/current）；`App.tsx` 状态行按下述优先级显示「子代理运行中…」，`start-tui.tsx` 透传；`agent/loop.ts` 导出 `addUsage` 供入口与子代理共用。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/subagent-status.test.ts` **8 / 8**；`tests/config.test.ts` 38/38（工具数 6→7、断言含 `subagent`）；`npm test` **771（770 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `running=true text=子代理运行中…`、`totals={"promptTokens":11,…}`、`promptCalls=1`、`notifications=2`。证据 `spikes/.out/v4-4-2/`。
+- **产出**：`docs/v0.4/tasks.md` V4-4-2 → `done` + 证据块；`STATUS.md`（基线 771、下一步 V4-4-3）；本节。
+- **当前状态**：v0.4 的 12/16 task `done`，下一 task V4-4-3（阶段验收与 tag `v0.4-s3`）。
+- **遗留/设计说明**：①状态行优先级：审批 > 压缩 > 子代理 > 异步命令 > 工具运行 > 生成中 > 排队 > 就绪；②子代理的用量只进 `costTotals`，`/cost` 的展示文案未改（沿用「本会话累计」）；③`subagent` 是 `readOnly:true`，权限闸不会为它单独弹审批，但内部写操作仍逐个过闸；④真 TUI 的进度/成本属 B 级手工项。
+- **下次第一步**：V4-4-3 —— 按 `docs/v0.4/testing.md` §4「v0.4-s3」跑回归（含两个子代理测试文件），写 `docs/v0.4/acceptance/v0.4-s3.md`，打本地 tag `v0.4-s3`。
 
 
 

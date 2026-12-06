@@ -14,6 +14,7 @@ import type { CompressStatusController } from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
 import type { SkillStatusController } from "./skill-status.js";
 import type { HookStatusController } from "./hook-status.js";
+import type { SubagentStatusController } from "./subagent-status.js";
 import type { Theme } from "./theme.js";
 import type { Message } from "../types.js";
 
@@ -71,6 +72,7 @@ export interface StartTuiOptions {
   /** V4-3-2：Hook 加载摘要与执行提示桥。 */
   readonly hooksNotice?: string | undefined;
   readonly hookStatus?: HookStatusController | undefined;
+  readonly subagentStatus?: SubagentStatusController | undefined;
   /** V4-1-2：自定义命令清单（补全与 /help）。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（入口按 MEWCODE_THEME / NO_COLOR 解析后传入）。 */
@@ -117,6 +119,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     skillStatus,
     hooksNotice,
     hookStatus,
+  subagentStatus,
     customCommands,
     theme,
   } = options;
@@ -146,6 +149,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       skillStatus={skillStatus}
       hooksNotice={hooksNotice}
       hookStatus={hookStatus}
+      subagentStatus={subagentStatus}
       customCommands={customCommands}
       theme={theme}
     />,

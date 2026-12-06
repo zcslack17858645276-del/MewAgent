@@ -102,7 +102,7 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V4-4-1 | 子代理工具 | 新增 `src/tools/subagent.ts`；`tests/subagent.test.ts` | 假 LLM 两轮（工具→文本）跑通；嵌套 registry 不含 `subagent`（递归防护）；`maxSteps` 1–15 夹取；abort 透传；结果 30KB 截断且带步数/token；`readOnly: true` | 1.5 天 | V4-3-3 | done |
-| V4-4-2 | 接线、进度与成本 | 改 `src/index.ts`（注册工具、`onUsage` 累加、`onProgress`）、`src/ui/App.tsx`（状态行）、`src/ui/subagent-status.ts`；`tests/subagent-status.test.ts` | 子代理 token 计入 `/cost`；状态行「子代理运行中…」出现与消失；单次 >40k token 提示；计划模式下子代理可用而内部写操作被拒；主 UI 不出现子代理流式文本 | 1 天 | V4-4-1 | todo |
+| V4-4-2 | 接线、进度与成本 | 改 `src/index.ts`（注册工具、`onUsage` 累加、`onProgress`）、`src/ui/App.tsx`（状态行）、`src/ui/subagent-status.ts`；`tests/subagent-status.test.ts` | 子代理 token 计入 `/cost`；状态行「子代理运行中…」出现与消失；单次 >40k token 提示；计划模式下子代理可用而内部写操作被拒；主 UI 不出现子代理流式文本 | 1 天 | V4-4-1 | done |
 | V4-4-3 | 阶段验收与 tag `v0.4-s3` | `docs/v0.4/acceptance/v0.4-s3.md`；tag `v0.4-s3` | testing §4「v0.4-s3」全绿；真实一次"读模块给结论"子代理任务（B 级）记录；`/cost` 增量可说明；全量无回归 | 0.5 天 | V4-4-2 | todo |
 
 > **V4-4-1 证据（会话 98，2026-12-06）**
@@ -111,6 +111,12 @@
 > - 测试：`tests/subagent.test.ts` **16 / 16**（元数据、两轮工具→文本、嵌套 registry 不含 `subagent`、`resolveMaxSteps` 六种输入、15 步上限、`maxSteps=0`→1、signal 预中断、`getSignal` 优先、30KB 截断、`onUsage` 回传与 >40k 提示、gate 拒绝不执行且不崩、`onProgress` 含异常路径、空 task、嵌套 LLM 抛错收敛、system prompt 追加「## 子代理」、`truncateSubagentResult` 边界）。
 > - 验证：`tsc --noEmit` exit 0；`npm test` **763（762 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `子代理完成（2 步，290 token）：结论：模块结构清晰…`、`usages=[290]`、`phases=["start","end"]`。证据 `spikes/.out/v4-4-1/{subagent,typecheck,full,build,smoke}.txt`。
 > - 未接线：本 task 只提供工具定义，注册进 registry、`/cost` 与状态行在 V4-4-2；`src/types.ts` 未动、未加依赖。
+> **V4-4-2 证据（会话 99，2026-12-06）**
+> - 接线：`src/index.ts` 构造 `createSubagentTool`（`llm: client`、`baseTools`、惰性 `systemPrompt: () => buildTurnSystemPrompt()`、`gate` 一次性赋值、`getSignal: () => currentTurnSignal`、`contextTokens`、`onUsage` 用 `addUsage` 累加 `costTotals`、`onProgress` 驱动控制器），先注册进 `ToolRegistry` 再用 `HookedToolRegistry` 包一层——**子代理内部工具走未包装的 baseTools（不触发 Hook），子代理本身仍是普通工具（受 Hook 与权限闸约束）**；`runTurn` 在 `finally` 清空 `currentTurnSignal`，Esc 取消主循环时子代理一起停。
+> - 新增 `src/ui/subagent-status.ts`（`SUBAGENT_STATUS_TEXT="子代理运行中…"`、`start/end/clear/subscribe/current`，幂等、退订安全）；`App.tsx` 加 `subagentStatus` prop + 订阅 effect + 状态行分支（优先级：审批 > 压缩 > 子代理 > 命令 > 工具 > 生成 > 排队 > 就绪）；`start-tui.tsx` 透传。`src/agent/loop.ts` 导出 `addUsage(total, delta)` 供入口与子代理回传共用。
+> - 测试：新增 `tests/subagent-status.test.ts` 8 例（start/end 幂等与通知数、退订、clear、文案、`addUsage` 不可变累加、onUsage 回传、失败时 onProgress 仍以 end 收尾、`readOnly:true`）；`tests/config.test.ts` 的 TUI 工具数从 6 改 7 并断言 `subagent` 在列。
+> - 验证：`tsc --noEmit` exit 0；`npm test` **771（770 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `running=true text=子代理运行中…`、`totals={"promptTokens":11,…}`、`promptCalls=1`、`notifications=2`。证据 `spikes/.out/v4-4-2/{typecheck,subagent-status,config-test,full,build,smoke}.txt`。
+> - 未覆盖：真 TUI 里子代理的进度/成本（B 级手工，需真实 API）；`/cost` 的展示沿用既有 `costTotals`，未改格式化。
 ## V4-5 · Plan 模式（1.5–2 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |

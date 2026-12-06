@@ -97,6 +97,16 @@ export interface UsageSummary {
   readonly estimatedTurns: number;
 }
 
+/** 累加两份用量；入口与子代理回传共用同一套字段语义。 */
+export function addUsage(total: UsageSummary, delta: UsageSummary): UsageSummary {
+  return {
+    promptTokens: total.promptTokens + delta.promptTokens,
+    completionTokens: total.completionTokens + delta.completionTokens,
+    totalTokens: total.totalTokens + delta.totalTokens,
+    estimatedTurns: total.estimatedTurns + delta.estimatedTurns,
+  };
+}
+
 /** `runAgent` 的返回值：消息历史 + 结束原因，便于调用方持久化/展示。 */
 export interface AgentLoopResult {
   readonly messages: Message[];

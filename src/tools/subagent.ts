@@ -41,8 +41,8 @@ export interface SubagentToolOptions {
   readonly llm: LlmClient;
   /** 子代理可用的工具（不应包含 subagent 自身；即使包含也会被过滤掉）。 */
   readonly baseTools: ToolRegistry;
-  /** 主 system prompt，子代理会在其末尾追加「## 子代理」段。 */
-  readonly systemPrompt?: string;
+  /** 主 system prompt（字符串或惰性求值），子代理会在其末尾追加「## 子代理」段。 */
+  readonly systemPrompt?: string | (() => string);
   /** 父级权限闸：子代理内部每次工具调用都用它（ADR-0002 §2.3）。 */
   readonly gate?: (call: ToolCall) => Promise<GateResult>;
   /** 上下文预算；透传给嵌套 loop，但不传压缩函数。 */
@@ -91,13 +91,16 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
 
       const maxSteps = resolveMaxSteps(args["maxSteps"], options.defaultMaxSteps);
       const signal = options.getSignal?.() ?? options.signal;
+      // 惰性取值：主提示词每轮可能变（memory/skill），只有真正派发时才生成。
+      const mainPrompt =
+        typeof options.systemPrompt === "function" ? options.systemPrompt() : options.systemPrompt;
       options.onProgress?.("start");
       try {
         const result = await runAgent({
           llm: options.llm,
           tools: nestedTools,
           workspace: ctx.workspace,
-          systemPrompt: buildSubagentSystemPrompt(options.systemPrompt),
+          systemPrompt: buildSubagentSystemPrompt(mainPrompt),
           messages: [{ role: "user", content: task }],
           ...(options.gate === undefined ? {} : { gate: options.gate }),
           maxSteps,

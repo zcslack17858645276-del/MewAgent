@@ -43,6 +43,8 @@ import { formatRetryStatus } from "./retry-status.js";
 import { formatSkillStatus } from "./skill-status.js";
 import type { SkillStatusController } from "./skill-status.js";
 import type { HookStatusController } from "./hook-status.js";
+import { SUBAGENT_STATUS_TEXT } from "./subagent-status.js";
+import type { SubagentStatusController } from "./subagent-status.js";
 import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
 import type { CustomCommandInfo, SlashOutcome } from "./commands.js";
@@ -145,6 +147,7 @@ export interface AppProps {
   readonly hooksNotice?: string | undefined;
   /** V4-3-2：Hook 执行提示桥（拦截/告警/脚本输出）。 */
   readonly hookStatus?: HookStatusController | undefined;
+  readonly subagentStatus?: SubagentStatusController | undefined;
   /** V4-1-2：自定义命令清单（补全候选与 `/help` 展示）。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（由入口按 `MEWCODE_THEME` / `NO_COLOR` 解析）；缺省带色。 */
@@ -189,6 +192,7 @@ export function App({
   skillStatus,
   hooksNotice,
   hookStatus,
+  subagentStatus,
   customCommands,
   theme = DEFAULT_THEME,
   streamThrottleMs = 50,
@@ -273,6 +277,8 @@ export function App({
   const [cursorPosition, setCursorState] = useState<CursorPosition | undefined>(undefined);
   // V3-2-4：压缩状态行可见性。压缩本身在 runTurn 内，UI 只订阅桥的 start/end。
   const [compressVisible, setCompressVisible] = useState(false);
+  // V4-4-2：子代理运行中（状态行用；与压缩同一优先级序列，压缩更高）。
+  const [subagentRunning, setSubagentRunning] = useState(false);
   const compressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // V4-2-2：当前激活的技能名；空闲状态行显示「技能: <name>」。
   const [skillName, setSkillName] = useState<string | null>(() => skillStatus?.current() ?? null);
@@ -657,6 +663,18 @@ export function App({
     });
   }, [appendEntry, hookStatus]);
 
+  // V4-4-2：子代理桥 → 状态行「子代理运行中…」；结束（成功/失败/取消）立刻收回。
+  useEffect(() => {
+    if (subagentStatus === undefined) {
+      return;
+    }
+
+    const syncSubagent = (): void => {
+      setSubagentRunning(subagentStatus.current());
+    };
+    syncSubagent();
+    return subagentStatus.subscribe(syncSubagent);
+  }, [subagentStatus]);
   // V3-2-4：压缩桥 → 状态行 + 「已压缩 N 轮」系统消息。
   //
   // 每次请求前都会过一遍压缩器，多数时候是空操作（几十毫秒），所以状态行延迟
@@ -825,6 +843,11 @@ export function App({
       return COMPRESS_STATUS_TEXT;
     }
 
+    // V4-4-2：子代理在跑时明确告诉用户"这只是工具调用"；它的流式文本不进主历史区。
+    if (subagentRunning) {
+      return SUBAGENT_STATUS_TEXT;
+    }
+
     // V4-1-3：异步命令（/compact）等待结果期间占住 busy，避免继续提交造成历史覆盖。
     if (phase === "compacting") {
       return "正在执行命令… Esc 取消";
@@ -868,6 +891,7 @@ export function App({
     queue.length,
     retryNotice,
     skillName,
+    subagentRunning,
     toolStatus,
   ]);
 

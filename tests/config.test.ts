@@ -607,7 +607,9 @@ test("main：TTY 下启动交互 TUI（注入 startTui，退出 0）", async () 
     assert.equal(tui.config.model, DEFAULT_MOCK_MODEL);
     assert.equal(tui.version, readPackageVersion());
     assert.ok(tui.toolNames.includes("read_file"));
-    assert.equal(tui.toolNames.length, 6);
+    // V4-4-2：subagent 作为第 7 个工具注册进 TUI。
+    assert.ok(tui.toolNames.includes("subagent"));
+    assert.equal(tui.toolNames.length, 7);
 
     // S2-7：TUI 的 runTurn 走完整 Agent Loop（mock 剧本：工具调用 → 真实执行 → 最终文本）。
     const events: AgentEvent[] = [];

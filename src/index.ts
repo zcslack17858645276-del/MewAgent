@@ -11,7 +11,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { runAgent } from "./agent/loop.js";
+import { addUsage, runAgent } from "./agent/loop.js";
 import type { UsageSummary } from "./agent/loop.js";
 import { buildSystemPrompt } from "./agent/prompt.js";
 import {
@@ -49,9 +49,11 @@ import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
 import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
-import type { LlmClient, Message, ToolResult } from "./types.js";
+import type { Gate, LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
 import { HookedToolRegistry } from "./tools/hooked-registry.js";
+import { ToolRegistry } from "./tools/registry.js";
+import { createSubagentTool } from "./tools/subagent.js";
 import type { HookNotice } from "./tools/hooked-registry.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./ui/App.js";
 import { createApprovalController } from "./ui/approval.js";
@@ -79,6 +81,7 @@ import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
 import { createSkillStatusController } from "./ui/skill-status.js";
+import { createSubagentStatusController } from "./ui/subagent-status.js";
 import { createCompressStatusController } from "./ui/compress-status.js";
 import { createTheme, resolveThemeMode } from "./ui/theme.js";
 import { probeConnection } from "./setup/probe.js";
@@ -770,10 +773,47 @@ export async function main(
     const hooks = loadHooks({ workspace: config.workspace, env });
     const hookStatus = createHookStatusController();
     const baseTools = createDefaultRegistry(mcp.tools);
+    // V4-4-2：子代理工具先注册、Hook 后包一层——子代理内部工具走未包装的 baseTools，
+    // 因此内部调用不触发工具钩子（ADR-0003），而子代理本身仍受钩子与权限闸约束。
+    let permissionGate: Gate | undefined;
+    let currentTurnSignal: AbortSignal | undefined;
+    const subagentStatus = createSubagentStatusController();
+    const subagentTool = createSubagentTool({
+      llm: client,
+      baseTools,
+      // 惰性求值：每轮主提示词可能随 memory/skill 变化，派发时才生成。
+      systemPrompt: () => buildTurnSystemPrompt(),
+      gate: async (call) =>
+        permissionGate === undefined
+          ? { allow: false, reason: "权限闸尚未就绪。" }
+          : permissionGate(call),
+      getSignal: () => currentTurnSignal,
+      contextTokens: readContextTokens(env),
+      onUsage: (usage) => {
+        costTotals = addUsage(costTotals, usage);
+      },
+      onProgress: (phase) => {
+        if (phase === "start") {
+          subagentStatus.start();
+        } else {
+          subagentStatus.end();
+        }
+      },
+    });
+    const localTools = new ToolRegistry([
+      ...baseTools.names().map((name) => {
+        const tool = baseTools.get(name);
+        if (tool === undefined) {
+          throw new Error(`内部错误：工具 ${name} 不存在。`);
+        }
+        return tool;
+      }),
+      subagentTool,
+    ]);
     const tools =
       hooks.hooks.length === 0
-        ? baseTools
-        : new HookedToolRegistry(baseTools, hooks.hooks, {
+        ? localTools
+        : new HookedToolRegistry(localTools, hooks.hooks, {
             onNotice: (notice: HookNotice) => hookStatus.report(notice),
           });
     // 启动提示合并成一条：配置问题在前，项目级扩展警告在后（ADR-0003 要求显式提示）。
@@ -835,8 +875,13 @@ export async function main(
       mode: "interactive",
       ask: approvals.ask,
     });
+    // 子代理工具在构造期就拿不到 gate（gate 依赖含该工具的 registry），用一次性赋值补上。
+    permissionGate = permissions.gate;
     const runTurn: RunAgentTurn = async (messages, { signal, emit }) => {
-      const result = await runAgent({
+      // 子代理的 signal 从当前轮取：Esc/Ctrl+C 取消主循环时子代理也停。
+      currentTurnSignal = signal;
+      try {
+        const result = await runAgent({
         llm: client,
         tools,
         workspace: config.workspace,
@@ -858,16 +903,15 @@ export async function main(
         },
       });
       // V3-2-2：把本轮用量累加进会话总量；纯中断（无 usage）不计。
+      // V4-4-2：子代理的用量在 onUsage 里已经累加，这里只收主循环的部分。
       const usage = result.usage;
       if (usage !== undefined) {
-        costTotals = {
-          promptTokens: costTotals.promptTokens + usage.promptTokens,
-          completionTokens: costTotals.completionTokens + usage.completionTokens,
-          totalTokens: costTotals.totalTokens + usage.totalTokens,
-          estimatedTurns: costTotals.estimatedTurns + usage.estimatedTurns,
-        };
+        costTotals = addUsage(costTotals, usage);
       }
       return result;
+      } finally {
+        currentTurnSignal = undefined;
+      }
     };
     const persistMessages = (messages: readonly Message[]): SessionHeaderInfo | undefined => {
       const saved = saveSession(config.workspace, modelController.currentModel, messages, {
@@ -1019,6 +1063,7 @@ export async function main(
         skillStatus,
         hooksNotice: hooksNotice === "" ? undefined : hooksNotice,
         hookStatus,
+        subagentStatus,
         commandsNotice,
         customCommands: customCommandInfos,
         theme,
