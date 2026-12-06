@@ -1191,11 +1191,20 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **产出**：`docs/v0.4/tasks.md` V4-4-2 → `done` + 证据块；`STATUS.md`（基线 771、下一步 V4-4-3）；本节。
 - **当前状态**：v0.4 的 12/16 task `done`，下一 task V4-4-3（阶段验收与 tag `v0.4-s3`）。
 - **遗留/设计说明**：①状态行优先级：审批 > 压缩 > 子代理 > 异步命令 > 工具运行 > 生成中 > 排队 > 就绪；②子代理的用量只进 `costTotals`，`/cost` 的展示文案未改（沿用「本会话累计」）；③`subagent` 是 `readOnly:true`，权限闸不会为它单独弹审批，但内部写操作仍逐个过闸；④真 TUI 的进度/成本属 B 级手工项。
-- **同日补充**：用户发现 `/cost` 只显示合计、看不出子代理花了多少。已加 `CostSnapshot.subagent` 与「其中子代理」明细行（0 时不显示、估算轮次带 ≈），并把标题「本次运行」改为「本会话累计」（对齐 V3-2-3 口径）；`tests/cost.test.ts` 17 例，全量 774。- **下次第一步**：V4-4-3 —— 按 `docs/v0.4/testing.md` §4「v0.4-s3」跑回归（含两个子代理测试文件），写 `docs/v0.4/acceptance/v0.4-s3.md`，打本地 tag `v0.4-s3`。
+- **同日补充**：用户发现 `/cost` 只显示合计、看不出子代理花了多少。已加 `CostSnapshot.subagent` 与「其中子代理」明细行（0 时不显示、估算轮次带 ≈），并把标题「本次运行」改为「本会话累计」（对齐 V3-2-3 口径）；`tests/cost.test.ts` 17 例，全量 774。
+- **下次第一步**：V4-4-3 —— 按 `docs/v0.4/testing.md` §4「v0.4-s3」跑回归（含两个子代理测试文件），写 `docs/v0.4/acceptance/v0.4-s3.md`，打本地 tag `v0.4-s3`。
 
 
 
 
+### 2026-12-06 · 会话 100（V4-4-3：S3 阶段验收与 tag `v0.4-s3`）
+
+- **做了什么**：按 `docs/v0.4/testing.md` §4「v0.4-s3」跑真实 A 级回归（`spikes/.out/v4-4-3/`）：`tsc --noEmit` exit 0、10 个定向文件 **195/195**、`npm test` **774（773 pass + 1 skip + 0 fail）**、`npm run build` exit 0、`src/types.ts` 对 v0.3.0 **0 行**、依赖 4/4、`npm pack --dry-run` 129 files / 248.0 kB；写 `docs/v0.4/acceptance/v0.4-s3.md`（A 级 8 项 + S3 能力对照 9 条 + 失败路径 + B 级 5 项待用户 + 费用 + 风险 + 结论）；`tasks.md` V4-4-3 → done + 证据块；`STATUS.md` 更新；打本地 annotated tag `v0.4-s3`。
+- **验证（A 级）**：见上，全部真实执行；证据文件逐项落盘。
+- **产出**：`docs/v0.4/acceptance/v0.4-s3.md`、`docs/v0.4/tasks.md`、`STATUS.md`、本节，以及 tag `v0.4-s3`（本地）。
+- **当前状态**：v0.4 的 13/16 task `done`（V4-0-1、V4-1-1/2、V4-2-1/2/3、V4-3-1/2/3、V4-4-1/2/3），下一 task V4-5-1（Plan 模式）。
+- **遗留/坑**：第一次写验收文档的 PowerShell 脚本在中途失败（`-replace` 链式正则把变量替换掉了），导致文档从未落盘、后续 commit/tag 只是在空改动上执行——**教训：用脚本写中文长文档后必须 `Test-Path` + 读回首行校验，不能只看 ExitCode**；本次已按真实证据重写并重新打 tag。
+- **下次第一步**：V4-5-1 —— 新增 `src/agent/plan-mode.ts` 控制器（`enabled` 开关 + `PROGRESS.md` 草稿读写）、prompt 注入「## 计划模式」、`/plan` 命令、App 状态行后缀，测试 `tests/plan-mode.test.ts`。
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |

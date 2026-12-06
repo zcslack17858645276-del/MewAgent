@@ -103,7 +103,7 @@
 |---|---|---|---|---|---|---|
 | V4-4-1 | 子代理工具 | 新增 `src/tools/subagent.ts`；`tests/subagent.test.ts` | 假 LLM 两轮（工具→文本）跑通；嵌套 registry 不含 `subagent`（递归防护）；`maxSteps` 1–15 夹取；abort 透传；结果 30KB 截断且带步数/token；`readOnly: true` | 1.5 天 | V4-3-3 | done |
 | V4-4-2 | 接线、进度与成本 | 改 `src/index.ts`（注册工具、`onUsage` 累加、`onProgress`）、`src/ui/App.tsx`（状态行）、`src/ui/subagent-status.ts`；`tests/subagent-status.test.ts` | 子代理 token 计入 `/cost`；状态行「子代理运行中…」出现与消失；单次 >40k token 提示；计划模式下子代理可用而内部写操作被拒；主 UI 不出现子代理流式文本 | 1 天 | V4-4-1 | done |
-| V4-4-3 | 阶段验收与 tag `v0.4-s3` | `docs/v0.4/acceptance/v0.4-s3.md`；tag `v0.4-s3` | testing §4「v0.4-s3」全绿；真实一次"读模块给结论"子代理任务（B 级）记录；`/cost` 增量可说明；全量无回归 | 0.5 天 | V4-4-2 | todo |
+| V4-4-3 | 阶段验收与 tag `v0.4-s3` | `docs/v0.4/acceptance/v0.4-s3.md`；tag `v0.4-s3` | testing §4「v0.4-s3」全绿；真实一次"读模块给结论"子代理任务（B 级）记录；`/cost` 增量可说明；全量无回归 | 0.5 天 | V4-4-2 | done |
 
 > **V4-4-1 证据（会话 98，2026-12-06）**
 > - 新增 `src/tools/subagent.ts`（约 250 行）：`createSubagentTool(options)` 返回 `readOnly:true` 的 `subagent` 工具；嵌套 `runAgent` 用 `withoutSubagent(baseTools)` 构造的 registry（结构上排除递归）；`emit` 丢弃、进度走 `onProgress("start"|"end")`、用量走 `onUsage`、`contextTokens` 透传但**不传 `compress`**、同一 `gate` 实例逐次过闸。
@@ -118,6 +118,12 @@
 > - 验证：`tsc --noEmit` exit 0；`npm test` **771（770 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `running=true text=子代理运行中…`、`totals={"promptTokens":11,…}`、`promptCalls=1`、`notifications=2`。证据 `spikes/.out/v4-4-2/{typecheck,subagent-status,config-test,full,build,smoke}.txt`。
 > - 未覆盖：真 TUI 里子代理的进度/成本（B 级手工，需真实 API）。
 > - 补充（同日）：`/cost` 增「其中子代理：输入 X / 输出 Y token（合计 Z）」一行（`CostSnapshot.subagent`，为 0 时不显示）；标题文案由「本次运行」改为「本会话累计」以对齐 V3-2-3 的会话级口径；`tests/cost.test.ts` 增至 17 例（明细行、0 不显示、≈）；全量 **774（773 pass + 1 skip + 0 fail）**。
+> **V4-4-3 证据（会话 100，2026-12-06）**
+> - A 级回归（真实执行，证据 `spikes/.out/v4-4-3/`）：`tsc --noEmit` exit 0；10 个定向测试文件 **195/195**；`npm test` **774（773 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；`git diff v0.3.0 -- src/types.ts` **0 行**；依赖 runtime 4 / dev 4；`npm pack --dry-run` → `mewagent-0.3.0.tgz`，129 files / 248.0 kB。
+> - 产出 `docs/v0.4/acceptance/v0.4-s3.md`（A 级 8 项、S3 能力对照 9 条、失败路径、B 级 5 项待用户、费用 $0、风险 4 条、结论允许 tag）。
+> - 打本地 annotated tag `v0.4-s3`（指向本次验收提交）；`STATUS.md` 更新为「V4-4-3 完成，下一步 V4-5-1」；`HANDOFF.md` 记会话 100。
+> - 说明：首次执行时 `docs/v0.4/acceptance/v0.4-s3.md` 实际未落盘（脚本报错被忽略），本次重新按真实证据编写，数字全部来自 `spikes/.out/v4-4-3/`。
+> - 未覆盖：真 TUI 的子代理任务、审批、Esc 与 `/cost` 增量（B 级手工，需真实 API）。
 ## V4-5 · Plan 模式（1.5–2 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
