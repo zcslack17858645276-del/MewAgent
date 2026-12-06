@@ -1,7 +1,7 @@
-# STATUS：MewAgent 当前状态
+﻿# STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 最后更新：2026-12-05 · 会话 94（V4-2-3 阶段验收与 tag `v0.4-s1`）
+> 最后更新：2026-12-06 · 会话 95（V4-3-1 Hook 配置与执行器）
 
 ## 版本与阶段
 
@@ -9,9 +9,9 @@
 |---|---|
 | 已发布 | `mewagent@0.2.0`（npm latest，MIT） |
 | 待发布 | `v0.3.0`：tag 已推送、Release run 失败在 npm `ENEEDAUTH`（Trusted Publisher 未配置）；代码与文档已就绪 |
-| 进行中 | v0.4：V4-0-1、V4-1-1、V4-1-2、V4-2-1、V4-2-2、V4-2-3 已完成（S1 已验收，tag `v0.4-s1` 本地），下一 task V4-3-1（Hook） |
+| 进行中 | v0.4：S1（命令+Skill）已验收（tag `v0.4-s1` 本地）、V4-3-1 已完成，下一 task V4-3-2（Hook 工具接线） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；16 task / 约 12–15 会话；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | `npm test` → 717（716 pass + 1 skip + 0 fail），27 suites |
+| 测试基线 | `npm test` → 737（736 pass + 1 skip + 0 fail），29 suites |
 | 类型/构建 | `tsc --noEmit` 0 错；`npm run build` 0 |
 
 ## tag
@@ -24,7 +24,7 @@
 
 ## 下一步
 
-1. **V4-3-1（Hook 配置与执行器）**：新增 `src/hooks/config.ts`、`src/hooks/runner.ts` 与 `tests/hooks.test.ts`；先读 `docs/v0.4/tasks.md` V4-3-1 行、`docs/v0.4/testing.md` V4-3-1 小节与 `docs/adr/0003-extension-trust.md`。
+1. **V4-3-2（Hook 工具接线）**：新增 `src/tools/hooked-registry.ts`，改 `src/index.ts`（session 事件、配置加载、notice、项目级警告）；先读 `docs/v0.4/tasks.md` V4-3-2 行、`docs/v0.4/testing.md` V4-3-2 小节与 `docs/adr/0003-extension-trust.md` §2.5。
 2. **S1 的 B 级手工项**：`docs/v0.4/acceptance/v0.4-s1.md` §2 的 5 项（真 TUI `/help`/补全/状态行/真技能/真命令），需你在 TUI 里过一遍并回填 ⏳ → ✅。
 3. **v0.3.0 发布（用户操作）**：npmjs.com 配 Trusted Publisher（repo `zcslack17858645276-del/MewAgent`、workflow `release.yml`、environment 留空）→ `gh run rerun 47481788516 --failed`（tag 已在远端，无需重打）。
 3. **B 级回填**：`docs/v0.3/checklist.md` 的 6 ⚠️ + 4 ⏳；`acceptance/v0.3.0-release.md` 签字。

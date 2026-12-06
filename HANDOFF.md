@@ -1148,6 +1148,15 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留/坑**：验收时 `NO_COLOR=1` 只影响真 TUI 的颜色，不影响纯函数断言；冒烟脚本从 `spikes/.out/` 引用 `dist` 需要 `../../../dist` 三级相对路径。
 - **下次第一步**：V4-3-1 —— 先读 `docs/v0.4/tasks.md` V4-3-1 行、`docs/v0.4/testing.md` V4-3-1 小节与 `docs/adr/0003-extension-trust.md`（Hook 信任边界）。
 
+### 2026-12-06 · 会话 95（V4-3-1：Hook 配置与执行器）
+
+- **做了什么**：新增 `src/hooks/config.ts`（`hooks.json` 解析：`{"hooks":{...}}` 或顶层事件简写；四类事件；`command`/`match`/`timeoutMs` 校验；用户级默认、项目级需 `MEWCODE_PROJECT_HOOKS=1`、`MEWCODE_HOOKS=0` 完全不读文件；解析失败降级 notice；项目级开启返回警告）与 `src/hooks/runner.ts`（`spawn(shell:true)` + stdin JSON、stdout/stderr 各 2KB 截断、默认 5s 超时 kill、`before_tool` 退出码 2 拦截并把 ≤500 字原因回填、其它失败只告警、`match` 筛选、命中拦截即短路）。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/hooks.test.ts` **20/20**（配置 10 + 执行器 10）；`npm test` **737（736 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v4-3-1/{typecheck,hooks,full,build}.txt`。
+- **产出**：`docs/v0.4/tasks.md` V4-3-1 → `done` + 证据块；`STATUS.md` 基线 737、下一步 V4-3-2；本节。
+- **当前状态**：v0.4 的 8/16 task `done`，下一 task V4-3-2（工具钩子接线）。
+- **遗留/设计说明**：①`timeoutMs` 只覆盖单次 hook，`MEWCODE_HOOKS` 总开关优先；②hook 脚本按顺序执行、命中拦截即停止，避免无意义开销；③Windows 下 `child.kill()` 只杀 shell 进程，脚本若有子进程可能残留（记为已知限制，V4-3-3 验收时观察）；④执行器不负责打印，由 V4-3-2 的接线层把 `hookFailureWarnings` 转成 UI 提示。
+- **下次第一步**：V4-3-2 —— 新增 `src/tools/hooked-registry.ts`，把 `runHooks` 接进 `ToolRegistry.run`，并在 `index.ts` 接 session 事件与启动 notice/警告。
+
 
 
 

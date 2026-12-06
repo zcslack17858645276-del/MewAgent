@@ -1,4 +1,4 @@
-﻿# MewAgent v0.4 任务看板
+# MewAgent v0.4 任务看板
 
 > **唯一状态来源**：本文件。状态只允许 `todo` / `doing` / `blocked` / `done`，一次只有一个 task 处于 `doing`。
 > 估时口径：一个"会话"≈ 半个工作日。0.5 天的小 task 允许与同阶段相邻 task 合并到一个会话，但状态与证据仍按 task 分开记。
@@ -71,9 +71,16 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V4-3-1 | 配置与执行器 | 新增 `src/hooks/config.ts`、`src/hooks/runner.ts`；`tests/hooks.test.ts` | 配置校验（坏 JSON/未知 event/缺 command/非法 timeoutMs）给出可读错误；spawn `shell:true`；stdin JSON 含 event/tool/result；stdout/stderr 各截 2KB；默认 5s 超时 kill；`before_tool` 退出码 2 拦截并把原因回填；其它失败只告警 | 1.5 天 | V4-2-3 | todo |
+| V4-3-1 | 配置与执行器 | 新增 `src/hooks/config.ts`、`src/hooks/runner.ts`；`tests/hooks.test.ts` | 配置校验（坏 JSON/未知 event/缺 command/非法 timeoutMs）给出可读错误；spawn `shell:true`；stdin JSON 含 event/tool/result；stdout/stderr 各截 2KB；默认 5s 超时 kill；`before_tool` 退出码 2 拦截并把原因回填；其它失败只告警 | 1.5 天 | V4-2-3 | done |
 | V4-3-2 | 工具钩子接线 | 新增 `src/tools/hooked-registry.ts`；改 `src/index.ts`（session 事件、配置加载、notice）；`tests/hooks-registry.test.ts` | 未配置时行为与 v0.3 一致；`match` 正则匹配；项目级需 `MEWCODE_PROJECT_HOOKS=1` 且启动告警；`MEWCODE_HOOKS=0` 全关；子代理内部工具不触发钩子 | 1 天 | V4-3-1 | todo |
 | V4-3-3 | 阶段验收与 tag `v0.4-s2` | `docs/v0.4/acceptance/v0.4-s2.md`；tag `v0.4-s2` | testing §4「v0.4-s2」全绿；真实脚本（成功/拦截/超时）手工过；无配置时零开销；全量测试无回归 | 0.5 天 | V4-3-2 | todo |
+
+> **V4-3-1 证据（会话 95，2026-12-06）**
+> - `src/hooks/config.ts`：`hooks.json` 支持 `{"hooks":{...}}` 与顶层事件简写两种写法；四类事件（`session_start`/`before_tool`/`after_tool`/`session_end`）；`command` 非空、`match` 配置期编译、`timeoutMs` 必须 1–120000 整数；未知 event/字段/顶层多余键都给可读原因；文件 64KB、条目 64 条上限；用户级默认启用、项目级需 `MEWCODE_PROJECT_HOOKS=1`、`MEWCODE_HOOKS=0` 时完全不读文件（readFile 计数为 0）；项目级开启返回「已启用项目级扩展…请确认可信」警告；所有解析失败降级为一条 notice。
+> - `src/hooks/runner.ts`：`spawn(command, { shell: true })`，stdin 写 `{event, tool:{name,arguments}, result?}`；stdout/stderr 各截 2KB 并带 `stdoutTruncated`/`stderrTruncated`；默认 5s（`hook.timeoutMs` 可覆盖，超时 kill 并标记 `timedOut`）；`before_tool` 退出码 2 → `blocked` + 原因（stderr trim 后 ≤500 字符，缺省给「脚本以退出码 2 结束但未输出原因」），其它事件退出码 2 不拦截；退出码 1/超时/spawn 失败只进 `hookFailureWarnings`；`match` 与事件筛选；命中拦截即停止后续 hook。
+> - 测试：`tests/hooks.test.ts` **20 例**（配置 10 + 执行器 10），含坏 JSON、未知 event、缺 command、非法 timeoutMs、非法 match、开关不读文件、项目级默认关/开启合并、stdin payload 不含 apiKey、退出码 2 拦截与缺省原因、非 before 事件不拦截、退出码 1 告警、超时 kill、2KB 截断、500 字原因、match 筛选、短路。
+> - 验证：`tsc --noEmit` exit 0；`node --import tsx --test tests/hooks.test.ts` **20/20**；`npm test` **737（736 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v4-3-1/{typecheck,hooks,full,build}.txt`。
+> - 未做（留给 V4-3-2）：`HookedToolRegistry`、session 事件接线、启动 notice/警告打印、子代理内部工具不触发。
 
 ## V4-4 · SubAgent（2.5–3 天）
 
