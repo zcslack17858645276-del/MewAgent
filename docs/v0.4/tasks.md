@@ -72,7 +72,7 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V4-3-1 | 配置与执行器 | 新增 `src/hooks/config.ts`、`src/hooks/runner.ts`；`tests/hooks.test.ts` | 配置校验（坏 JSON/未知 event/缺 command/非法 timeoutMs）给出可读错误；spawn `shell:true`；stdin JSON 含 event/tool/result；stdout/stderr 各截 2KB；默认 5s 超时 kill；`before_tool` 退出码 2 拦截并把原因回填；其它失败只告警 | 1.5 天 | V4-2-3 | done |
-| V4-3-2 | 工具钩子接线 | 新增 `src/tools/hooked-registry.ts`；改 `src/index.ts`（session 事件、配置加载、notice）；`tests/hooks-registry.test.ts` | 未配置时行为与 v0.3 一致；`match` 正则匹配；项目级需 `MEWCODE_PROJECT_HOOKS=1` 且启动告警；`MEWCODE_HOOKS=0` 全关；子代理内部工具不触发钩子 | 1 天 | V4-3-1 | todo |
+| V4-3-2 | 工具钩子接线 | 新增 `src/tools/hooked-registry.ts`；改 `src/index.ts`（session 事件、配置加载、notice）；`tests/hooks-registry.test.ts` | 未配置时行为与 v0.3 一致；`match` 正则匹配；项目级需 `MEWCODE_PROJECT_HOOKS=1` 且启动告警；`MEWCODE_HOOKS=0` 全关；子代理内部工具不触发钩子 | 1 天 | V4-3-1 | done |
 | V4-3-3 | 阶段验收与 tag `v0.4-s2` | `docs/v0.4/acceptance/v0.4-s2.md`；tag `v0.4-s2` | testing §4「v0.4-s2」全绿；真实脚本（成功/拦截/超时）手工过；无配置时零开销；全量测试无回归 | 0.5 天 | V4-3-2 | todo |
 
 > **V4-3-1 证据（会话 95，2026-12-06）**
@@ -81,6 +81,15 @@
 > - 测试：`tests/hooks.test.ts` **20 例**（配置 10 + 执行器 10），含坏 JSON、未知 event、缺 command、非法 timeoutMs、非法 match、开关不读文件、项目级默认关/开启合并、stdin payload 不含 apiKey、退出码 2 拦截与缺省原因、非 before 事件不拦截、退出码 1 告警、超时 kill、2KB 截断、500 字原因、match 筛选、短路。
 > - 验证：`tsc --noEmit` exit 0；`node --import tsx --test tests/hooks.test.ts` **20/20**；`npm test` **737（736 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v4-3-1/{typecheck,hooks,full,build}.txt`。
 > - 未做（留给 V4-3-2）：`HookedToolRegistry`、session 事件接线、启动 notice/警告打印、子代理内部工具不触发。
+
+> **V4-3-2 证据（会话 96，2026-12-06）**
+> - `src/tools/hooked-registry.ts`：`HookedToolRegistry` 继承 `ToolRegistry`，只对**已注册工具**跑钩子（未知工具/空名直接走底层，避免用不可信名字去 match）；参数 `parseHookArguments` 把 JSON 对象解析成对象、坏 JSON 原样传字符串；`before_tool` 退出码 2 → 返回 `{ok:false, output:"Error: Hook 阻止了工具调用 <name>：<原因>…"}` 且工具不执行；其它失败/超时只经 `onNotice` 告警；成功 hook 的 stdout 转成 `Hook <event>：<首行>`（≤200 字）；工具输出写进 `after_tool` 的 stdin 时截 4KB；`withoutHooks()` 返回底层注册表（子代理用，ADR-0002）。
+> - 接线（`src/index.ts`）：启动时 `loadHooks` 一次，`hooks.length === 0` 时**直接用原始 registry**（零额外开销，行为与 v0.3 一致）；`MEWCODE_HOOKS=0` / 项目级默认关闭由配置层保证；headless 把 notice、项目级警告、执行提示都写 stderr（`[Hook]` 前缀），TUI 把 notice/警告合成 `hooksNotice` 首次提示、执行提示经 `src/ui/hook-status.ts` 桥写入历史区（拦截/告警用错误色）；`session_start` 在 TUI/headless 启动时、`session_end` 在 finally 中（关闭 MCP 之前）各跑一次。
+> - 测试：`tests/hooks-registry.test.ts` **10 例**（无 hook 等价、before→工具→after 顺序、拦截不执行且原因回填、match 不匹配不 spawn、after 收到 ok/output、hook 失败只告警、成功输出转 info、`withoutHooks` 绕过钩子、未知工具不触发、参数解析四形态）。连同 `tests/hooks.test.ts` 20 例，本次定向 **30/30**。
+> - 验证：`tsc --noEmit` exit 0；`npm test` **747（746 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0。证据 `spikes/.out/v4-3-2/{typecheck-2,unit-2,full,build}.txt`。
+> - 编译产物冒烟 `spikes/.out/v4-3-2/smoke.mjs`（引用 `dist`）：`order=start,before,tool,after`、`info=Hook before_tool：before 输出 | Hook after_tool：after 输出`、`blocked=Hook 阻止了工具 write：路径受保护`、`MEWCODE_HOOKS=0` 时 hook 数为 0 → `ok: hooks-registry smoke passed`（`smoke.txt`）。
+> - 未覆盖（B 级手工）：真实 TUI 里看到脚本输出/拦截提示、真实 headless 的 `session_start` 打印。
+> - 「子代理内部工具不触发钩子」当前由 `withoutHooks()` 提供并被单测覆盖（V4-3-2 阶段子代理尚不存在）；V4-4-1/V4-4-2 接线子代理时必须使用该入口，届时用真实计数复核。
 
 ## V4-4 · SubAgent（2.5–3 天）
 

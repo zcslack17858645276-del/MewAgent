@@ -42,14 +42,20 @@ import { createMockLlmClient } from "./llm/mock.js";
 import { createOpenAiLlmClient, LlmHttpError } from "./llm/openai.js";
 import type { FetchLike } from "./llm/openai.js";
 import { DEFAULT_RETRY_POLICY, clampRetryMax } from "./llm/retry.js";
+import { loadHooks } from "./hooks/config.js";
+import type { HookDefinition } from "./hooks/config.js";
+import { hookFailureWarnings, runHooks } from "./hooks/runner.js";
 import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
 import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
 import type { LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
+import { HookedToolRegistry } from "./tools/hooked-registry.js";
+import type { HookNotice } from "./tools/hooked-registry.js";
 import type { RunAgentTurn, SessionHeaderInfo } from "./ui/App.js";
 import { createApprovalController } from "./ui/approval.js";
+import { createHookStatusController } from "./ui/hook-status.js";
 import {
   SLASH_COMMAND_NAMES,
   createSlashContext,
@@ -348,7 +354,15 @@ async function runRealHeadless(
 
   // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
   const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
-  const tools = createDefaultRegistry(mcp.tools);
+  // V4-3-2：Hook 启动时读一次；没有 hook 时保持原始 registry（零额外开销）。
+  const hooks = loadHooks({ workspace: config.workspace, env });
+  const baseTools = createDefaultRegistry(mcp.tools);
+  const tools =
+    hooks.hooks.length === 0
+      ? baseTools
+      : new HookedToolRegistry(baseTools, hooks.hooks, {
+          onNotice: (notice) => writeError(`[Hook] ${notice.text}\n`),
+        });
   // V3-2-5：跨会话记忆在启动时读一次（截断/读失败提示只出现一次），headless 只有一轮。
   const memory = loadMemory(config.workspace, env);
   const systemPrompt = buildSystemPrompt({
@@ -378,6 +392,14 @@ async function runRealHeadless(
     if (memory.notice !== undefined) {
       writeError(`${memory.notice}\n`);
     }
+    // V4-3-2：Hook 配置问题与「项目级扩展»警告都提示一次。
+    if (hooks.notice !== undefined) {
+      writeError(`${hooks.notice}\n`);
+    }
+    for (const warning of hooks.warnings) {
+      writeError(`${warning}\n`);
+    }
+    await runSessionHooks(hooks.hooks, "session_start", writeError);
 
   let streamed = "";
   const result = await runAgent({
@@ -431,8 +453,35 @@ async function runRealHeadless(
   }
   return 0;
   } finally {
+    // V4-3-2：会话结束钩子在关闭 MCP 之前跑，脚本仍能看到完整运行时状态。
+    await runSessionHooks(hooks.hooks, "session_end", writeError);
     // V2-4-4：headless 是一轮进程，退出前关闭 MCP 子进程，避免孤儿进程（V2-4-5 验收）。
     await mcp.close();
+  }
+}
+
+/**
+ * 跑 session_start / session_end 钩子（V4-3-2）。
+ *
+ * 这两类事件没有工具名可 match，失败也只告警：hook 是旁路能力，不能影响主流程。
+ */
+async function runSessionHooks(
+  hooks: readonly HookDefinition[],
+  event: "session_start" | "session_end",
+  writeError: (text: string) => void,
+): Promise<void> {
+  if (hooks.length === 0) {
+    return;
+  }
+  const result = await runHooks(hooks, { event });
+  for (const warning of hookFailureWarnings(result)) {
+    writeError(`[Hook] ${warning}\n`);
+  }
+  for (const outcome of result.outcomes) {
+    const line = outcome.stderr.trim() === "" ? outcome.stdout.trim() : outcome.stderr.trim();
+    if (line !== "") {
+      writeError(`[Hook] ${event}：${line.split(/\r?\n/u)[0] ?? ""}\n`);
+    }
   }
 }
 
@@ -717,7 +766,18 @@ export async function main(
     // UI 只消费 AgentEvent（assistant_text / tool_start / tool_end / turn_end）。
     // V2-4-4：加载 MCP server 并把工具注册进同一个 registry；坏配置/连接失败只降级，不影响本地 6 工具。
     const mcp = await loadMcpRuntime({ workspace: config.workspace, env });
-    const tools = createDefaultRegistry(mcp.tools);
+    // V4-3-2：Hook 启动时读一次；没有 hook 时保持原始 registry（零额外开销）。
+    const hooks = loadHooks({ workspace: config.workspace, env });
+    const hookStatus = createHookStatusController();
+    const baseTools = createDefaultRegistry(mcp.tools);
+    const tools =
+      hooks.hooks.length === 0
+        ? baseTools
+        : new HookedToolRegistry(baseTools, hooks.hooks, {
+            onNotice: (notice: HookNotice) => hookStatus.report(notice),
+          });
+    // 启动提示合并成一条：配置问题在前，项目级扩展警告在后（ADR-0003 要求显式提示）。
+    const hooksNotice = [...(hooks.notice === undefined ? [] : [hooks.notice]), ...hooks.warnings].join("；");
     // V3-2-5：启动时读一次记忆，既用于首轮 prompt，也用于把截断/读失败提示带进 TUI。
     const memory = loadMemory(config.workspace, env);
     // V4-2-2：启动时读一次技能清单（提示用）；激活后的正文每轮重读，便于编辑后下一轮生效。
@@ -936,6 +996,7 @@ export async function main(
     };
     const launchTui = deps.startTui ?? startTui;
     try {
+      await runSessionHooks(hooks.hooks, "session_start", writeError);
       await launchTui({
         version,
         config,
@@ -956,11 +1017,15 @@ export async function main(
         memoryNotice: memory.notice,
         skillsNotice: skills.notice,
         skillStatus,
+        hooksNotice: hooksNotice === "" ? undefined : hooksNotice,
+        hookStatus,
         commandsNotice,
         customCommands: customCommandInfos,
         theme,
       });
     } finally {
+      // V4-3-2：会话结束钩子先跑，再关闭 MCP 子进程。
+      await runSessionHooks(hooks.hooks, "session_end", writeError);
       // V2-4-4：TUI 退出（正常/异常）都关闭 MCP 子进程，避免孤儿进程。
       await mcp.close();
     }

@@ -1157,6 +1157,15 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留/设计说明**：①`timeoutMs` 只覆盖单次 hook，`MEWCODE_HOOKS` 总开关优先；②hook 脚本按顺序执行、命中拦截即停止，避免无意义开销；③Windows 下 `child.kill()` 只杀 shell 进程，脚本若有子进程可能残留（记为已知限制，V4-3-3 验收时观察）；④执行器不负责打印，由 V4-3-2 的接线层把 `hookFailureWarnings` 转成 UI 提示。
 - **下次第一步**：V4-3-2 —— 新增 `src/tools/hooked-registry.ts`，把 `runHooks` 接进 `ToolRegistry.run`，并在 `index.ts` 接 session 事件与启动 notice/警告。
 
+### 2026-12-06 · 会话 96（V4-3-2：工具钩子接线）
+
+- **做了什么**：新增 `src/tools/hooked-registry.ts`（`HookedToolRegistry extends ToolRegistry`：只对已注册工具跑钩子；`before_tool` 退出码 2 转成 `{ok:false}` 并把原因回填模型；成功 hook 的 stdout 转成 `Hook <event>：<首行>`；失败/超时只告警；工具输出写进 after 的 stdin 时截 4KB；`withoutHooks()` 供子代理绕过）与 `src/ui/hook-status.ts`（提示桥，每条提示写进历史区）。`src/index.ts`：启动 `loadHooks` 一次，**无 hook 时直接用原始 registry**（零开销）；headless 把 notice/警告/执行提示写 stderr（`[Hook]` 前缀），TUI 用 `hooksNotice` 首次提示 + `hookStatus` 桥；`session_start` 启动时、`session_end` 在 finally（关闭 MCP 前）各跑一次。`App.tsx`/`start-tui.tsx` 透传两个新 prop。
+- **验证（A 级）**：`tsc --noEmit` exit 0；`tests/hooks-registry.test.ts` **10/10**（+ hooks 20 例，定向 30/30）；`npm test` **747（746 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `order=start,before,tool,after`、info 两条、blocked 原因正确。证据 `spikes/.out/v4-3-2/`。
+- **产出**：`docs/v0.4/tasks.md` V4-3-2 → `done` + 证据块；`STATUS.md` 基线 747、下一步 V4-3-3；本节。
+- **当前状态**：v0.4 的 9/16 task `done`，下一 task V4-3-3（阶段验收与 tag `v0.4-s2`）。
+- **遗留/设计说明**：①「子代理内部工具不触发钩子」目前只由 `withoutHooks()` + 单测保证，V4-4 接线子代理时必须用它并复核真实计数；②session 钩子的输出只走 stderr（TUI 下在退出后出现），没有进历史区；③hook 成功时若 stdout 为空则不产生提示，避免每轮刷屏；④Hook 提示与工具失败的 `tool_end` 条目可能同时出现（拦截会两条都有），这是有意的双通道。
+- **下次第一步**：V4-3-3 —— 跑 `docs/v0.4/testing.md` §4 的 v0.4-s2 回归表，写 `docs/v0.4/acceptance/v0.4-s2.md`（B 级真实脚本成功/拦截/超时标 ⏳），再打本地 annotated tag `v0.4-s2`。
+
 
 
 

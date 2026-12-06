@@ -42,6 +42,7 @@ import type { RetryStatusController } from "./retry-status.js";
 import { formatRetryStatus } from "./retry-status.js";
 import { formatSkillStatus } from "./skill-status.js";
 import type { SkillStatusController } from "./skill-status.js";
+import type { HookStatusController } from "./hook-status.js";
 import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
 import type { CustomCommandInfo, SlashOutcome } from "./commands.js";
@@ -140,6 +141,10 @@ export interface AppProps {
   readonly skillsNotice?: string | undefined;
   /** V4-2-2：技能激活状态桥；存在时空闲状态行显示「技能: <name>」。 */
   readonly skillStatus?: SkillStatusController | undefined;
+  /** V4-3-2：Hook 加载摘要（配置问题/项目级扩展警告）；undefined 表示无需提示。 */
+  readonly hooksNotice?: string | undefined;
+  /** V4-3-2：Hook 执行提示桥（拦截/告警/脚本输出）。 */
+  readonly hookStatus?: HookStatusController | undefined;
   /** V4-1-2：自定义命令清单（补全候选与 `/help` 展示）。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
   /** V3-2-7：主题 token（由入口按 `MEWCODE_THEME` / `NO_COLOR` 解析）；缺省带色。 */
@@ -182,6 +187,8 @@ export function App({
   commandsNotice,
   skillsNotice,
   skillStatus,
+  hooksNotice,
+  hookStatus,
   customCommands,
   theme = DEFAULT_THEME,
   streamThrottleMs = 50,
@@ -223,7 +230,9 @@ export function App({
     if (skillsNotice !== undefined) {
       pushInfo(skillsNotice);
     }
-    pushInfo(
+    if (hooksNotice !== undefined) {
+      pushInfo(hooksNotice);
+    }    pushInfo(
       "输入问题后回车发送；工具调用会显示在历史区（✅/❌ + 耗时）。生成中 Esc 中断，空闲 Ctrl+C 退出。",
     );
 
@@ -637,6 +646,16 @@ export function App({
     syncSkill();
     return skillStatus.subscribe(syncSkill);
   }, [skillStatus]);
+
+  // V4-3-2：Hook 提示桥 → 每条提示写成一条历史记录（拦截/告警用错误色，脚本输出用普通信息色）。
+  useEffect(() => {
+    if (hookStatus === undefined) {
+      return;
+    }
+    return hookStatus.subscribe((notice) => {
+      appendEntry(notice.kind === "info" ? "info" : "error", notice.text);
+    });
+  }, [appendEntry, hookStatus]);
 
   // V3-2-4：压缩桥 → 状态行 + 「已压缩 N 轮」系统消息。
   //
