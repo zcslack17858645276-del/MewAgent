@@ -1166,6 +1166,16 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **遗留/设计说明**：①「子代理内部工具不触发钩子」目前只由 `withoutHooks()` + 单测保证，V4-4 接线子代理时必须用它并复核真实计数；②session 钩子的输出只走 stderr（TUI 下在退出后出现），没有进历史区；③hook 成功时若 stdout 为空则不产生提示，避免每轮刷屏；④Hook 提示与工具失败的 `tool_end` 条目可能同时出现（拦截会两条都有），这是有意的双通道。
 - **下次第一步**：V4-3-3 —— 跑 `docs/v0.4/testing.md` §4 的 v0.4-s2 回归表，写 `docs/v0.4/acceptance/v0.4-s2.md`（B 级真实脚本成功/拦截/超时标 ⏳），再打本地 annotated tag `v0.4-s2`。
 
+### 2026-12-06 · 会话 97（V4-3-3：S2 阶段验收与 tag `v0.4-s2`）
+
+- **做了什么**：跑 `docs/v0.4/testing.md` §4 的 v0.4-s2 回归（typecheck、定向 7 文件、全量、build、契约 diff、依赖、pack）；新增 `spikes/.out/v4-3-3/zero-overhead.mjs` 验证「无配置零开销」；写 `docs/v0.4/acceptance/v0.4-s2.md`；`docs/v0.4/tasks.md` V4-3-3 → done + 证据块；`STATUS.md`（S2 已验收、tag 表、下一步 V4-4-1）；本地 annotated tag `v0.4-s2`。
+- **验证（A 级）**：`tsc --noEmit` exit 0；定向 **129 / 129**（custom-commands 16、skills 16、commands-skill 12、ui-commands、prompt 8、hooks 20、hooks-registry 10）；`npm test` **747（746 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；`git diff v0.3.0 -- src/types.ts` = 0 行；依赖 runtime 4 / dev 4 未变；`npm pack --dry-run` → 125 files / 242.0 kB；零开销检查 `user_config_hooks=1`、`MEWCODE_HOOKS=0` → 0、空配置 → 0、`zero_hook_no_spawn=true`；dist 冒烟 `order=start,before,tool,after`、`blocked=Hook 阻止了工具 write：路径受保护`。证据 `spikes/.out/v4-3-3/`。
+- **B 级**：「真 TUI 脚本在 `write_file` 前打印一行」由用户 2026-12-06 真机验证通过（历史区出现 `Hook before_tool：…`，随后写文件成功）；拦截/超时/headless/session 输出 4 项仍 ⏳。
+- **产出**：`docs/v0.4/acceptance/v0.4-s2.md`；`docs/v0.4/tasks.md` V4-3-3 证据块；`STATUS.md`、本节；tag `v0.4-s2`。
+- **当前状态**：v0.4 的 9/16 task `done`，下一 task V4-4-1（子代理工具）。
+- **遗留/教训**：①`hooks.json` 的 `match` 必须用**真实工具名**（`read_file`/`write_file`/`edit_file`/`bash`/`glob`/`grep`），用中文标签或 `write` 会静默不命中——已在验收文档与用户层配置里修正；②用户机器上仍保留 `~/.mewcode/hooks.json` 测试夹具，测完应清理，否则每次写文件都会多一条提示与一次进程开销；③gh token 仍 401，tag 只在本地。
+- **下次第一步**：V4-4-1 —— 按 `docs/adr/0002-subagent-contract.md` 新增 `src/tools/subagent.ts`（假 LLM 工具）、`tests/subagent.test.ts`，复用 `runAgent`、`withoutHooks()`、深度 1、进度/成本走回调。
+
 
 
 

@@ -73,7 +73,7 @@
 |---|---|---|---|---|---|---|
 | V4-3-1 | 配置与执行器 | 新增 `src/hooks/config.ts`、`src/hooks/runner.ts`；`tests/hooks.test.ts` | 配置校验（坏 JSON/未知 event/缺 command/非法 timeoutMs）给出可读错误；spawn `shell:true`；stdin JSON 含 event/tool/result；stdout/stderr 各截 2KB；默认 5s 超时 kill；`before_tool` 退出码 2 拦截并把原因回填；其它失败只告警 | 1.5 天 | V4-2-3 | done |
 | V4-3-2 | 工具钩子接线 | 新增 `src/tools/hooked-registry.ts`；改 `src/index.ts`（session 事件、配置加载、notice）；`tests/hooks-registry.test.ts` | 未配置时行为与 v0.3 一致；`match` 正则匹配；项目级需 `MEWCODE_PROJECT_HOOKS=1` 且启动告警；`MEWCODE_HOOKS=0` 全关；子代理内部工具不触发钩子 | 1 天 | V4-3-1 | done |
-| V4-3-3 | 阶段验收与 tag `v0.4-s2` | `docs/v0.4/acceptance/v0.4-s2.md`；tag `v0.4-s2` | testing §4「v0.4-s2」全绿；真实脚本（成功/拦截/超时）手工过；无配置时零开销；全量测试无回归 | 0.5 天 | V4-3-2 | todo |
+| V4-3-3 | 阶段验收与 tag `v0.4-s2` | `docs/v0.4/acceptance/v0.4-s2.md`；tag `v0.4-s2` | testing §4「v0.4-s2」全绿；真实脚本（成功/拦截/超时）手工过；无配置时零开销；全量测试无回归 | 0.5 天 | V4-3-2 | done |
 
 > **V4-3-1 证据（会话 95，2026-12-06）**
 > - `src/hooks/config.ts`：`hooks.json` 支持 `{"hooks":{...}}` 与顶层事件简写两种写法；四类事件（`session_start`/`before_tool`/`after_tool`/`session_end`）；`command` 非空、`match` 配置期编译、`timeoutMs` 必须 1–120000 整数；未知 event/字段/顶层多余键都给可读原因；文件 64KB、条目 64 条上限；用户级默认启用、项目级需 `MEWCODE_PROJECT_HOOKS=1`、`MEWCODE_HOOKS=0` 时完全不读文件（readFile 计数为 0）；项目级开启返回「已启用项目级扩展…请确认可信」警告；所有解析失败降级为一条 notice。
@@ -91,6 +91,12 @@
 > - 未覆盖（B 级手工）：真实 TUI 里看到脚本输出/拦截提示、真实 headless 的 `session_start` 打印。
 > - 「子代理内部工具不触发钩子」当前由 `withoutHooks()` 提供并被单测覆盖（V4-3-2 阶段子代理尚不存在）；V4-4-1/V4-4-2 接线子代理时必须使用该入口，届时用真实计数复核。
 
+
+> **V4-3-3 证据（会话 97，2026-12-06）**
+> - `docs/v0.4/acceptance/v0.4-s2.md`：A 级 12 项（typecheck、定向 7 文件 129/129、全量 747、build、契约 0 行、依赖 4/4、pack 125 files/242.0 kB、hooks 20/20、hooks-registry 10/10、无配置零开销、dist 冒烟、失败路径）全部通过；B 级 5 项中「真 TUI 脚本打印一行」已由用户真机验证，其余 4 项标 ⏳。
+> - 无配置零开销（`spikes/.out/v4-3-3/zero-overhead.mjs`）：用户级配置 `hooks=1`；`MEWCODE_HOOKS=0` 与空配置目录均 `hooks=0`；`zero_hook_no_spawn=true`。
+> - 真机手工项：`~/.mewcode/hooks.json` 的 `match` 用真实工具名 `^(write_file|edit_file)$`；`write_file` 前打印一行后历史区出现 `Hook before_tool：…`，工具随后成功（用户 2026-12-06 验证）。
+> - tag：`v0.4-s2`（本地 annotated），指向本次验收提交；gh token 仍 401，未 push。
 ## V4-4 · SubAgent（2.5–3 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
