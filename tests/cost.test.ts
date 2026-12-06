@@ -202,6 +202,32 @@ describe("formatCostReport：/cost 文本（V3-2-2）", () => {
     assert.ok(report.includes("合计 0 token"));
   });
 
+  it("子代理用量单独一行，且已并进合计", () => {
+    const report = formatCostReport(
+      zeroSnapshot({
+        promptTokens: 1500,
+        completionTokens: 300,
+        totalTokens: 1800,
+        subagent: { promptTokens: 500, completionTokens: 100, totalTokens: 600, estimatedTurns: 0 },
+      }),
+    );
+    assert.ok(report.includes("其中子代理：输入 500 / 输出 100 token（合计 600）"), `实际输出：\n${report}`);
+    assert.ok(report.includes("合计 1800 token"));
+  });
+
+  it("子代理为 0 时不显示该行", () => {
+    const report = formatCostReport(
+      zeroSnapshot({ subagent: { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 } }),
+    );
+    assert.equal(report.includes("其中子代理"), false);
+  });
+
+  it("子代理带估算轮次时显示「≈」", () => {
+    const report = formatCostReport(
+      zeroSnapshot({ subagent: { promptTokens: 5, completionTokens: 1, totalTokens: 6, estimatedTurns: 1 } }),
+    );
+    assert.ok(report.includes("其中子代理：输入 ≈5 / 输出 ≈1 token（合计 ≈6）"), `实际输出：\n${report}`);
+  });
   it("两个价格都配置时显示金额（两位小数）", () => {
     const report = formatCostReport(
       zeroSnapshot({
@@ -254,7 +280,7 @@ describe("/cost 命令接入（V3-2-2）", () => {
     const outcome = executeSlash({ kind: "cost", args: [] }, contextWithCost(zeroSnapshot()));
     assert.equal(outcome.kind, "message");
     if (outcome.kind !== "message") return;
-    assert.ok(outcome.text.includes("成本统计（本次运行）"), outcome.text);
+    assert.ok(outcome.text.includes("成本统计（本会话累计）"), outcome.text);
     assert.ok(outcome.text.includes("输入 0 / 输出 0 token（含 0 轮估算）"), outcome.text);
   });
 

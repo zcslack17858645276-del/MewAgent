@@ -1191,7 +1191,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **产出**：`docs/v0.4/tasks.md` V4-4-2 → `done` + 证据块；`STATUS.md`（基线 771、下一步 V4-4-3）；本节。
 - **当前状态**：v0.4 的 12/16 task `done`，下一 task V4-4-3（阶段验收与 tag `v0.4-s3`）。
 - **遗留/设计说明**：①状态行优先级：审批 > 压缩 > 子代理 > 异步命令 > 工具运行 > 生成中 > 排队 > 就绪；②子代理的用量只进 `costTotals`，`/cost` 的展示文案未改（沿用「本会话累计」）；③`subagent` 是 `readOnly:true`，权限闸不会为它单独弹审批，但内部写操作仍逐个过闸；④真 TUI 的进度/成本属 B 级手工项。
-- **下次第一步**：V4-4-3 —— 按 `docs/v0.4/testing.md` §4「v0.4-s3」跑回归（含两个子代理测试文件），写 `docs/v0.4/acceptance/v0.4-s3.md`，打本地 tag `v0.4-s3`。
+- **同日补充**：用户发现 `/cost` 只显示合计、看不出子代理花了多少。已加 `CostSnapshot.subagent` 与「其中子代理」明细行（0 时不显示、估算轮次带 ≈），并把标题「本次运行」改为「本会话累计」（对齐 V3-2-3 口径）；`tests/cost.test.ts` 17 例，全量 774。- **下次第一步**：V4-4-3 —— 按 `docs/v0.4/testing.md` §4「v0.4-s3」跑回归（含两个子代理测试文件），写 `docs/v0.4/acceptance/v0.4-s3.md`，打本地 tag `v0.4-s3`。
 
 
 

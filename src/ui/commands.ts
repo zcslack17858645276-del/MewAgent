@@ -167,7 +167,7 @@ export interface SlashContext {
   readonly switchModel: (model: string) => SlashSwitchModelResult;
   /** 清空当前上下文并开启新会话，返回新会话信息。 */
   readonly clearSession: () => SlashSessionSummary;
-  /** 本次运行的用量快照（V3-2-2；`/cost` 只读，不清零）。 */
+  /** 本会话累计用量的快照（V3-2-2；V3-2-3 起会话级累计；`/cost` 只读，不清零）。 */
   readonly cost: () => CostSnapshot;
   /** `/memory`：当前记忆快照（V3-2-6）；未接线时命令给出明确提示而不是崩。 */
   readonly memory?: (() => MemorySnapshot) | undefined;
@@ -252,6 +252,15 @@ export interface CostSnapshot {
   /** 美元/百万 token；缺任一即不显示金额（D5：不内置供应商价格）。 */
   readonly priceInputPerMillion?: number | undefined;
   readonly priceOutputPerMillion?: number | undefined;
+  /** V4-4-2：其中子代理的用量（为 0 时不显示该行）。 */
+  readonly subagent?: SubagentCost | undefined;
+}
+
+export interface SubagentCost {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly estimatedTurns: number;
 }
 
 /** 金额展示：≥0.01 两位小数；小额六位，避免「$0.00」让人误以为免费。 */
@@ -267,10 +276,19 @@ function formatUsd(amount: number): string {
 export function formatCostReport(snapshot: CostSnapshot): string {
   const approx = snapshot.estimatedTurns > 0 ? "≈" : "";
   const lines = [
-    "成本统计（本次运行）：",
+    "成本统计（本会话累计）：",
     `输入 ${approx}${snapshot.promptTokens} / 输出 ${approx}${snapshot.completionTokens} token（含 ${snapshot.estimatedTurns} 轮估算）`,
     `合计 ${approx}${snapshot.totalTokens} token`,
   ];
+
+  // V4-4-2：子代理用量默认并进合计；单独一行让用户知道"其中有多少是子代理花的"。
+  const subagent = snapshot.subagent;
+  if (subagent !== undefined && subagent.totalTokens > 0) {
+    const subApprox = subagent.estimatedTurns > 0 ? "≈" : "";
+    lines.push(
+      `其中子代理：输入 ${subApprox}${subagent.promptTokens} / 输出 ${subApprox}${subagent.completionTokens} token（合计 ${subApprox}${subagent.totalTokens}）`,
+    );
+  }
 
   const priceIn = snapshot.priceInputPerMillion;
   const priceOut = snapshot.priceOutputPerMillion;

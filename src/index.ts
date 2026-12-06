@@ -719,6 +719,13 @@ export async function main(
             totalTokens: 0,
             estimatedTurns: 0,
           };
+    // V4-4-2：单独记子代理用量，/cost 才能给出「其中子代理」明细（会话恢复时无法还原，从 0 起算）。
+    let subagentTotals: UsageSummary = {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      estimatedTurns: 0,
+    };
     const priceInput = readPricePerMillion(env, "MEWCODE_PRICE_INPUT");
     const priceOutput = readPricePerMillion(env, "MEWCODE_PRICE_OUTPUT");
     // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
@@ -791,6 +798,7 @@ export async function main(
       contextTokens: readContextTokens(env),
       onUsage: (usage) => {
         costTotals = addUsage(costTotals, usage);
+        subagentTotals = addUsage(subagentTotals, usage);
       },
       onProgress: (phase) => {
         if (phase === "start") {
@@ -942,6 +950,7 @@ export async function main(
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
       costTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
+      subagentTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
       // V4-2-2：新会话不继承旧会话激活的技能。
       activeSkillName = null;
       skillStatus.clear();
@@ -952,6 +961,7 @@ export async function main(
     // V3-2-2：/cost 只读快照；金额只在两个价格都配置时才显示（D5）。
     const buildCostSnapshot = (): CostSnapshot => ({
       ...costTotals,
+      subagent: { ...subagentTotals },
       ...(priceInput !== undefined ? { priceInputPerMillion: priceInput } : {}),
       ...(priceOutput !== undefined ? { priceOutputPerMillion: priceOutput } : {}),
     });

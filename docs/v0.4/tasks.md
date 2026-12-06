@@ -116,7 +116,8 @@
 > - 新增 `src/ui/subagent-status.ts`（`SUBAGENT_STATUS_TEXT="子代理运行中…"`、`start/end/clear/subscribe/current`，幂等、退订安全）；`App.tsx` 加 `subagentStatus` prop + 订阅 effect + 状态行分支（优先级：审批 > 压缩 > 子代理 > 命令 > 工具 > 生成 > 排队 > 就绪）；`start-tui.tsx` 透传。`src/agent/loop.ts` 导出 `addUsage(total, delta)` 供入口与子代理回传共用。
 > - 测试：新增 `tests/subagent-status.test.ts` 8 例（start/end 幂等与通知数、退订、clear、文案、`addUsage` 不可变累加、onUsage 回传、失败时 onProgress 仍以 end 收尾、`readOnly:true`）；`tests/config.test.ts` 的 TUI 工具数从 6 改 7 并断言 `subagent` 在列。
 > - 验证：`tsc --noEmit` exit 0；`npm test` **771（770 pass + 1 skip + 0 fail）**，31 suites；`npm run build` exit 0；dist 冒烟 `running=true text=子代理运行中…`、`totals={"promptTokens":11,…}`、`promptCalls=1`、`notifications=2`。证据 `spikes/.out/v4-4-2/{typecheck,subagent-status,config-test,full,build,smoke}.txt`。
-> - 未覆盖：真 TUI 里子代理的进度/成本（B 级手工，需真实 API）；`/cost` 的展示沿用既有 `costTotals`，未改格式化。
+> - 未覆盖：真 TUI 里子代理的进度/成本（B 级手工，需真实 API）。
+> - 补充（同日）：`/cost` 增「其中子代理：输入 X / 输出 Y token（合计 Z）」一行（`CostSnapshot.subagent`，为 0 时不显示）；标题文案由「本次运行」改为「本会话累计」以对齐 V3-2-3 的会话级口径；`tests/cost.test.ts` 增至 17 例（明细行、0 不显示、≈）；全量 **774（773 pass + 1 skip + 0 fail）**。
 ## V4-5 · Plan 模式（1.5–2 天）
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
