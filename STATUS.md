@@ -38,7 +38,7 @@
 |---|---|---|
 | 1 | npm Trusted Publisher 一次性配置 | npmjs.com → mewagent → Settings → Trusted Publisher（org `zcslack17858645276-del`、repo `MewAgent`、workflow `release.yml`、environment 留空）；不配则 `v0.3.0`/`v0.4.0` 的 `npm publish` 均会 `ENEEDAUTH` |
 | 2 | `gh auth login -h github.com` | `gh auth status` 仍 401；当前用 Git Credential Manager 的 token 代替（`GH_TOKEN`），建议重登 |
-| 3 | 推送 main 与 tag | 本地 main 领先 origin 22 个提交；tag `v0.4-s1~s4`、`v0.4.0` 未推送（`git push` 走本机凭据） |
+| 3 | 推送 main 与 tag | 本地 main 领先 origin（数量以 `git rev-list --count origin/main..HEAD` 为准）；tag `v0.4-s1~s4`、`v0.4.0` 未推送（`git push` 走本机凭据） |
 | 4 | npm 处置 `mewagent@0.0.0-stage` | 72h unpublish 窗口已过期，改 `npm deprecate`（需 OTP） |
 | 5 | HF-2/HF-3 共 8 条 B 级复核 | 需另一台干净机器（macOS/Linux 或无全局写权限账户），见 `docs/testing.md` HF-2/HF-3 |
 | 6 | 真实远端 MCP server B 级 | 需可访问的 MCP 地址与 token，见 `acceptance/v0.3-s3.md` §2 |

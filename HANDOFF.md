@@ -1316,7 +1316,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 **当前状态 / 遗留**
 
-- v0.4 **代码、测试、文档、验收全部完成**；本地 main 领先 origin 22 个提交，tag `v0.4-s1`~`v0.4-s4`、`v0.4.0` 均未推送。
+- v0.4 **代码、测试、文档、验收全部完成**；本地 main 领先 origin（数量以 `git rev-list --count origin/main..HEAD` 为准），tag `v0.4-s1`~`v0.4-s4`、`v0.4.0` 均未推送。
 - 阻塞全在用户侧：推送、npm Trusted Publisher、0.4.0 发布与 Release、B 级 #41/#44 与 §7 五项。
 
 **下次第一步**
