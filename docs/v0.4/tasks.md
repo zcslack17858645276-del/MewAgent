@@ -129,7 +129,7 @@
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | V4-5-1 | 控制器、prompt 与命令 | 新增 `src/agent/plan-mode.ts`；改 `src/agent/prompt.ts`、`src/ui/commands.ts`（`/plan`）、`src/ui/App.tsx`（状态行）；`tests/plan-mode.test.ts` | `/plan` 切换、`/plan on|off` 生效；生成中被 `BUSY_SLASH_MESSAGE` 拒绝；prompt 含「## 计划模式」且无计划模式时与 v0.3 一致；状态行后缀正确 | 1 天 | V4-4-3 | done |
-| V4-5-2 | 权限闸包装 | 改 `src/index.ts`（`gate` 包装）；`tests/plan-mode-gate.test.ts` | 计划模式下 write/edit/bash 被拒且原因可操作；read/glob/grep/subagent 放行；未知工具仍走原 gate 提示；退出计划模式后恢复；不弹审批 | 1 天 | V4-5-1 | todo |
+| V4-5-2 | 权限闸包装 | 改 `src/index.ts`（`gate` 包装）；`tests/plan-mode-gate.test.ts` | 计划模式下 write/edit/bash 被拒且原因可操作；read/glob/grep/subagent 放行；未知工具仍走原 gate 提示；退出计划模式后恢复；不弹审批 | 1 天 | V4-5-1 | done |
 | V4-5-3 | 阶段验收与 tag `v0.4-s4` | `docs/v0.4/acceptance/v0.4-s4.md`；tag `v0.4-s4` | testing §4「v0.4-s4」全绿；B 级"让模型改文件被拒"手工记录；状态行与 prompt 目测；全量无回归 | 0.5 天 | V4-5-2 | todo |
 
 > **V4-5-1 证据（会话 101，2026-12-08）**
@@ -140,6 +140,14 @@
 > - 测试 `tests/plan-mode.test.ts` **12 例**（控制器 4：默认/set+toggle/同值不通知/退订与多订阅；prompt 2：关闭逐字节一致、开启含段与关键句；命令 6：解析、切换与 on|off、非法参数、未接线、help/候选/未知提示、生成中 `routeSubmit` 拒绝）。同步把 `ui-commands`/`cost`/`commands-compact` 的命令表断言从 9 条改 10 条。
 > - 验证：`tsc --noEmit` exit 0；`node --import tsx --test tests/plan-mode.test.ts` 12/12；`npm test` **789（788 pass + 1 skip + 0 fail）**，34 suites；`npm run build` exit 0；dist 冒烟 `planPrompt=true toggled=[true,false]`。证据 `spikes/.out/v4-5-1/{typecheck,unit,full,build,smoke}.txt`。
 > - 未完成（留给 V4-5-2）：权限闸包装尚未做，计划模式目前只影响 prompt 与状态行，模型仍可能调用写工具并经真实审批放行。
+
+> **V4-5-2 证据（会话 102，2026-12-08）**
+> - `src/agent/plan-mode.ts` 新增 `createPlanModeGate(base, tools, isPlanMode)`：计划模式下按工具定义的 `readOnly` 判定——只读工具与 `subagent` 照旧交给原闸门（保留路径边界/危险命令判定），写类工具直接拒绝，原因含「计划模式」「下一步」「/plan off」与工具名；未知工具交回原闸门保留「未知工具 + 可用工具」提示。拦截发生在 `ask` 之前，**计划模式下审批次数为 0**。
+> - `src/index.ts`：TUI 段创建 `planAwareGate` 并传给 `runTurn`；子代理持有的 `permissionGate` 也指向该包装，因此计划模式下子代理内部的写操作同样被拒；headless 不受影响（本就只允许只读工具，也没有 `/plan`）。
+> - 新增 `tests/plan-mode-gate.test.ts` **8 例**：关闭时透传、写类三种工具被拒且原闸门未被调用、只读四种放行、原闸门的拒绝原样透传、未知工具回退、退出后恢复、与真实闸门组合时审批 0 且路径越界仍被拒、bash 不进入危险命令判定。
+> - 验证：`tsc --noEmit` exit 0；`tests/plan-mode-gate.test.ts` 8/8；`npm test` **797（796 pass + 1 skip + 0 fail）**，35 suites；`npm run build` exit 0；dist 冒烟 `writeDenied=true readAllowed=true asks=0`。证据 `spikes/.out/v4-5-2/{typecheck,unit,full,build,smoke}.txt`。
+> - 同步：`docs/v0.4/plan.md` §3.5 与模块表更新（gate 包装放在 `plan-mode.ts` 以便单测，index 只负责接线）。
+> - 待 B 级手工：计划模式下让模型改文件，确认模型收到拒绝原因并改为输出计划（V4-5-3 记录）。
 
 ## V4-6 · 验收与发布（1.5–2 天）
 

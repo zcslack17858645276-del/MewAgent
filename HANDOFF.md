@@ -1234,6 +1234,36 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 1. 读 `docs/v0.4/tasks.md` 的 V4-5-2 行与 `docs/v0.4/testing.md` 对应小节。
 2. `src/index.ts` 的 gate 包装：按工具定义的 `readOnly` 判断，计划模式拒绝写类工具且不弹审批。
 3. 新增 `tests/plan-mode-gate.test.ts`，覆盖放行/拒绝/未知工具/退出恢复/不弹审批。
+### 2026-12-08 · 会话 102（V4-5-2：计划模式权限闸包装）
+
+**做了什么**
+
+- `src/agent/plan-mode.ts` 新增 `createPlanModeGate(base, tools, isPlanMode)`：计划模式只拦截非只读工具；只读工具（含 `subagent`）仍走原闸门，路径边界/危险命令判定不绕过；未知工具交回原闸门保留「未知工具」提示；拒绝原因含「计划模式」「下一步」「/plan off」与工具名。
+- 拦截发生在 `ask` 之前，计划模式下不弹任何审批、审批计数为 0。
+- `src/index.ts`：TUI 创建 `planAwareGate` 并传给 `runTurn`；子代理持有的 `permissionGate` 也指向它，计划模式下子代理内部写操作同样被拒。headless 不变（本就只收只读工具、无 `/plan`）。
+- `docs/v0.4/plan.md` §3.5 与模块表同步：gate 包装作为纯函数放在 `plan-mode.ts`（可单测），index 只负责接线。
+
+**验证**
+
+- `tsc --noEmit` 0 错；`tests/plan-mode-gate.test.ts` 8/8；`npm test` 797（796 pass + 1 skip + 0 fail），35 suites；`npm run build` 0；dist 冒烟 `writeDenied=true readAllowed=true asks=0`。
+
+**产出/提交**
+
+- 分支 `v4/v4-5-2-plan-gate` → squash 合入本地 main。
+- 文档：`docs/v0.4/tasks.md` V4-5-2 `done` + 证据块；`STATUS.md` 基线/下一步；本文件。
+
+**当前状态 / 遗留**
+
+- 计划模式的 B 级手工项（让模型改文件被拒）尚未记录，留给 V4-5-3。
+- 未推送、未打 tag（gh token 未恢复；`v0.4-s4` 在 V4-5-3）。
+
+**下次第一步**
+
+1. 读 `docs/v0.4/tasks.md` V4-5-3 行与 `testing.md` §4「v0.4-s4」回归表。
+2. 跑 A 级回归（typecheck / 定向测试 / 全量 / build / 契约 / 依赖 / pack）。
+3. 写 `docs/v0.4/acceptance/v0.4-s4.md`，B 级手工项标 ⏳ 待用户。
+4. 本地打 annotated tag `v0.4-s4`。
+
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |

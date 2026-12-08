@@ -81,7 +81,7 @@ import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
 import { createSkillStatusController } from "./ui/skill-status.js";
-import { createPlanModeController } from "./agent/plan-mode.js";
+import { createPlanModeController, createPlanModeGate } from "./agent/plan-mode.js";
 import { createSubagentStatusController } from "./ui/subagent-status.js";
 import { createCompressStatusController } from "./ui/compress-status.js";
 import { createTheme, resolveThemeMode } from "./ui/theme.js";
@@ -887,8 +887,11 @@ export async function main(
       mode: "interactive",
       ask: approvals.ask,
     });
+    // V4-5-2：计划模式下拦截写类工具（只读工具仍走原闸门做路径/危险命令检查），
+    // 拦截发生在 ask 之前，因此不会弹审批。
+    const planAwareGate = createPlanModeGate(permissions.gate, tools, () => planMode.current());
     // 子代理工具在构造期就拿不到 gate（gate 依赖含该工具的 registry），用一次性赋值补上。
-    permissionGate = permissions.gate;
+    permissionGate = planAwareGate;
     const runTurn: RunAgentTurn = async (messages, { signal, emit }) => {
       // 子代理的 signal 从当前轮取：Esc/Ctrl+C 取消主循环时子代理也停。
       currentTurnSignal = signal;
@@ -901,7 +904,7 @@ export async function main(
         systemPrompt: buildTurnSystemPrompt(),
         signal,
         emit,
-        gate: permissions.gate,
+        gate: planAwareGate,
         contextTokens: readContextTokens(env),
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),

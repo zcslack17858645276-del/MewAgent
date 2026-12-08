@@ -111,13 +111,13 @@
 **问题**：让模型"先看再改"目前只能靠提示词，模型仍可能直接调写工具。
 
 **做法**：
-- `src/agent/plan-mode.ts` 控制器（`current/toggle/subscribe`，纯逻辑）。
+- `src/agent/plan-mode.ts`：控制器（`current/toggle/subscribe`，纯逻辑）+ `createPlanModeGate(base, tools, isPlanMode)` 权限闸包装（纯函数、可单测，拦截发生在 `ask` 之前）。
 - `/plan`（切换）、`/plan on|off`；生成中由既有 `BUSY_SLASH_MESSAGE` 拦截。
 - prompt：`SystemPromptOptions.planMode` → 追加「## 计划模式」段（只读、禁止写文件/执行命令、输出分步计划、等用户退出后再实现）。
 - 权限闸包装（index）：计划模式开启时，只读工具与 `subagent` 放行（仍做路径边界检查），其余工具拒绝并给「先给出计划，用户 /plan 退出后再执行」的原因；未知工具交给原 gate。
 - 状态行：`[计划模式]` 后缀；不持久化到会话文件。
 
-**验收**：testing V4-5；`tests/plan-mode.test.ts` 断言写类工具被拒、只读放行、prompt 段、开关命令；B 级手工跑一次"让模型改文件被拒"。
+**验收**：testing V4-5；`tests/plan-mode.test.ts` 断言 prompt 段与开关命令、`tests/plan-mode-gate.test.ts` 断言写类工具被拒、只读放行、未知工具回退、审批次数 0；B 级手工跑一次"让模型改文件被拒"。
 
 ---
 
@@ -198,7 +198,7 @@
 | `src/hooks/runner.ts` | 新增 | spawn、超时、输出截断、退出码语义 | ~180 |
 | `src/tools/hooked-registry.ts` | 新增 | 工具前后钩子 | ~90 |
 | `src/tools/subagent.ts` | 新增 | 子 loop 工具工厂 | ~220 |
-| `src/agent/plan-mode.ts` | 新增 | 计划模式控制器 | ~60 |
+| `src/agent/plan-mode.ts` | 新增 | 计划模式控制器 + gate 包装 | ~140 |
 | `src/ui/skill-status.ts` / `src/ui/subagent-status.ts` | 新增 | 状态桥（纯逻辑） | 各 ~50 |
 | `src/ui/commands.ts` | 改动 | 新命令、`prompt` 结果、help/候选 | +150 |
 | `src/agent/prompt.ts` | 改动 | 技能段、计划模式段 | +40 |
