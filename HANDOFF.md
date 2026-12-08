@@ -1316,12 +1316,12 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 **当前状态 / 遗留**
 
-- v0.4 **代码、测试、文档、验收全部完成**；本地 main 领先 origin（数量以 `git rev-list --count origin/main..HEAD` 为准），tag `v0.4-s1`~`v0.4-s4`、`v0.4.0` 均未推送。
-- 阻塞全在用户侧：推送、npm Trusted Publisher、0.4.0 发布与 Release、B 级 #41/#44 与 §7 五项。
+- v0.4 **代码、测试、文档、验收全部完成**；main（`8af0aa2`）与 tag `v0.4-s1`~`v0.4-s4`、`v0.4.0` 已于 2026-12-08 推送远端，CI 成功。
+- 阻塞只在 npm 侧：Release run `48000725185` 在 `npm publish` 一步 `ENEEDAUTH`（Trusted Publisher 未配置）；另 B 级 #41/#44 与 §7 五项待发布后回填。
 
 **下次第一步**
 
-1. 用户推送 `main` 与 tag 后，观察 `release.yml` 是否成功、`npm view mewagent version` 是否 0.4.0、provenance 与 GitHub Release 是否可见。
+1. 配置 npm Trusted Publisher 后重跑 Release run（或 `gh workflow run release.yml -f publish=true --ref v0.4.0`），确认 `npm view mewagent version` = 0.4.0、provenance 与 GitHub Release 可见。
 2. 回填 checklist #41 与 §7 五项、`B-items.md` 剩余项。
 3. 收集 24h 使用反馈，规划 v0.5（候选见 `v0.4.0-final.md`）。
 

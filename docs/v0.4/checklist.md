@@ -73,8 +73,8 @@
 | # | 级别 | 项 | 通过标准 | 结果 |
 |---|---|---|---|---|
 | 39 | A | 版本号 | `package.json` / lock = 0.4.0；`--version` 输出一致 | ✅ 0.4.0 / 0.4.0 / `0.4.0` |
-| 40 | A | tag | `v0.4.0` 指向验收提交；`git tag --contains` 正确；回滚锚点 `v0.3.0` 未动 | ✅ 本地 annotated tag 已打（指向发布提交）；`v0.3.0` 未动 |
-| 41 | B | 发布 | 推 tag 后 `npm view mewagent version` = 0.4.0；provenance 可见（需 Trusted Publisher 已配置） | ⏳ 待用户推送 + Trusted Publisher |
+| 40 | A | tag | `v0.4.0` 指向验收提交；`git tag --contains` 正确；回滚锚点 `v0.3.0` 未动 | ✅ annotated tag 已打并推送（`acb3693`）；`v0.3.0` 未动 |
+| 41 | B | 发布 | 推 tag 后 `npm view mewagent version` = 0.4.0；provenance 可见（需 Trusted Publisher 已配置） | ⏳ tag 已推送；Release run `48000725185` 在 npm publish 一步失败于 `ENEEDAUTH`，配置 Trusted Publisher 后重跑 |
 
 ## 6. 体验与成本（P1，不阻塞）
 

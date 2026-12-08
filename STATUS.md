@@ -8,8 +8,8 @@
 | 项目 | 状态 |
 |---|---|
 | 已发布 | `mewagent@0.2.0`（npm latest，MIT） |
-| 待发布 | `v0.3.0`：tag 已推送，Release 失败在 npm `ENEEDAUTH`（Trusted Publisher 未配置）；`v0.4.0`：验收完成、本地 tag 已打，**待用户推送与发布** |
-| 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均在本地 |
+| 待发布 | `v0.3.0` / `v0.4.0`：main 与 tag 均已推送；两次 Release 都在 npm `publish` 一步失败于 `ENEEDAUTH`（Trusted Publisher 未配置），配置后重跑即可 |
+| 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
 | 下一阶段 | v0.5 待规划（候选见 `docs/v0.4/acceptance/v0.4.0-final.md` 末尾） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
 | 测试基线 | `npm test` → 797（796 pass + 1 skip + 0 fail），35 suites |
@@ -21,13 +21,13 @@
 | tag | 状态 |
 |---|---|
 | `v0.3-s1` / `v0.3-s2` / `v0.3-s3` / `v0.3.0` | 已推送远端 |
-| `v0.4-s1` / `v0.4-s2` / `v0.4-s3` / `v0.4-s4` | **本地 annotated，未推送**（分别指向阶段验收提交） |
-| `v0.4.0` | **本地 annotated，未推送**（指向发布提交） |
+| `v0.4-s1` / `v0.4-s2` / `v0.4-s3` / `v0.4-s4` | 已推送远端（annotated，指向各自阶段验收提交） |
+| `v0.4.0` | 已推送远端（annotated，指向发布提交 `acb3693`） |
 
 ## 下一步
 
-1. **推送（用户手动或授权 agent）**：`git push origin main` + `git push origin v0.4-s1 v0.4-s2 v0.4-s3 v0.4-s4 v0.4.0`；gh token 仍 401，但本地 Git Credential Manager 凭据可用（`git push` 走它）。
-2. **npm 发布 0.4.0**：配置 Trusted Publisher 后推 `v0.4.0` 即触发 `release.yml`；若已推 tag，用 `gh workflow run release.yml -f publish=true --ref v0.4.0` 或重跑失败的 Release run。
+1. ~~推送~~ **已完成**：`main`（`8af0aa2`）与 `v0.4-s1~s4`、`v0.4.0` 均已推送；`git push` 走本机 Git Credential Manager，无需 `gh` 登录。
+2. **npm 发布 0.4.0**：仅剩 npmjs.com 的 Trusted Publisher 配置；配好后重跑失败的 Release run（`gh run rerun <id> --failed`）或 `gh workflow run release.yml -f publish=true --ref v0.4.0`。
 3. **v0.3.0 补发**：`gh run rerun 47481788516 --failed`（远端 tag 已在，无需重打）。
 4. **B 级回填**：`docs/v0.4/acceptance/B-items.md`（B01–B21 当前 5 ✅ / 2 待补 / 12 ⏳ / 2 未到阶段）；checklist #41/#44 与 §7 发布后五项。
 5. 发布后 24h：干净目录 `npx mewagent@0.4.0`、五个扩展点各真实用一次、成本对账、收集 v0.5 候选。
@@ -38,7 +38,7 @@
 |---|---|---|
 | 1 | npm Trusted Publisher 一次性配置 | npmjs.com → mewagent → Settings → Trusted Publisher（org `zcslack17858645276-del`、repo `MewAgent`、workflow `release.yml`、environment 留空）；不配则 `v0.3.0`/`v0.4.0` 的 `npm publish` 均会 `ENEEDAUTH` |
 | 2 | `gh auth login -h github.com` | `gh auth status` 仍 401；当前用 Git Credential Manager 的 token 代替（`GH_TOKEN`），建议重登 |
-| 3 | 推送 main 与 tag | 本地 main 领先 origin（数量以 `git rev-list --count origin/main..HEAD` 为准）；tag `v0.4-s1~s4`、`v0.4.0` 未推送（`git push` 走本机凭据） |
+| 3 | （已完成）推送 main 与 tag | 2026-12-08 已推送 `main`（`8af0aa2`）与 `v0.4-s1~s4`、`v0.4.0` |
 | 4 | npm 处置 `mewagent@0.0.0-stage` | 72h unpublish 窗口已过期，改 `npm deprecate`（需 OTP） |
 | 5 | HF-2/HF-3 共 8 条 B 级复核 | 需另一台干净机器（macOS/Linux 或无全局写权限账户），见 `docs/testing.md` HF-2/HF-3 |
 | 6 | 真实远端 MCP server B 级 | 需可访问的 MCP 地址与 token，见 `acceptance/v0.3-s3.md` §2 |
