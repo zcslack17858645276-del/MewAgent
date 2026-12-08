@@ -2,6 +2,31 @@
 
 本项目从 0.2.0 起按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 记录；版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-12-08
+
+主题：**P2 扩展点**——按仓库定制 MewAgent：自定义命令、Skill、Hook、SubAgent、Plan 模式。
+`src/types.ts` 未改动，零新依赖；项目级扩展能力默认关闭，需要显式开关。
+
+### Added
+
+- **自定义命令**（V4-1，`src/commands/custom.ts`）：`~/.mewcode/commands/*.md`（用户级）与 `<workspace>/.mewcode/commands/`（项目级，需 `MEWCODE_PROJECT_COMMANDS=1`）注册为 Slash 命令；frontmatter 只认 `description`；正文支持 `$ARGUMENTS` / `$1..$9`，无占位符时追加参数；展开一次、不递归；内置命令同名优先；`MEWCODE_COMMANDS=0` 全关。
+- **Skill**（V4-2，`src/context/skills.ts`）：技能目录 `<name>/SKILL.md`，`/skill` 列表、`/skill <name>` 激活、`/skill off` 退出；激活后每轮 system prompt 追加「## 当前技能：<name>」与正文；正文 >8KB 截断并提示一次；`MEWCODE_SKILLS=0` 全关，项目级需 `MEWCODE_PROJECT_SKILLS=1`。
+- **Hook**（V4-3，`src/hooks/`）：`~/.mewcode/hooks.json`（项目级需 `MEWCODE_PROJECT_HOOKS=1`）；事件 `session_start` / `before_tool` / `after_tool` / `session_end`；`before_tool` 退出码 2 拦截并把 stderr 原因回填模型，其余非零/超时只告警；`match` 按工具名过滤；stdin 传 JSON（不含密钥），stdout/stderr 各截断 2KB；单次默认 5s 超时；`MEWCODE_HOOKS=0` 全关。
+- **SubAgent**（V4-4，`src/tools/subagent.ts`）：第 7 个工具，把只读调查派给子循环并把报告回填主对话；结构防递归（子代理看不到 `subagent`）；`maxSteps` 默认 10、夹取 1–30（`MEWCODE_SUBAGENT_MAX_STEPS`）；进度与用量回传（`/cost` 增加「其中子代理」明细）；结果 30KB 截断；>40k token 提示缩小范围；不压缩上下文（ADR-0002）。
+- **Plan 模式**（V4-5，`src/agent/plan-mode.ts`）：`/plan` 切换、`/plan on|off`；prompt 追加「## 计划模式」（只读调查、先给分步计划）；权限闸包装在计划模式下拒绝 `write_file` / `edit_file` / `bash` 且不弹审批，只读工具与 `subagent` 放行；状态行后缀 ` [计划模式]`；不持久化。
+- **状态行后缀**：技能（`技能: <name>`）、子代理（`子代理运行中：…`）、计划模式三个后缀与重试/压缩提示按优先级共存。
+
+### Fixed
+
+- 配置读取容忍 UTF-8 BOM（`config.json` / `hooks.json` / `mcp.json`）：PowerShell 5.1 `Set-Content -Encoding UTF8` 写出的文件不再整份失效（`src/config.ts` 的 `stripBom`）。
+- `/compact` 异步竞态：压缩期间新消息 / `/clear` / 重复 `/compact` 不再被旧结果整体覆盖；压缩中 Esc 可取消且历史不变。
+- `/cost` 增加子代理用量明细，标题改为「本会话累计」。
+
+### Changed
+
+- 内置 Slash 命令从 8 条增至 10 条（新增 `/skill`、`/plan`），help、补全与未知命令提示同步。
+- 头部版本 0.4.0；无破坏性变更（`src/types.ts` 与 v0.3.0 逐字节一致，依赖数量不变）。
+
 ## [0.3.0] - 2026-12-04
 
 主题：**稳定性 + 可观测性 + MCP 远程**——让日常使用更抗抖动、成本可见、能连远端 MCP。

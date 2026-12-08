@@ -1,6 +1,6 @@
 {
   "name": "mewagent",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": false,
   "description": "MewAgent - 类 Claude Code 的个人版 CLI Coding Agent（TypeScript + Ink）",
   "type": "module",

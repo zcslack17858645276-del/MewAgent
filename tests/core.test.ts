@@ -20,7 +20,8 @@ const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown as Pa
 
 test("工程清单：name/version/type 符合预期", () => {
   assert.equal(manifest.name, "mewagent");
-  assert.equal(manifest.version, "0.3.0");
+  // 每次发版由 V4-6-1 之类的发布 task 同步更新；这里固定值是为了在发版时发现漏改。
+  assert.equal(manifest.version, "0.4.0");
   assert.equal(manifest.type, "module");
 });
 

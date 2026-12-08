@@ -159,7 +159,7 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V4-6-1 | v0.4.0 发布 | `docs/v0.4/acceptance/v0.4.0-release.md`、`v0.4.0-final.md`；`CHANGELOG.md` 0.4.0；`package.json`/lock 0.4.0；checklist 44 项；tag `v0.4.0` | testing §4「v0.4.0」全回归绿；`src/types.ts` 与 `v0.3.0` 逐字节一致；依赖数量不变；checklist 全勾（B 级 ⏳ 单列）；tag 指向验收提交；发布后 `npm view` 与干净目录 `npx` 通过（B 级） | 1.5 天 | V4-5-3 | todo |
+| V4-6-1 | v0.4.0 发布 | `docs/v0.4/acceptance/v0.4.0-release.md`、`v0.4.0-final.md`；`CHANGELOG.md` 0.4.0；`package.json`/lock 0.4.0；checklist 44 项；tag `v0.4.0` | testing §4「v0.4.0」全回归绿；`src/types.ts` 与 `v0.3.0` 逐字节一致；依赖数量不变；checklist 全勾（B 级 ⏳ 单列）；tag 指向验收提交；发布后 `npm view` 与干净目录 `npx` 通过（B 级） | 1.5 天 | V4-5-3 | done |
 
 > **计划外任务**：暂无。出现时记在本节末尾，不直接开工。
 
@@ -171,3 +171,13 @@
 > - **索引**：`STATUS.md` 63 行（≤100）改为 v0.4 规划完成口径；根 `README.md` 的 Roadmap / 不做清单 / 文档索引新增 v0.4 与两份 ADR；`AGENTS.md` §0 与 `CLAUDE.md` 的看板/测试指针改指 `docs/v0.4/`；`HANDOFF.md` §1 状态行、§4 新增「v0.4 范围」决策行、§6 看板、§7 会话 89、§8 索引。
 > - **范围校验**：`git status --short` 仅 `AGENTS.md`、`CLAUDE.md`、`HANDOFF.md`、`README.md`、`STATUS.md`、`docs/adr/0002*`、`docs/adr/0003*`、`docs/v0.4/`；未改 `src/`、`tests/`、`package.json`，未动 tag，未加依赖。
 > - **回归**：`node ./node_modules/typescript/bin/tsc --noEmit` exit 0；`npm test` **665（664 pass + 1 skip + 0 fail）**；`npm run build` exit 0。证据 `spikes/.out/v4-0-1/{typecheck,full,build}.txt`。
+
+> **V4-6-1 证据（会话 104，2026-12-08）**
+> - **版本**：`package.json` / `package-lock.json` = 0.4.0；`node dist/index.js --version` → `0.4.0`；`--help` 首行 `mewagent 0.4.0 — 终端里的 AI 编程助手`（顺带修掉过期的「（v0.1）」）。
+> - **A 级回归**：`npx tsc --noEmit` exit 0；`npm test` **797（796 pass + 1 skip + 0 fail）**、35 suites；`npm run build` exit 0；`npm pack --dry-run` 131 files / 251.6 kB；`git diff v0.3.0 -- src/types.ts` 0 行；依赖 runtime 4 / dev 4。
+> - **测试修正**：`tests/core.test.ts` 版本断言 0.3.0 → 0.4.0（发版同步项，已加注释）。
+> - **checklist**：44 项 → 42 ✅ / 2 ⏳（#41 发布、#44 成本对账）；A 级 41 项全绿；§7 发布后 5 项待执行。
+> - **文档**：`docs/v0.4/acceptance/v0.4.0-release.md`、`v0.4.0-final.md`、`CHANGELOG.md` 0.4.0 段；`docs/v0.4/` 全部相对链接 `bad_links=0`。
+> - **tag**：本地 annotated `v0.4.0` 指向发布提交；`v0.3.0` 未动；未 push。
+> - **证据**：`spikes/.out/v4-6-1/{typecheck,full,build,pack,version,help,types-diff,deps,pkg-diff}.txt`。
+> - **未覆盖（B 级）**：#41 推送与 npm 发布（Trusted Publisher 未配置）、#44 子代理成本对账、checklist §7 五项。

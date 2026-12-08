@@ -662,7 +662,7 @@ export function readPackageVersion(): string {
 /** `--help` 的完整用法文本。 */
 export function usage(version: string): string {
   return [
-    `mewagent ${version} — 终端里的 AI 编程助手（v0.1）`,
+    `mewagent ${version} — 终端里的 AI 编程助手`,
     "",
     "用法：",
     "  mewagent [选项] [prompt...]",

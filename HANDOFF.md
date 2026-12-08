@@ -238,7 +238,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 ## 6. 任务看板
 
-**v0.4 以 [`docs/v0.4/tasks.md`](docs/v0.4/tasks.md) 为唯一看板**（16 个 task：V4-0 文档与 ADR、V4-1 自定义命令、V4-2 Skill、V4-3 Hook、V4-4 SubAgent、V4-5 Plan 模式、V4-6 发布；V4-0-1、V4-1-1、V4-1-2 已完成）；v0.3 看板 [`docs/v0.3/tasks.md`](docs/v0.3/tasks.md)（18 个 task 全部 `done`）、v0.2 与 v0.1 看板均为历史。v0.4 文档入口 `docs/v0.4/README.md`；**当前状态摘要只看 [`STATUS.md`](STATUS.md)**。
+**v0.4 以 [`docs/v0.4/tasks.md`](docs/v0.4/tasks.md) 为唯一看板**（16 个 task：V4-0 文档与 ADR、V4-1 自定义命令、V4-2 Skill、V4-3 Hook、V4-4 SubAgent、V4-5 Plan 模式、V4-6 发布；V4-6-1 完成后 16 个 task 全部 `done`，v0.4.0 发布候选已就绪）；v0.3 看板 [`docs/v0.3/tasks.md`](docs/v0.3/tasks.md)（18 个 task 全部 `done`）、v0.2 与 v0.1 看板均为历史。v0.4 文档入口 `docs/v0.4/README.md`；**当前状态摘要只看 [`STATUS.md`](STATUS.md)**。
 **S3 进度（2026-11-24）**：S3-1（权限三道闸：`src/safety/danger.ts` 9 例 + `src/safety/permissions.ts` 18 例 + headless 端到端 1 例，全量 **232/232**；B 级 5/6/8 已由用户实测通过）、S3-2（交互审批：`src/ui/approval.ts` + `src/ui/ApprovalPrompt.tsx`，`tests/approval.test.ts` 9 例 + 假 stdin 冒烟 `APPROVAL SMOKE OK`，全量 **241/241**；B 级 4 条已由用户实测通过）与 S3-3（会话持久化：`src/session/store.ts`，`tests/session.test.ts` 14 例 + `tests/config.test.ts` 3 例端到端，全量 **258/258**；B 级 2–5 已由用户实测通过）与 S3-4（上下文压缩：`src/context/tokens.ts` + `compress.ts`，`tests/compress.test.ts` 17 例 + loop 压缩接线 2 例，全量 **277/277**；B 级 2–4 已由用户实测通过）与 S3-5（S3 集成验收：全量回归 277/277、TUI/审批/全工具冒烟全绿、脚本化集成 25 项断言 `INTEGRATION OK`（50 轮压缩 / 会话重启恢复 / 审批拒绝后继续 / 危险命令硬拦），tag `v0.1-s3` 已 push）全部完成——**S3 阶段已完成**；下一任务 S4-1（diff 与错误展示）。
 
 **S4 进度（2026-11-24）**：S4-1（diff 与错误展示）已完成——新增 `src/tools/diff.ts`（行级 unified diff）、`src/errors.ts`（HTTP/网络/中断/工具失败统一「发生了什么 + 下一步」）、`src/ui/diff-view.ts` + `HistoryItem` diff 条目（红删/绿增/青 hunk/4 位行号/最多 80 行），`edit_file` 输出改为 diff，`App` 与 headless 共用 `errors.ts`；`tests/diff.test.ts` 9 例 + `tests/errors.test.ts` 4 例 + `tests/diff-view.test.ts` 5 例 + ui/fs/tool-display 断言更新，全量 **296/296**（26 个测试文件）；B 级 3 条已由用户 2026-11-24 实测通过。**S4-2 已完成**：`README.md` 由 11 字节占位重写为完整文档（安装、配置、快速开始、命令参数、ASCII 架构图 + 数据流、目录结构、6 工具表、3 步加工具教程、权限与安全、会话与压缩、错误展示、测试与 CI、Windows 注意、已知限制/Roadmap、文档索引），`src/config.ts` 的 `--help` banner 改「（v0.1）」并修正 `MEWCODE_SHELL` 说明；A 级：把仓库克隆到临时目录后**只照 README** 跑通 `npm install`（52 包/4s）→ `npm run typecheck` 0 → `npm test` 296/296（4.4s）→ `npm run dev -- --mock --print "你好"` 0 → `npm run build` 0 → `node dist/index.js --mock --print "你好"` 0；顺带发现无 `.env` 时 mock 的模型标识是内置 `mock`（已修正 README 示例）。**S4-3 已完成**：`package.json` 增 `bin`/`prepack`/`files` 白名单，入口加 shebang 且直跑判断改用 realpath（修 `npm link`/`npx` 经 junction/symlink 启动时静默退出）；A 级：`npm link` 后任意目录（含空格+中文路径）`mewagent --version`/`--help`/`--mock --print` 均 0、`npx . --mock --print hello` 0、`npm unlink -g mewagent` 无残留、`npm pack --dry-run` 77 项/230KB 仅含 dist+README+docs；`tests/packaging.test.ts` 5 例，全量 **303/303**；B 级 4 条已由用户 2026-11-24 实测通过。**HF-1 已完成（2026-11-24）**：首启配置向导——交互式缺配置时弹 3 步向导（base-url / 模型 / API key），确认页 Enter 先用 `probeConnection` 测 `/chat/completions` 再保存（10s 超时、错误带下一步、不回显 key），`s` 跳过测试保存，Esc 取消；结果写用户级 `~/.mewcode/config.json`（`MEWCODE_HOME` 可改目录，0600，与已有配置合并）；`mewagent --setup` 重跑，非 TTY 不弹（`--setup` 非 TTY 报错 exit 2）；`resolveConfig` 新增第 4 参，优先级 CLI > env > 用户 config.json > 默认；新增 `src/setup/probe.ts`、`src/ui/setup-state.ts`、`src/ui/SetupWizard.tsx`、`src/ui/start-setup.tsx`，新增 25 例测试，全量 **330/330**（1 skip）、build 0；E2E 证明用户级 `config.json` 生效；B 级 4 条已由用户 2026-11-24 实测通过。**S4-4 已完成（2026-11-24）**：10 条成功标准逐条取证（`docs/spec.md` §3 全部 ✅）；3 分钟 demo 写成 `docs/demo.md`（README §7 与文档索引链接，30s 流式+中断 / 60s 多工具读架构 / 60s 改文件看红绿 diff 跑 typecheck / 30s 危险命令与审批、退出重进恢复）；全量 **330/330**（1 skip）、build 0、`SMOKE OK`+`APPROVAL SMOKE OK`+`ALL TOOLS OK`、真实 API 首字 1314ms / 3 次工具调用（4 轮 LLM）/ 审批拒绝原因回填、`INTEGRATION OK`；测试 hermeticity 修复（`tests/config.test.ts`、`tests/setup-wizard.test.ts` 注入 `MEWCODE_HOME` 与 `readStdin`，避免 ambient 用户 `config.json` 污染导致本机挂起）；tag `v0.1.0` 已打并 push。**S0~S4 全部完成，v0.1.0 已发布**——下一阶段（v0.2 候选：LLM 摘要压缩、多会话、MCP/SubAgent、GUI）待用户规划。；HF-2（2026-11-25）：一键安装脚本 `scripts/install.ps1`/`install.sh` + `prepare` 构建，A 级端到端通过、全量 330/330（B 级 4 条待用户）。**HF-3 已完成（2026-11-26）**：一键安装修复——`install.ps1` 兼容 `irm … | iex`（去 `param()`/`exit`、函数作用域、安装目录内验证），全局安装失败自动回退用户目录（`%APPDATA%\npm` / `~/.npm-global`）并提示 PATH，`install.sh` 同步；A 级 iex 模拟、`-File` 参数绑定、权限回退模拟、`bash -n` + Git Bash 端到端、typecheck 0、全量 330/330（B 级 4 条待用户）。
@@ -1292,6 +1292,38 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 1. 读 `docs/v0.4/tasks.md` V4-6-1 行与 `docs/v0.4/testing.md` §4「v0.4.0」。
 2. 版本号 0.4.0（package.json + lock）、`CHANGELOG.md` 0.4.0、`acceptance/v0.4.0-release.md`、`v0.4.0-final.md`。
 3. checklist 44 项逐项回填；跑发布前全量回归；打 `v0.4.0`（推送与 npm 发布由用户完成）。
+
+### 2026-12-08 · 会话 104（V4-6-1：v0.4.0 发布候选、CHANGELOG、验收与本地 tag）
+
+**做了什么**
+
+- 版本号 0.3.0 → **0.4.0**（`package.json` + `package-lock.json` 两处）；`tests/core.test.ts` 的版本断言同步并加注释。
+- `CHANGELOG.md` 新增 `[0.4.0]` 段：五项 P2 能力（自定义命令 / Skill / Hook / SubAgent / Plan 模式）、Fixed（BOM、`/compact` 竞态、`/cost` 子代理明细）、Changed（命令表 8 → 10 条、无破坏性变更）。
+- 新增 `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 12 行全绿、B 级 ⏳ 单列、风险 5 条、结论允许打 tag）与 `v0.4.0-final.md`（五项交付、数字对比、阶段 tag、过程修正、待用户项、v0.5 候选）。
+- `docs/v0.4/checklist.md` 44 项逐项回填：**42 ✅ / 2 ⏳ / 0 ❌**（#41 发布、#44 成本对账），§7 发布后 5 项待执行，§8 签署 AI 侧 ✅。
+- 顺带清掉 `--help` 首行过期的「（v0.1）」（`src/config.ts`）。
+
+**验证**
+
+- `tsc --noEmit` exit 0；`npm test` **797（796 pass + 1 skip + 0 fail）**，35 suites；`npm run build` exit 0；`node dist/index.js --version` → `0.4.0`；`--help` 首行 `mewagent 0.4.0 — 终端里的 AI 编程助手`。
+- `npm pack --dry-run` → 131 files / 251.6 kB；`git diff v0.3.0 -- src/types.ts` 0 行；依赖 runtime 4 / dev 4；`docs/v0.4/` 相对链接 `bad_links=0`；STATUS / README / AGENTS / HANDOFF 均指向 v0.4。
+- 证据：`spikes/.out/v4-6-1/{typecheck,full,build,pack,version,help,types-diff,deps,pkg-diff}.txt`。
+
+**产出/提交**
+
+- 分支 `v4/v4-6-1-release` → squash 合入本地 main（发布提交）；本地 annotated tag `v0.4.0` 指向该提交。
+- `docs/v0.4/tasks.md` V4-6-1 `done` + 证据块；`STATUS.md` 改为「v0.4 完成、待推送与发布」；本文件。
+
+**当前状态 / 遗留**
+
+- v0.4 **代码、测试、文档、验收全部完成**；本地 main 领先 origin 22 个提交，tag `v0.4-s1`~`v0.4-s4`、`v0.4.0` 均未推送。
+- 阻塞全在用户侧：推送、npm Trusted Publisher、0.4.0 发布与 Release、B 级 #41/#44 与 §7 五项。
+
+**下次第一步**
+
+1. 用户推送 `main` 与 tag 后，观察 `release.yml` 是否成功、`npm view mewagent version` 是否 0.4.0、provenance 与 GitHub Release 是否可见。
+2. 回填 checklist #41 与 §7 五项、`B-items.md` 剩余项。
+3. 收集 24h 使用反馈，规划 v0.5（候选见 `v0.4.0-final.md`）。
 
 ## 8. 文档索引
 
