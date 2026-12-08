@@ -42,7 +42,7 @@
 | 5 | 真实远端 MCP server B 级 | 需可访问的 MCP 地址与 token，见 `acceptance/v0.3-s3.md` §2 |
 | 6 | 旧分支清理 | `git push --delete` / `git branch -D` 被策略层拦截；清单见 `docs/v0.3/branch-cleanup.md` 与本地 `v3/*`、`v4/*` 分支 |
 | 7 | v0.3.0 发布复核 | push 后看 `release.yml`、`npm view mewagent version`、`npx mewagent@0.3.0 --mock --print "你好"` |
-| 8 | v0.4 手工项（B 级） | 清单位于 **`docs/v0.4/acceptance/B-items.md`**（B01–B21）：当前 3 ✅ / 2 待补 / 12 ⏳ / 4 未到阶段 |
+| 8 | v0.4 手工项（B 级） | 清单位于 **`docs/v0.4/acceptance/B-items.md`**（B01–B21）：当前 5 ✅ / 2 待补 / 12 ⏳ / 2 未到阶段（B18/B19 已由用户真实 API 验收） |
 
 ## 文档入口
 
