@@ -1264,6 +1264,35 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 3. 写 `docs/v0.4/acceptance/v0.4-s4.md`，B 级手工项标 ⏳ 待用户。
 4. 本地打 annotated tag `v0.4-s4`。
 
+### 2026-12-08 · 会话 103（V4-5-3：S4 阶段验收与 tag `v0.4-s4`）
+
+**做了什么**
+
+- 按 `docs/v0.4/testing.md` §4「v0.4-s4」跑 A 级回归：类型检查、6 个定向测试文件、全量、构建、契约 diff、依赖数量、`npm pack --dry-run`、两条 dist 冒烟。
+- 新增 `docs/v0.4/acceptance/v0.4-s4.md`：A 级 9 项全绿、S4 能力对照 10 条、失败路径 4 条、B 级 6 项标 ⏳、费用 $0、风险 5 条、结论允许打 tag。
+- B 级核心项（计划模式下让模型改文件被拒并改为输出计划）留给用户在真 TUI 手跑。
+
+**验证**
+
+- `tsc --noEmit` 0 错；定向 111/111；`npm test` 797（796 pass + 1 skip + 0 fail），35 suites；`npm run build` 0；`src/types.ts` 相对 v0.3.0 0 行；依赖 4/4；pack 131 files / 251.6 kB。
+
+**产出/提交**
+
+- 分支 `v4/v4-5-3-acceptance-s4` → squash 合入本地 main。
+- 本地 annotated tag `v0.4-s4`，指向验收提交；未推送。
+- `docs/v0.4/tasks.md` V4-5-3 `done` + 证据块；`STATUS.md` 阶段/下一步/tag 表；本文件。
+
+**当前状态 / 遗留**
+
+- S1–S4 全部验收完成，v0.4.0 只剩 V4-6-1（版本号、CHANGELOG、发布验收、checklist）。
+- B 级 6 项与 `v0.4-s1`…`v0.4-s4` 推送、npm Trusted Publisher 都需要用户操作。
+
+**下次第一步**
+
+1. 读 `docs/v0.4/tasks.md` V4-6-1 行与 `docs/v0.4/testing.md` §4「v0.4.0」。
+2. 版本号 0.4.0（package.json + lock）、`CHANGELOG.md` 0.4.0、`acceptance/v0.4.0-release.md`、`v0.4.0-final.md`。
+3. checklist 44 项逐项回填；跑发布前全量回归；打 `v0.4.0`（推送与 npm 发布由用户完成）。
+
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |

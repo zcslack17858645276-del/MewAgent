@@ -130,7 +130,7 @@
 |---|---|---|---|---|---|---|
 | V4-5-1 | 控制器、prompt 与命令 | 新增 `src/agent/plan-mode.ts`；改 `src/agent/prompt.ts`、`src/ui/commands.ts`（`/plan`）、`src/ui/App.tsx`（状态行）；`tests/plan-mode.test.ts` | `/plan` 切换、`/plan on|off` 生效；生成中被 `BUSY_SLASH_MESSAGE` 拒绝；prompt 含「## 计划模式」且无计划模式时与 v0.3 一致；状态行后缀正确 | 1 天 | V4-4-3 | done |
 | V4-5-2 | 权限闸包装 | 改 `src/index.ts`（`gate` 包装）；`tests/plan-mode-gate.test.ts` | 计划模式下 write/edit/bash 被拒且原因可操作；read/glob/grep/subagent 放行；未知工具仍走原 gate 提示；退出计划模式后恢复；不弹审批 | 1 天 | V4-5-1 | done |
-| V4-5-3 | 阶段验收与 tag `v0.4-s4` | `docs/v0.4/acceptance/v0.4-s4.md`；tag `v0.4-s4` | testing §4「v0.4-s4」全绿；B 级"让模型改文件被拒"手工记录；状态行与 prompt 目测；全量无回归 | 0.5 天 | V4-5-2 | todo |
+| V4-5-3 | 阶段验收与 tag `v0.4-s4` | `docs/v0.4/acceptance/v0.4-s4.md`；tag `v0.4-s4` | testing §4「v0.4-s4」全绿；B 级"让模型改文件被拒"手工记录；状态行与 prompt 目测；全量无回归 | 0.5 天 | V4-5-2 | done |
 
 > **V4-5-1 证据（会话 101，2026-12-08）**
 > - 新增 `src/agent/plan-mode.ts`：`createPlanModeController(initial=false)` 提供 `current/set/toggle/subscribe`（纯状态、`Set` 订阅、同值不通知、退订幂等）；常量 `PLAN_MODE_STATUS_SUFFIX="[计划模式]"`、`PLAN_MODE_SECTION_TITLE="## 计划模式"`。计划模式按"本次运行"生效，不写会话文件。
@@ -148,6 +148,12 @@
 > - 验证：`tsc --noEmit` exit 0；`tests/plan-mode-gate.test.ts` 8/8；`npm test` **797（796 pass + 1 skip + 0 fail）**，35 suites；`npm run build` exit 0；dist 冒烟 `writeDenied=true readAllowed=true asks=0`。证据 `spikes/.out/v4-5-2/{typecheck,unit,full,build,smoke}.txt`。
 > - 同步：`docs/v0.4/plan.md` §3.5 与模块表更新（gate 包装放在 `plan-mode.ts` 以便单测，index 只负责接线）。
 > - 待 B 级手工：计划模式下让模型改文件，确认模型收到拒绝原因并改为输出计划（V4-5-3 记录）。
+
+> **V4-5-3 证据（会话 103，2026-12-08）**
+> - 新增 `docs/v0.4/acceptance/v0.4-s4.md`（A 级 9 项全绿、S4 能力对照 10 条、失败路径 4 条、B 级 6 项 ⏳、费用 $0、风险 5 条、结论：允许打本地 tag `v0.4-s4`）。
+> - A 级：`tsc --noEmit` exit 0；定向 6 文件 **111/111**；`npm test` **797（796 pass + 1 skip + 0 fail）**，35 suites；`npm run build` exit 0；`git diff v0.3.0 -- src/types.ts` 0 行；依赖 4/4；`npm pack --dry-run` 131 files / 251.6 kB；dist 冒烟两条通过。证据 `spikes/.out/v4-5-3/{typecheck,suite,full,build,types-diff,deps,pack,smoke-plan-mode,smoke-gate}.txt`。
+> - 本地 annotated tag `v0.4-s4` 指向本次验收提交（未推送；gh token 未恢复）。
+> - B 级 6 项仍 ⏳ 待用户（核心项：计划模式下让模型改文件被拒并改为输出计划）——不阻塞本地 tag，阻塞 `v0.4.0` 发布。
 
 ## V4-6 · 验收与发布（1.5–2 天）
 
