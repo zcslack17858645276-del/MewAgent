@@ -9,9 +9,9 @@
 |---|---|
 | 已发布 | `mewagent@0.2.0`（npm latest，MIT） |
 | 待发布 | `v0.3.0`：tag 已推送、Release run 失败在 npm `ENEEDAUTH`（Trusted Publisher 未配置）；代码与文档已就绪 |
-| 进行中 | v0.4：S1/S2/S3 已验收（tag `v0.4-s1`/`v0.4-s2`/`v0.4-s3` 均在本地）、V4-4-3 已完成，下一 task V4-5-1（Plan 模式） |
+| 进行中 | v0.4：S1/S2/S3 已验收（tag `v0.4-s1`/`v0.4-s2`/`v0.4-s3` 均在本地）、V4-5-1 已完成（控制器 / prompt 段 / `/plan`），下一 task V4-5-2（权限闸包装） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；16 task / 约 12–15 会话；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | `npm test` → 777（776 pass + 1 skip + 0 fail），31 suites |
+| 测试基线 | `npm test` → 789（788 pass + 1 skip + 0 fail），34 suites |
 | 类型/构建 | `tsc --noEmit` 0 错；`npm run build` 0 |
 
 ## tag
@@ -26,7 +26,7 @@
 
 ## 下一步
 
-1. **V4-5-1（Plan 模式：控制器、prompt 与 `/plan` 命令）**：新增 `src/agent/plan-mode.ts`，改 `src/agent/prompt.ts`、`src/ui/commands.ts`、`src/ui/App.tsx`，测试 `tests/plan-mode.test.ts`。
+1. **V4-5-2（权限闸包装）**：在 `src/index.ts` 包一层 `gate`，计划模式下只读工具（`read_file`/`glob`/`grep`/`subagent`）放行、`write_file`/`edit_file`/`bash` 拒绝并给可操作原因，未知工具交回原 `permissionGate`；新增 `tests/plan-mode-gate.test.ts`。
 2. **S1/S2 的 B 级手工项**：`acceptance/v0.4-s1.md` §2 的 5 项、`acceptance/v0.4-s2.md` §2 剩余 4 项（拦截/超时/headless/session 输出），需在真 TUI 里过一遍并回填 ⏳ → ✅。
 3. **v0.3.0 发布（用户操作）**：npmjs.com 配 Trusted Publisher（repo `zcslack17858645276-del/MewAgent`、workflow `release.yml`、environment 留空）→ `gh run rerun 47481788516 --failed`（tag 已在远端，无需重打）。
 4. **B 级回填**：`docs/v0.3/checklist.md` 的 6 ⚠️ + 4 ⏳；`acceptance/v0.3.0-release.md` 签字。

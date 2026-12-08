@@ -344,9 +344,10 @@ describe("命令表与 help（V3-2-6）", () => {
   it("命令按 help 顺序出现，候选与 help 一致", () => {
     assert.deepEqual(
       [...SLASH_COMMAND_NAMES],
-      ["help", "clear", "model", "cost", "compact", "init", "memory", "skill", "mcp"],
+      ["help", "clear", "model", "plan", "cost", "compact", "init", "memory", "skill", "mcp"],
     );
     for (const name of ["compact", "init", "memory", "skill", "mcp"]) {
+    // V4-5-1：/plan 独立覆盖在 plan-mode.test.ts，这里保持原有覆盖范围。
       assert.ok(SLASH_HELP_TEXT.includes(`/${name}`), `help 缺少 /${name}`);
       assert.ok(
         SLASH_SUGGESTIONS.some((suggestion) => suggestion.name === name),

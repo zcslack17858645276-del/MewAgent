@@ -81,6 +81,7 @@ import { startTui } from "./ui/start-tui.js";
 import type { StartTuiOptions } from "./ui/start-tui.js";
 import { createRetryStatusController, formatRetryStatus } from "./ui/retry-status.js";
 import { createSkillStatusController } from "./ui/skill-status.js";
+import { createPlanModeController } from "./agent/plan-mode.js";
 import { createSubagentStatusController } from "./ui/subagent-status.js";
 import { createCompressStatusController } from "./ui/compress-status.js";
 import { createTheme, resolveThemeMode } from "./ui/theme.js";
@@ -708,6 +709,8 @@ export async function main(
     const retryStatus = createRetryStatusController();
     // V4-2-2：技能激活状态跨轮保留（/model 重建客户端也不丢），/clear 时清空。
     const skillStatus = createSkillStatusController();
+    // V4-5-1：计划模式按"本次运行"生效，不写会话文件；prompt 与权限闸都读它。
+    const planMode = createPlanModeController();
     const retryMax = readRetryMax(env);
     // V3-2-3：用量口径改为「本会话累计」——恢复会话时从文件里的 usage 续算，新会话从零开始。
     let costTotals: UsageSummary =
@@ -873,6 +876,7 @@ export async function main(
         ...(currentSkill === undefined
           ? {}
           : { skill: { name: currentSkill.name, body: currentSkill.body } }),
+        ...(planMode.current() ? { planMode: true } : {}),
       });
     };
     // S3-2：交互审批桥——gate 的 ask 挂起，App 渲染 ApprovalPrompt，按键后 respond。
@@ -1039,6 +1043,8 @@ export async function main(
       skills: buildSkillCatalog,
       activeSkill: () => activeSkillName,
       activateSkill,
+      planMode: () => planMode.current(),
+      setPlanMode: (enabled: boolean) => planMode.set(enabled),
     });
     const handleSlash = (
       line: string,
@@ -1074,6 +1080,7 @@ export async function main(
         hooksNotice: hooksNotice === "" ? undefined : hooksNotice,
         hookStatus,
         subagentStatus,
+        planMode,
         commandsNotice,
         customCommands: customCommandInfos,
         theme,

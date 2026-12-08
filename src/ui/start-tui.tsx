@@ -14,6 +14,7 @@ import type { CompressStatusController } from "./compress-status.js";
 import type { RetryStatusController } from "./retry-status.js";
 import type { SkillStatusController } from "./skill-status.js";
 import type { HookStatusController } from "./hook-status.js";
+import type { PlanModeController } from "../agent/plan-mode.js";
 import type { SubagentStatusController } from "./subagent-status.js";
 import type { Theme } from "./theme.js";
 import type { Message } from "../types.js";
@@ -69,6 +70,8 @@ export interface StartTuiOptions {
   readonly skillsNotice?: string | undefined;
   /** V4-2-2：技能激活状态桥（空闲状态行显示「技能: <name>」）。 */
   readonly skillStatus?: SkillStatusController | undefined;
+  /** V4-5-1：计划模式控制器（状态行后缀）。 */
+  readonly planMode?: PlanModeController | undefined;
   /** V4-3-2：Hook 加载摘要与执行提示桥。 */
   readonly hooksNotice?: string | undefined;
   readonly hookStatus?: HookStatusController | undefined;
@@ -117,6 +120,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     commandsNotice,
     skillsNotice,
     skillStatus,
+  planMode,
     hooksNotice,
     hookStatus,
   subagentStatus,
@@ -150,6 +154,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
       hooksNotice={hooksNotice}
       hookStatus={hookStatus}
       subagentStatus={subagentStatus}
+      planMode={planMode}
       customCommands={customCommands}
       theme={theme}
     />,

@@ -44,6 +44,8 @@ import { formatSkillStatus } from "./skill-status.js";
 import type { SkillStatusController } from "./skill-status.js";
 import type { HookStatusController } from "./hook-status.js";
 import { SUBAGENT_STATUS_TEXT } from "./subagent-status.js";
+import type { PlanModeController } from "../agent/plan-mode.js";
+import { PLAN_MODE_STATUS_SUFFIX } from "../agent/plan-mode.js";
 import type { SubagentStatusController } from "./subagent-status.js";
 import type { RetryAttemptInfo } from "../llm/retry.js";
 import { routeSubmit } from "./commands.js";
@@ -143,6 +145,8 @@ export interface AppProps {
   readonly skillsNotice?: string | undefined;
   /** V4-2-2：技能激活状态桥；存在时空闲状态行显示「技能: <name>」。 */
   readonly skillStatus?: SkillStatusController | undefined;
+  /** V4-5-1：计划模式控制器；状态行显示 [计划模式]，切换由 /plan 驱动。 */
+  readonly planMode?: PlanModeController | undefined;
   /** V4-3-2：Hook 加载摘要（配置问题/项目级扩展警告）；undefined 表示无需提示。 */
   readonly hooksNotice?: string | undefined;
   /** V4-3-2：Hook 执行提示桥（拦截/告警/脚本输出）。 */
@@ -190,6 +194,7 @@ export function App({
   commandsNotice,
   skillsNotice,
   skillStatus,
+  planMode,
   hooksNotice,
   hookStatus,
   subagentStatus,
@@ -282,6 +287,8 @@ export function App({
   const compressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // V4-2-2：当前激活的技能名；空闲状态行显示「技能: <name>」。
   const [skillName, setSkillName] = useState<string | null>(() => skillStatus?.current() ?? null);
+  // V4-5-1：计划模式（状态行后缀）；入口负责 prompt 与权限闸，这里只负责显示。
+  const [planActive, setPlanActive] = useState<boolean>(() => planMode?.current() ?? false);
   // V3-2-7：Ctrl+O 展开的最近一条工具输出（null = 全部折叠）。
   const [expandedToolId, setExpandedToolId] = useState<number | null>(null);
   // V3-2-7：终端列数；resize 时更新以触发重渲染（Ink 会重新计算换行）。
@@ -653,6 +660,19 @@ export function App({
     return skillStatus.subscribe(syncSkill);
   }, [skillStatus]);
 
+  // V4-5-1：计划模式桥 → 状态行后缀；/plan 切换后这里自动重渲染。
+  useEffect(() => {
+    if (planMode === undefined) {
+      return;
+    }
+
+    const syncPlan = (): void => {
+      setPlanActive(planMode.current());
+    };
+    syncPlan();
+    return planMode.subscribe(syncPlan);
+  }, [planMode]);
+
   // V4-3-2：Hook 提示桥 → 每条提示写成一条历史记录（拦截/告警用错误色，脚本输出用普通信息色）。
   useEffect(() => {
     if (hookStatus === undefined) {
@@ -970,7 +990,7 @@ export function App({
         />
       </Box>
 
-      <Text dimColor={theme.dim}>{statusLine}</Text>
+      <Text dimColor={theme.dim}>{statusLine}{planActive ? ` ${PLAN_MODE_STATUS_SUFFIX}` : ""}</Text>
     </Box>
   );
 }

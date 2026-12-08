@@ -287,7 +287,7 @@ describe("/cost 命令接入（V3-2-2）", () => {
   it("命令名顺序稳定，且 /help 含 /cost 一行", () => {
     assert.deepEqual(
       [...SLASH_COMMAND_NAMES],
-      ["help", "clear", "model", "cost", "compact", "init", "memory", "skill", "mcp"],
+      ["help", "clear", "model", "plan", "cost", "compact", "init", "memory", "skill", "mcp"],
     );
     assert.ok(SLASH_HELP_TEXT.includes("/cost"));
   });
@@ -297,7 +297,7 @@ describe("/cost 命令接入（V3-2-2）", () => {
     assert.equal(outcome.kind, "message");
     if (outcome.kind !== "message") return;
     assert.ok(
-      outcome.text.includes("/help /clear /model /cost /compact /init /memory /skill /mcp"),
+      outcome.text.includes("/help /clear /model /plan /cost /compact /init /memory /skill /mcp"),
       outcome.text,
     );
   });

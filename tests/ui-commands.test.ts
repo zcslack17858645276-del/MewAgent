@@ -219,7 +219,7 @@ describe("帮助文本", () => {
   it("命令名为九条且顺序稳定（V4-2-2 扩到 /skill）", () => {
     assert.deepEqual(
       [...SLASH_COMMAND_NAMES],
-      ["help", "clear", "model", "cost", "compact", "init", "memory", "skill", "mcp"],
+      ["help", "clear", "model", "plan", "cost", "compact", "init", "memory", "skill", "mcp"],
     );
   });
 });
@@ -550,7 +550,7 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     assert.deepEqual(getSlashSuggestions("/help\nx"), []);
     assert.deepEqual(
       getSlashSuggestions("/").map((suggestion) => suggestion.name),
-      ["help", "clear", "model", "cost", "compact", "init", "memory", "skill", "mcp"],
+      ["help", "clear", "model", "plan", "cost", "compact", "init", "memory", "skill", "mcp"],
     );
     assert.deepEqual(
       getSlashSuggestions("/h").map((suggestion) => suggestion.name),
@@ -567,6 +567,10 @@ describe("slash 候选补全（V2-3-3b，纯逻辑）", () => {
     assert.deepEqual(
       getSlashSuggestions("/m").map((suggestion) => suggestion.name),
       ["model", "memory", "mcp"],
+    );
+    assert.deepEqual(
+      getSlashSuggestions("/p").map((suggestion) => suggestion.name),
+      ["plan"],
     );
   });
 

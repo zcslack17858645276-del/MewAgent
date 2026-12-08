@@ -13,6 +13,7 @@ export const SLASH_COMMAND_NAMES = [
   "help",
   "clear",
   "model",
+  "plan",
   "cost",
   "compact",
   "init",
@@ -28,6 +29,7 @@ export type SlashCommand =
   | { readonly kind: "help"; readonly args: readonly string[] }
   | { readonly kind: "clear"; readonly args: readonly string[] }
   | { readonly kind: "model"; readonly args: readonly string[] }
+  | { readonly kind: "plan"; readonly args: readonly string[] }
   | { readonly kind: "cost"; readonly args: readonly string[] }
   | { readonly kind: "compact"; readonly args: readonly string[] }
   | { readonly kind: "init"; readonly args: readonly string[] }
@@ -47,6 +49,7 @@ export const SLASH_HELP_TEXT = [
   "  /help            显示本帮助",
   "  /clear           清空当前上下文并开始新会话（旧会话文件保留）",
   "  /model [name]    查看当前模型；带名称则切换（如 /model deepseek-chat）",
+  "  /plan [on|off]   切换计划模式：只读调查 + 先给分步计划，不改文件",
   "  /cost            显示本会话累计的 token 用量与估算成本",
   "  /compact         手动压缩早期对话（摘要后保留最近 2 轮原文）",
   "  /init            生成项目级 memory.md 模板（已存在不覆盖）",
@@ -101,6 +104,8 @@ export function parseSlash(input: string): SlashCommand | undefined {
       return { kind: "clear", args };
     case "model":
       return { kind: "model", args };
+    case "plan":
+      return { kind: "plan", args };
     case "cost":
       return { kind: "cost", args };
     case "compact":
@@ -187,6 +192,10 @@ export interface SlashContext {
   readonly activateSkill?: ((name: string | null) => SkillActivateResult) | undefined;
   /** V4-1-2：把自定义命令展开成 prompt；未命中返回 undefined（走未知命令提示）。 */
   readonly expandCommand?: ((name: string, args: readonly string[]) => string | undefined) | undefined;
+  /** `/plan`：当前是否处于计划模式（V4-5-1）；未接线时命令给出提示。 */
+  readonly planMode?: (() => boolean) | undefined;
+  /** `/plan`：切换计划模式；index.ts 同时负责 prompt 与权限闸。 */
+  readonly setPlanMode?: ((enabled: boolean) => void) | undefined;
   /** V4-1-2：自定义命令清单（`/help` 与补全候选使用），按名字升序。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
 }
@@ -564,6 +573,29 @@ export function executeSlash(
     case "cost":
       return MESSAGE(formatCostReport(context.cost()));
 
+    case "plan": {
+      const usage = "用法：/plan（切换）、/plan on、/plan off。计划模式只读调查并给出分步计划，写文件/执行命令会被拒绝。";
+      if (command.args.length > 1) {
+        return MESSAGE(usage);
+      }
+      const planMode = context.planMode;
+      const setPlanMode = context.setPlanMode;
+      if (planMode === undefined || setPlanMode === undefined) {
+        return MESSAGE("当前环境不支持 /plan：未接入计划模式（仅 TUI 会话可用）。");
+      }
+      const arg = command.args[0]?.toLowerCase();
+      if (arg !== undefined && arg !== "on" && arg !== "off") {
+        return MESSAGE(usage);
+      }
+      const enabled = arg === undefined ? !planMode() : arg === "on";
+      setPlanMode(enabled);
+      return MESSAGE(
+        enabled
+          ? "已进入计划模式（状态行显示 [计划模式]）：只读调查 + 先给分步计划；写文件/执行命令会被拒绝，/plan off 退出后再动手。"
+          : "已退出计划模式：可以正常写文件与执行命令；/plan 可再次进入。",
+      );
+    }
+
     case "compact": {
       if (command.args.length > 0) {
         return MESSAGE("用法：/compact（不带参数：手动压缩早期对话，保留最近 2 轮原文）");
@@ -654,7 +686,7 @@ export function executeSlash(
       }
       const label = command.name === "" ? "未输入命令名" : `未知命令：/${command.name}`;
       return MESSAGE(
-        `${label}。\n输入 /help 查看可用命令（/help /clear /model /cost /compact /init /memory /skill /mcp）。\n自定义命令：放到 ~/.mewcode/commands/<名字>.md（项目级放 <workspace>/.mewcode/commands/ 并设 MEWCODE_PROJECT_COMMANDS=1）。`,
+        `${label}。\n输入 /help 查看可用命令（/help /clear /model /plan /cost /compact /init /memory /skill /mcp）。\n自定义命令：放到 ~/.mewcode/commands/<名字>.md（项目级放 <workspace>/.mewcode/commands/ 并设 MEWCODE_PROJECT_COMMANDS=1）。`,
       );
     }
   }
@@ -740,6 +772,8 @@ export function createSlashContext(
     | "skills"
     | "activeSkill"
     | "activateSkill"
+    | "planMode"
+    | "setPlanMode"
   > = {},
 ): SlashContext {
   return {
@@ -758,6 +792,8 @@ export function createSlashContext(
     skills: extras.skills,
     activeSkill: extras.activeSkill,
     activateSkill: extras.activateSkill,
+    planMode: extras.planMode,
+    setPlanMode: extras.setPlanMode,
   };
 }
 
@@ -779,6 +815,7 @@ export const SLASH_SUGGESTIONS: readonly SlashSuggestion[] = [
   { name: "help", usage: "/help", description: "显示帮助与快捷键" },
   { name: "clear", usage: "/clear", description: "清空上下文并开启新会话（旧会话文件保留）" },
   { name: "model", usage: "/model [name]", description: "查看当前模型；带名称则切换" },
+  { name: "plan", usage: "/plan [on|off]", description: "切换计划模式：只读调查 + 先给分步计划" },
   { name: "cost", usage: "/cost", description: "显示本会话累计的 token 用量与估算成本" },
   { name: "compact", usage: "/compact", description: "手动压缩早期对话（保留最近 2 轮原文）" },
   { name: "init", usage: "/init", description: "生成项目级 memory.md 模板（已存在不覆盖）" },

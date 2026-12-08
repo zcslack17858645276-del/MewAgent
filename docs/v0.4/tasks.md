@@ -128,9 +128,18 @@
 
 | ID | 任务 | 产物 | 验收要点 | 估时 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| V4-5-1 | 控制器、prompt 与命令 | 新增 `src/agent/plan-mode.ts`；改 `src/agent/prompt.ts`、`src/ui/commands.ts`（`/plan`）、`src/ui/App.tsx`（状态行）；`tests/plan-mode.test.ts` | `/plan` 切换、`/plan on|off` 生效；生成中被 `BUSY_SLASH_MESSAGE` 拒绝；prompt 含「## 计划模式」且无计划模式时与 v0.3 一致；状态行后缀正确 | 1 天 | V4-4-3 | todo |
+| V4-5-1 | 控制器、prompt 与命令 | 新增 `src/agent/plan-mode.ts`；改 `src/agent/prompt.ts`、`src/ui/commands.ts`（`/plan`）、`src/ui/App.tsx`（状态行）；`tests/plan-mode.test.ts` | `/plan` 切换、`/plan on|off` 生效；生成中被 `BUSY_SLASH_MESSAGE` 拒绝；prompt 含「## 计划模式」且无计划模式时与 v0.3 一致；状态行后缀正确 | 1 天 | V4-4-3 | done |
 | V4-5-2 | 权限闸包装 | 改 `src/index.ts`（`gate` 包装）；`tests/plan-mode-gate.test.ts` | 计划模式下 write/edit/bash 被拒且原因可操作；read/glob/grep/subagent 放行；未知工具仍走原 gate 提示；退出计划模式后恢复；不弹审批 | 1 天 | V4-5-1 | todo |
 | V4-5-3 | 阶段验收与 tag `v0.4-s4` | `docs/v0.4/acceptance/v0.4-s4.md`；tag `v0.4-s4` | testing §4「v0.4-s4」全绿；B 级"让模型改文件被拒"手工记录；状态行与 prompt 目测；全量无回归 | 0.5 天 | V4-5-2 | todo |
+
+> **V4-5-1 证据（会话 101，2026-12-08）**
+> - 新增 `src/agent/plan-mode.ts`：`createPlanModeController(initial=false)` 提供 `current/set/toggle/subscribe`（纯状态、`Set` 订阅、同值不通知、退订幂等）；常量 `PLAN_MODE_STATUS_SUFFIX="[计划模式]"`、`PLAN_MODE_SECTION_TITLE="## 计划模式"`。计划模式按"本次运行"生效，不写会话文件。
+> - `src/agent/prompt.ts`：`SYSTEM_PROMPT_VERSION` 4；`SystemPromptOptions.planMode?: boolean`；开启时在最后追加「## 计划模式」段（只读调查、先给分步计划与风险/验证、写类工具会被拒绝、等 `/plan` 退出再实现）；关闭/缺省时 prompt 与 v0.4-s3 逐字节一致。
+> - `src/ui/commands.ts`：命令表加第 10 条 `plan`；`SlashCommand` 增 `{kind:"plan",args}`；`executeSlash` 支持切换/`on`/`off`/非法参数用法/未接线提示；`SlashContext.planMode`+`setPlanMode`；help、候选、未知命令提示同步。
+> - 接线：`src/ui/App.tsx` 新增 `planMode` prop、订阅 effect 与状态行后缀 ` [计划模式]`；`src/ui/start-tui.tsx` 透传；`src/index.ts` 创建控制器、`buildTurnSystemPrompt` 注入 `planMode`、slash 上下文接线并传给 `launchTui`。
+> - 测试 `tests/plan-mode.test.ts` **12 例**（控制器 4：默认/set+toggle/同值不通知/退订与多订阅；prompt 2：关闭逐字节一致、开启含段与关键句；命令 6：解析、切换与 on|off、非法参数、未接线、help/候选/未知提示、生成中 `routeSubmit` 拒绝）。同步把 `ui-commands`/`cost`/`commands-compact` 的命令表断言从 9 条改 10 条。
+> - 验证：`tsc --noEmit` exit 0；`node --import tsx --test tests/plan-mode.test.ts` 12/12；`npm test` **789（788 pass + 1 skip + 0 fail）**，34 suites；`npm run build` exit 0；dist 冒烟 `planPrompt=true toggled=[true,false]`。证据 `spikes/.out/v4-5-1/{typecheck,unit,full,build,smoke}.txt`。
+> - 未完成（留给 V4-5-2）：权限闸包装尚未做，计划模式目前只影响 prompt 与状态行，模型仍可能调用写工具并经真实审批放行。
 
 ## V4-6 · 验收与发布（1.5–2 天）
 

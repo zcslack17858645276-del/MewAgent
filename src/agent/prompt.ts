@@ -5,9 +5,10 @@
 
 import { MEMORY_CONFLICT_NOTE, MEMORY_SECTION_TITLE } from "../context/memory.js";
 import type { Message } from "../types.js";
+import { PLAN_MODE_SECTION_TITLE } from "./plan-mode.js";
 
-/** system prompt 文案版本号；只用于观测/排查，不参与逻辑。V4-2-2 起支持技能段。 */
-export const SYSTEM_PROMPT_VERSION = 3;
+/** system prompt 文案版本号；只用于观测/排查，不参与逻辑。V4-5-1 起支持计划模式段。 */
+export const SYSTEM_PROMPT_VERSION = 4;
 
 export interface SystemPromptOptions {
   /** 会话工作区绝对路径；告诉模型文件操作的边界。 */
@@ -24,7 +25,19 @@ export interface SystemPromptOptions {
    * 缺省或正文为空时不追加段落（保证无技能时 prompt 与 v0.3 逐字节一致）。
    */
   skill?: { readonly name: string; readonly body: string };
+  /**
+   * 计划模式（V4-5-1）：只读调查、先给分步计划，等用户 `/plan` 退出后再动手。
+   * 缺省/false 时不追加段落（保证关闭计划模式时 prompt 与 v0.3 逐字节一致）。
+   */
+  planMode?: boolean;
 }
+
+/** 计划模式的固定指令：只约束行为，不承诺工具层一定拦住（拦住是权限闸的职责）。 */
+const PLAN_MODE_RULES = [
+  "当前处于计划模式：只做只读调查（read_file / glob / grep），不写文件、不执行命令、不改代码。",
+  "先把方案说清楚：分步计划、每步要改哪些文件、为什么、风险与怎么验证。",
+  "写类工具会被拒绝；等用户输入 /plan 退出计划模式后，再按计划实现。",
+];
 
 /** 构造 system prompt 文本（纯函数，便于单测与调试时打印）。 */
 export function buildSystemPrompt(options: SystemPromptOptions): string {
@@ -45,6 +58,7 @@ export function buildSystemPrompt(options: SystemPromptOptions): string {
     "- 涉及写文件、删除、执行命令时，先说明将要做什么（确认由上层权限闸负责）。",
     ...buildMemorySection(options.memory),
     ...buildSkillSection(options.skill),
+    ...buildPlanModeSection(options.planMode),
   ].join("\n");
 }
 
@@ -70,6 +84,17 @@ function buildSkillSection(skill: SystemPromptOptions["skill"]): string[] {
     return [];
   }
   return ["", `## 当前技能：${skill.name}`, body];
+}
+
+/**
+ * 计划模式段放在最后：它是"这一次的运行约束"，比项目约定/技能更临时、优先级更高，
+ * 模型读完前面的长期背景后，最后看到的是当前最硬的行为限制。
+ */
+function buildPlanModeSection(planMode: boolean | undefined): string[] {
+  if (planMode !== true) {
+    return [];
+  }
+  return ["", PLAN_MODE_SECTION_TITLE, ...PLAN_MODE_RULES];
 }
 
 /**

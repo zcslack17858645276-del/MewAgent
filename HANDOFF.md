@@ -1205,6 +1205,35 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - **当前状态**：v0.4 的 13/16 task `done`（V4-0-1、V4-1-1/2、V4-2-1/2/3、V4-3-1/2/3、V4-4-1/2/3），下一 task V4-5-1（Plan 模式）。
 - **遗留/坑**：第一次写验收文档的 PowerShell 脚本在中途失败（`-replace` 链式正则把变量替换掉了），导致文档从未落盘、后续 commit/tag 只是在空改动上执行——**教训：用脚本写中文长文档后必须 `Test-Path` + 读回首行校验，不能只看 ExitCode**；本次已按真实证据重写并重新打 tag。
 - **下次第一步**：V4-5-1 —— 新增 `src/agent/plan-mode.ts` 控制器（`enabled` 开关 + `PROGRESS.md` 草稿读写）、prompt 注入「## 计划模式」、`/plan` 命令、App 状态行后缀，测试 `tests/plan-mode.test.ts`。
+### 2026-12-08 · 会话 101（V4-5-1：Plan 模式控制器、prompt 与 `/plan`）
+
+**做了什么**
+
+- 新增 `src/agent/plan-mode.ts`：`createPlanModeController(initial = false)` 提供 `current/set/toggle/subscribe`；计划模式只对本次运行生效，不写会话文件。常量 `PLAN_MODE_STATUS_SUFFIX`、`PLAN_MODE_SECTION_TITLE`。
+- `src/agent/prompt.ts`：`SYSTEM_PROMPT_VERSION` 4；`planMode?: boolean`；开启时追加「## 计划模式」段（只读调查、先给分步计划、写类工具会被拒绝、等 `/plan` 退出再实现）；关闭时输出与 v0.4-s3 逐字节一致。
+- `src/ui/commands.ts`：第 10 条命令 `plan`（`/plan`、`/plan on|off`），help/候选/未知提示同步；`SlashContext` 增 `planMode` / `setPlanMode`。
+- 接线：`App.tsx` 状态行后缀 ` [计划模式]` + 订阅 effect；`start-tui.tsx` 透传；`index.ts` 创建控制器、`buildTurnSystemPrompt` 注入、slash 上下文接线。
+- 同日修复（`3cd5ed2`）：配置读取兼容 UTF-8 BOM（`stripBom`），覆盖 `config.json` / `hooks.json` / `mcp.json`——Windows PowerShell 写的配置带 BOM 时不再整份失效。
+
+**验证**
+
+- `tsc --noEmit` 0 错；`tests/plan-mode.test.ts` 12/12；`npm test` 789（788 pass + 1 skip + 0 fail），34 suites；`npm run build` 0；dist 冒烟 `planPrompt=true toggled=[true,false]`。
+
+**产出/提交**
+
+- 分支 `v4/v4-5-1-plan-mode` → squash 合入本地 main。
+- 文档：`docs/v0.4/tasks.md` V4-5-1 `done` + 证据块；`STATUS.md` 基线/下一步；本文件。
+
+**当前状态 / 遗留**
+
+- 计划模式目前只影响 prompt 与状态行，**权限闸包装（V4-5-2）未做**，模型仍可能调用写工具并经真实审批放行。
+- 未推送、未打 tag（gh token 未恢复；`v0.4-s4` 留到 V4-5-3）。
+
+**下次第一步**
+
+1. 读 `docs/v0.4/tasks.md` 的 V4-5-2 行与 `docs/v0.4/testing.md` 对应小节。
+2. `src/index.ts` 的 gate 包装：按工具定义的 `readOnly` 判断，计划模式拒绝写类工具且不弹审批。
+3. 新增 `tests/plan-mode-gate.test.ts`，覆盖放行/拒绝/未知工具/退出恢复/不弹审批。
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |
