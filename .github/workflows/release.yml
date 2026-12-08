@@ -18,6 +18,10 @@ on:
         description: "true = 真正发布（要求当前 ref 是 vX.Y.Z tag）；默认只做校验"
         type: boolean
         default: false
+      diagnose:
+        description: "true = 只诊断 npm Trusted Publishing 的 OIDC 交换，不发布"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -132,12 +136,39 @@ jobs:
           console.log(`tarball 校验通过：${files.length} 个文件，${(pack.size / 1024).toFixed(1)} kB`);
           NODE
 
+      - name: Diagnose trusted publishing (OIDC exchange)
+        if: inputs.diagnose == true
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+            const reqToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+            if (!url || !reqToken) { console.log("NO_OIDC"); process.exit(0); }
+            const tokenUrl = new URL(url);
+            tokenUrl.searchParams.append("audience", "npm:registry.npmjs.org");
+            const res = await fetch(tokenUrl, { headers: { authorization: `Bearer ${reqToken}` } });
+            if (!res.ok) { console.log(`ID_TOKEN_FETCH_FAILED ${res.status}`); process.exit(0); }
+            const { value: idToken } = await res.json();
+            const claims = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8"));
+            console.log(`claims.repository=${claims.repository}`);
+            console.log(`claims.workflow_ref=${claims.workflow_ref}`);
+            console.log(`claims.environment=${claims.environment ?? "(none)"}`);
+            const exchange = await fetch("https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/mewagent", {
+              method: "POST",
+              headers: { authorization: `Bearer ${idToken}` },
+            });
+            console.log(`exchange.status=${exchange.status}`);
+            const text = await exchange.text();
+            if (!exchange.ok) console.log(`exchange.body=${text.slice(0, 800)}`);
+            else console.log("exchange.ok=true (token 未打印)");
+          '
+
       - name: Publish to npm (provenance)
-        if: needs.guard.outputs.release == 'true' || inputs.publish == true
+        if: inputs.publish == true || (github.event_name == 'push' && needs.guard.outputs.release == 'true')
         run: npm publish --provenance --access public
 
       - name: Create GitHub Release
-        if: needs.guard.outputs.release == 'true' || inputs.publish == true
+        if: inputs.publish == true || (github.event_name == 'push' && needs.guard.outputs.release == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}

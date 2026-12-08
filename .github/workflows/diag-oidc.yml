@@ -1,7 +1,7 @@
 name: OIDC 诊断（临时）
 
-# 临时诊断：确认 GitHub 提供给 npm 的 OIDC 身份字段，与 npmjs.com 上
-# 配置的 Trusted Publisher（仓库/工作流/环境）逐项比对。用完即删。
+# 临时诊断：模拟 npm 发布时的 token 交换（不真正发布），确认 npm 是否认可
+# 本仓库的 Trusted Publisher 配置。用完即删。
 
 on:
   workflow_dispatch:
@@ -14,38 +14,40 @@ jobs:
   diagnose:
     runs-on: ubuntu-latest
     steps:
-      - name: Show environment identity
+      - name: Npm and identity
         run: |
           echo "npm=$(npm --version)"
           echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
           echo "GITHUB_WORKFLOW_REF=$GITHUB_WORKFLOW_REF"
-          echo "GITHUB_REF=$GITHUB_REF"
-          echo "GITHUB_REF_TYPE=$GITHUB_REF_TYPE"
-          echo "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME"
           if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then echo "ID_TOKEN_REQUEST_URL=set"; else echo "ID_TOKEN_REQUEST_URL=unset"; fi
 
-      - name: Decode OIDC claims (no token printed)
+      - name: Exchange OIDC token like npm publish does
         run: |
           set -euo pipefail
-          payload="$(node -e '
+          node --input-type=module -e '
             const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
-            const token = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-            if (!url || !token) { console.log("NO_OIDC"); process.exit(0); }
-            const res = await fetch(`${url}&audience=npm:registry.npmjs.org`, {
-              headers: { authorization: `Bearer ${token}` },
+            const reqToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+            const pkg = "mewagent";
+            if (!url || !reqToken) { console.log("NO_OIDC"); process.exit(0); }
+
+            const tokenUrl = new URL(url);
+            tokenUrl.searchParams.append("audience", "npm:registry.npmjs.org");
+            const res = await fetch(tokenUrl, { headers: { authorization: `Bearer ${reqToken}` } });
+            if (!res.ok) { console.log(`ID_TOKEN_FETCH_FAILED ${res.status}`); process.exit(0); }
+            const { value: idToken } = await res.json();
+
+            const claims = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8"));
+            console.log(`claims.repository=${claims.repository}`);
+            console.log(`claims.workflow_ref=${claims.workflow_ref}`);
+            console.log(`claims.environment=${claims.environment ?? "(none)"}`);
+
+            const exchange = await fetch(`https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${pkg}`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${idToken}` },
             });
-            if (!res.ok) { console.log("REQ_FAILED " + res.status); process.exit(0); }
-            const json = await res.json();
-            console.log(Buffer.from(json.value.split(".")[1], "base64url").toString("utf8"));
-          ' --input-type=module)"
-          echo "$payload" | node -e '
-            let s = "";
-            process.stdin.on("data", (d) => (s += d));
-            process.stdin.on("end", () => {
-              if (!s.trim()) return;
-              let claims;
-              try { claims = JSON.parse(s); } catch { console.log(s); return; }
-              const keys = ["iss","aud","sub","repository","repository_owner","repository_id","repository_owner_id","workflow","workflow_ref","job_workflow_ref","ref","ref_type","environment","event_name","runner_environment"];
-              for (const k of keys) if (k in claims) console.log(`${k}=${JSON.stringify(claims[k])}`);
-            });
+            console.log(`exchange.status=${exchange.status}`);
+            const text = await exchange.text();
+            // 不打印可能的访问令牌，只打印 npm 返回的错误说明
+            if (!exchange.ok) console.log(`exchange.body=${text.slice(0, 800)}`);
+            else console.log("exchange.ok=true (token 未打印)");
           '
