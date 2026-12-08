@@ -1325,6 +1325,37 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 2. 回填 checklist #41 与 §7 五项、`B-items.md` 剩余项。
 3. 收集 24h 使用反馈，规划 v0.5（候选见 `v0.4.0-final.md`）。
 
+### 2026-12-08 · 会话 105（v0.4.0 发布：Trusted Publishing 排障与 npm 上线）
+
+**做了什么**
+
+- 排查 Release run `48000725185` 的 `npm publish` 失败：npm 默认只打印 `ENEEDAUTH`，用临时 OIDC 诊断拿到注册表真实原因。
+- 修 `release.yml` 两个问题：①`workflow_dispatch` 传 `publish=false` 时若干燥运行在 tag ref 上仍会真的发布；②新增 `-f diagnose=true`，直接打印 OIDC claims 并试换票（不发布），排障不用再临时建 workflow。
+- 三次失败、两次配置修正（均由用户操作 npmjs.com）：
+  1. `ENEEDAUTH` → 换票 404 `OIDC token exchange error - package not found`：TP 的 `Organization or user` 填成了邮箱 `zc_slack_17858645276@outlook.com`，改为 GitHub 账号 `zcslack17858645276-del`；
+  2. `403 OIDC permission denied for this action`：TP 只勾了 `npm stage publish`，补勾直接 `npm publish`（2026-09-03 后新建连接默认仅 stage）；
+  3. 重跑成功：provenance 签名并上 sigstore。
+- 发布后验证：`npm view mewagent version` = 0.4.0、`dist-tags.latest` = 0.4.0、attestations 可查、GitHub Release `v0.4.0` 已建、干净目录 `npx --yes mewagent@0.4.0 --mock --print "你好"` exit 0。
+- 文档回填：`STATUS.md`（已发布/待发布/下一步/待用户）、`docs/v0.4/acceptance/v0.4.0-final.md`（新增「发布记录」）、`docs/v0.4/checklist.md`（#41 ✅、签署行）、`docs/v0.4/tasks.md`（V4-6-1 补充证据）、`README.md` 维护者发布（字段写法、Allowed actions、诊断开关、排障表）。
+
+**验证**
+
+- `run 48000725185` attempt 3：success（guard → typecheck → test 797 → build → pack 校验 → npm publish → gh release create）。
+- registry：`versions` 含 0.4.0；`latest` = 0.4.0；provenance `predicateType=slsa.dev/provenance/v1`；sigstore `logIndex=4298349295`。
+- 工作区文档改动未提交前：`git status` 仅 `STATUS.md` / `HANDOFF.md` / `README.md` / `docs/v0.4/{acceptance,checklist,tasks}` 与临时诊断残留。
+
+**遗留**
+
+- v0.3.0 仍未发布：`gh run rerun 47481788516 --failed` 即可（TP 现已可用）。
+- checklist #44（子代理成本对账）与 §7 发布后 24h 五项仍 ⏳。
+- `mewagent@0.0.0-stage` 需 `npm deprecate`（OTP）。
+
+**下次第一步**
+
+1. 提交本次文档改动到 main 并推送。
+2. 补发 v0.3.0 后回填它的 checklist/acceptance。
+3. 收集 24h 反馈，规划 v0.5。
+
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |

@@ -638,19 +638,28 @@ npm run build         # 输出 dist/
 
 1. 登录 npmjs.com，进入 `mewagent` 包 → **Settings → Trusted Publisher**；
 2. 选择 **GitHub Actions**，填写：
-   - Repository：`zcslack17858645276-del/MewAgent`
-   - Workflow filename：`release.yml`
+   - Organization or user：`zcslack17858645276-del`（**GitHub 账号，不是邮箱，也不是 npm 用户名**）
+   - Repository：`MewAgent`（大小写与 GitHub 一致）
+   - Workflow filename：`release.yml`（只写文件名）
    - Environment：**留空**（workflow 未使用 GitHub Environment，填写会导致发布失败）；
-3. 保存后不需要额外令牌；如果之前配过 `NPM_TOKEN`，可以删掉。
+3. **Allowed actions**：勾上直接 `npm publish`（2026-09-03 之后新建的连接默认只允许 `npm stage publish`，不勾会返回 `403 OIDC permission denied for this action`）；
+4. 保存后不需要额外令牌。新配置会显示 `Pending validation`，首次成功发布后转 `Active`；长期未使用的连接可能过期，需要删掉重建。
+
+**排障**
+
+- `ENEEDAUTH` + `npm publish` 失败：npm 默认不打印真正原因，先用 `gh workflow run release.yml --ref main -f diagnose=true` 打印 OIDC claims 并试换票（不发布）。
+  - 换票 `404 package not found` → 上面四个字段至少一个不一致（最常见是 owner 填成邮箱/`airice`，或 repo 写成 `MewCode`）；
+  - 换票 `201` 但发布 `403 OIDC permission denied` → 没勾直接 `npm publish`。
+- 失败后无需重打 tag：`gh run rerun <id> --failed` 即可。
 
 **发布步骤**
 
-1. 确认 `STATUS.md` 与 `docs/v0.3/checklist.md` 的发布门禁全绿；
-2. 合并 `release/v0.3.0`（版本号、CHANGELOG）到 `main`；
-3. 打并推送发布 tag：`git tag v0.3.0 && git push origin v0.3.0`；
+1. 确认 `STATUS.md` 与 `docs/v0.4/checklist.md` 的发布门禁全绿；
+2. 合并版本号与 CHANGELOG 到 `main`；
+3. 打并推送发布 tag：`git tag vX.Y.Z && git push origin vX.Y.Z`；
 4. workflow 自动执行：判定 tag 形态 → 版本一致性 → typecheck → test → build → `npm pack` 文件清单校验 → `npm publish --provenance` → `gh release create`。
 
-**手动触发**：Actions → Release → Run workflow。`publish=false`（默认）只跑校验；`publish=true` 仅在当前 ref 是 `vX.Y.Z` tag 时真正发布。阶段 tag（如 `v0.3-s2`）不会触发发布。
+**手动触发**：Actions → Release → Run workflow。`publish=false`（默认）只跑校验；`publish=true` 才真正发布（`diagnose=true` 只诊断 OIDC）。阶段 tag（如 `v0.4-s2`）不会触发发布。
 
 **应急手工发布**（Trusted Publisher 不可用时）：`npm publish --access public`（需要维护者 OTP），随后 `gh release create vX.Y.Z --generate-notes`，并在 `docs/v0.3/playbook.md` §3.3 记录原因。
 

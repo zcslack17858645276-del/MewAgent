@@ -180,4 +180,11 @@
 > - **文档**：`docs/v0.4/acceptance/v0.4.0-release.md`、`v0.4.0-final.md`、`CHANGELOG.md` 0.4.0 段；`docs/v0.4/` 全部相对链接 `bad_links=0`。
 > - **tag**：本地 annotated `v0.4.0` 指向发布提交；`v0.3.0` 未动；未 push。
 > - **证据**：`spikes/.out/v4-6-1/{typecheck,full,build,pack,version,help,types-diff,deps,pkg-diff}.txt`。
-> - **未覆盖（B 级）**：#41 推送与 npm 发布（Trusted Publisher 未配置）、#44 子代理成本对账、checklist §7 五项。
+> - **未覆盖（B 级）**：#44 子代理成本对账、checklist §7 五项。
+>
+> **V4-6-1 补充证据（会话 105，2026-12-08 · 发布）**
+> - 推送：`main` 与 `v0.4-s1~s4`、`v0.4.0` 全部到远端（`8af0aa2` + tag）。
+> - npm：Release run `48000725185` 第 3 次尝试成功；`npm view mewagent version` = **0.4.0**，`dist-tags.latest` = 0.4.0，provenance attestation 可查（sigstore `logIndex=4298349295`）。
+> - GitHub Release：`v0.4.0` 已创建（自动生成说明，无附件）。
+> - 干净目录：`npx --yes mewagent@0.4.0 --mock --print "你好"` exit 0。
+> - 过程中修掉 release workflow 的「干燥运行仍会发布」条件 bug，并新增 `-f diagnose=true` OIDC 诊断开关。

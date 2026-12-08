@@ -1,14 +1,14 @@
 # STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 最后更新：2026-12-08 · 会话 104（V4-6-1 v0.4.0 发布候选）
+> 最后更新：2026-12-08 · 会话 105（v0.4.0 已发布到 npm）
 
 ## 版本与阶段
 
 | 项目 | 状态 |
 |---|---|
-| 已发布 | `mewagent@0.2.0`（npm latest，MIT） |
-| 待发布 | `v0.3.0` / `v0.4.0`：main 与 tag 均已推送；两次 Release 都在 npm `publish` 一步失败于 `ENEEDAUTH`（Trusted Publisher 未配置），配置后重跑即可 |
+| 已发布 | `mewagent@0.4.0`（npm latest，MIT，含 provenance）；GitHub Release `v0.4.0` 已创建 |
+| 待发布 | `v0.3.0`（远端 tag 在，补跑 Release run `47481788516` 即可） |
 | 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
 | 下一阶段 | v0.5 待规划（候选见 `docs/v0.4/acceptance/v0.4.0-final.md` 末尾） |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
@@ -27,16 +27,16 @@
 ## 下一步
 
 1. ~~推送~~ **已完成**：`main`（`8af0aa2`）与 `v0.4-s1~s4`、`v0.4.0` 均已推送；`git push` 走本机 Git Credential Manager，无需 `gh` 登录。
-2. **npm 发布 0.4.0**：仅剩 npmjs.com 的 Trusted Publisher 配置；配好后重跑失败的 Release run（`gh run rerun <id> --failed`）或 `gh workflow run release.yml -f publish=true --ref v0.4.0`。
-3. **v0.3.0 补发**：`gh run rerun 47481788516 --failed`（远端 tag 已在，无需重打）。
-4. **B 级回填**：`docs/v0.4/acceptance/B-items.md`（B01–B21 当前 5 ✅ / 2 待补 / 12 ⏳ / 2 未到阶段）；checklist #41/#44 与 §7 发布后五项。
-5. 发布后 24h：干净目录 `npx mewagent@0.4.0`、五个扩展点各真实用一次、成本对账、收集 v0.5 候选。
+2. ~~npm 发布 0.4.0~~ **已完成**（2026-12-08）：Trusted Publisher 修正为 GitHub owner + 勾选直接发布后，Release run `48000725185` 第 3 次尝试成功；`npm view mewagent version` = 0.4.0，provenance 已上 sigstore，GitHub Release 已建。
+3. **v0.3.0 补发**：Trusted Publisher 现已可用，`gh run rerun 47481788516 --failed` 即可（远端 tag 已在，无需重打）。
+4. **B 级回填**：`docs/v0.4/acceptance/B-items.md`（B01–B21 当前 5 ✅ / 2 待补 / 12 ⏳ / 2 未到阶段）；checklist #41 已可回填，#44 与 §7 发布后五项仍待。
+5. 发布后 24h：干净目录 `npx mewagent@0.4.0`（已手工跑通一次 mock）、五个扩展点各真实用一次、成本对账、收集 v0.5 候选。
 
 ## 待用户（阻塞或需你操作）
 
 | # | 事项 | 卡点 |
 |---|---|---|
-| 1 | npm Trusted Publisher 一次性配置 | npmjs.com → mewagent → Settings → Trusted Publisher（org `zcslack17858645276-del`、repo `MewAgent`、workflow `release.yml`、environment 留空）；不配则 `v0.3.0`/`v0.4.0` 的 `npm publish` 均会 `ENEEDAUTH` |
+| 1 | ~~npm Trusted Publisher 一次性配置~~ **已完成** | 关键：`Organization or user` 必须是 GitHub 账号 `zcslack17858645276-del`（不是邮箱/`airice`）；`Allowed actions` 必须勾上直接 `npm publish`（默认只有 `npm stage publish`，否则 403 `OIDC permission denied`） |
 | 2 | `gh auth login -h github.com` | `gh auth status` 仍 401；当前用 Git Credential Manager 的 token 代替（`GH_TOKEN`），建议重登 |
 | 3 | （已完成）推送 main 与 tag | 2026-12-08 已推送 `main`（`8af0aa2`）与 `v0.4-s1~s4`、`v0.4.0` |
 | 4 | npm 处置 `mewagent@0.0.0-stage` | 72h unpublish 窗口已过期，改 `npm deprecate`（需 OTP） |
