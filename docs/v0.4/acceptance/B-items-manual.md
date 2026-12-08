@@ -9,9 +9,19 @@
 
 1. 所有命令都在仓库根目录 `D:\workplace\AIAgent\MewCode` 执行。
 2. **用 `npm run dev`**（直接跑 `src/`，改完立即生效）；不要用 `npm start`（那是旧 `dist/`）。
-3. 离线模式加 `--mock`：`npm run dev -- --mock`。mock 下模型只会调 `read_file`，足够验证钩子与状态行。
+3. 离线模式加 `--mock`：**`npm run dev -- --mock`**（`--` 与 `--mock` 之间只能有一个空格；写成 `-- -- mock` 不会开启 mock，会拿真实模型跑）。mock 下模型只会调 `read_file`，足够验证钩子与状态行。
 4. TUI 退出：空闲时按 **Ctrl+C**；不要关窗口，否则 `session_end` 可能来不及执行。
-5. 先建好夹具（一次即可，下面脚本可重复执行）：
+5. **配置文件用无 BOM 的 UTF-8**：PowerShell 5.1 的 ``Set-Content -Encoding UTF8`` 会写 UTF-8 BOM，旧版本会报「不是合法 JSON（Unexpected token '…）」；当前版本已能容忍 BOM，但脚本仍建议用：
+
+```powershell
+function Save-Utf8NoBom([string]$path, [string]$text) {
+  [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+$json = '{ "hooks": { "before_tool": [ { "command": "node C:/Users/Administrator/.mewcode/hooks/block.mjs", "match": "^read_file$" } ] } }'
+Save-Utf8NoBom "$env:USERPROFILE\.mewcode\hooks.json" $json
+```
+
+6. 先建好夹具（一次即可，下面脚本可重复执行）：
 
 ```powershell
 $root = "$env:USERPROFILE\.mewcode"
@@ -279,6 +289,9 @@ Remove-Item -Recurse -Force "D:\workplace\AIAgent\MewCode\demo\b08.txt" -ErrorAc
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 钩子完全不触发 | `match` 用了中文标签或 `write`/`edit` | 改成 `read_file` / `write_file` / `edit_file` / `bash` |
+| 启动时提示「不是合法 JSON（Unexpected token '…）」 | `hooks.json` 带 UTF-8 BOM（PowerShell 5.1 `Set-Content -Encoding UTF8` 造成的） | 旧版本换无 BOM 写法（§0 第 5 条）；当前版本已能容忍 BOM |
+| 显示「MewAgent 0.3.0 · 模型 deepseek-flash」并真实回答 | 命令写成了 `npm run dev -- -- mock`（多一个空格），mock 未开启 | 严格写 `npm run dev -- --mock` |
+| mock 下模型没有调 `read_file` | 会话恢复后模型自己回答了（mock 语义受上下文影响） | 加 `--new`：`npm run dev -- --mock --new` |
 | 启动时提示 `Hook：… 解析失败` | `hooks.json` 语法或字段名错 | 用本文档的模板覆盖；`event` 名只能是 `session_start`/`before_tool`/`after_tool`/`session_end` |
 | 拦截不生效 | 脚本退出码不是 2 | `process.exit(2)`；`exit 1` 只会告警 |
 | `/compact` 提示「没有可压缩的早期对话」 | 轮数不够（需要 >2 轮） | 多聊两轮再试 |

@@ -58,6 +58,12 @@ describe("Hook 配置：加载与校验", () => {
     assert.deepEqual(result.warnings, []);
   });
 
+  it("hooks.json 带 UTF-8 BOM 时仍能解析（Windows 记事本/PowerShell 常见）", () => {
+    const result = loadWithFiles({ [hooksFile("user")]: "\uFEFF" + validConfig });
+    assert.equal(result.hooks.length, 2);
+    assert.deepEqual(result.warnings, []);
+  });
+
   it("没有配置文件时不报错、不加载", () => {
     const result = loadWithFiles({});
     assert.equal(result.enabled, true);

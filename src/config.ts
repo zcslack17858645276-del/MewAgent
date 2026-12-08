@@ -18,6 +18,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
+/**
+ * 去掉 UTF-8 BOM：PowerShell 5.1 的 `Set-Content -Encoding UTF8` 默认写 BOM，
+ * 而 JSON.parse 不接受 BOM 开头（报 `Unexpected token`）。配置读取统一走这里。
+ */
+export function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
 /** OpenAI 兼容接口的默认根地址（`.env.example` 会覆盖它）。 */
 export const DEFAULT_BASE_URL = "https://api.deepseek.com";
 
@@ -406,7 +414,7 @@ export function readUserConfig(
   const filePath = resolveUserConfigPath(env);
   let raw: string;
   try {
-    raw = readFileSync(filePath, "utf8");
+    raw = stripBom(readFileSync(filePath, "utf8"));
   } catch (error) {
     const code =
       error instanceof Error && "code" in error

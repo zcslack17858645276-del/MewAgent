@@ -2,7 +2,7 @@ import { existsSync as fsExistsSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { resolveUserConfigDir } from "../config.js";
+import { resolveUserConfigDir, stripBom } from "../config.js";
 
 // Hook 是"直接执行用户脚本"的扩展面，配置必须显式、可解释：任何解析问题都降级成
 // 一条 notice，绝不阻止 CLI 启动（ADR-0003 §2.4）。
@@ -134,7 +134,7 @@ const parseEventMap = (eventMap: Record<string, unknown>): { hooks: Omit<HookDef
 export const parseHooksConfig = (text: string): { hooks: Omit<HookDefinition, "source" | "path">[]; problems: string[] } => {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(stripBom(text));
   } catch (error) {
     return { hooks: [], problems: [`不是合法 JSON（${error instanceof Error ? error.message : String(error)}）`] };
   }

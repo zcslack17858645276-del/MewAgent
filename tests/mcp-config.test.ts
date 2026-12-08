@@ -59,6 +59,14 @@ test.after(() => {
   }
 });
 
+test("mcp.json 带 UTF-8 BOM 时仍能解析", () => {
+  const workspace = makeWorkspace();
+  writeMcpConfig(workspace, "\uFEFF" + JSON.stringify({ servers: { demo: { command: "node", args: [] } } }));
+  const config = expectLoaded(loadMcpConfig(workspace));
+  assert.deepEqual(Object.keys(config.servers), ["demo"]);
+  assert.equal(config.servers["demo"]?.kind, "stdio");
+  });
+
 test("resolveMcpConfigPath：相对工作区解析到 .mewcode/mcp.json", () => {
   const workspace = makeWorkspace();
   assert.equal(resolveMcpConfigPath(workspace), path.join(workspace, MCP_CONFIG_RELATIVE_PATH));

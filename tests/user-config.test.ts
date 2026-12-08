@@ -44,6 +44,22 @@ test("readUserConfig：文件不存在返回 missing", () => {
   }
 });
 
+test("readUserConfig：带 UTF-8 BOM 的 config.json 仍能读入", () => {
+  const dir = makeTempDir();
+  try {
+    const env = { MEWCODE_HOME: dir } as NodeJS.ProcessEnv;
+    writeFileSync(
+      resolveUserConfigPath(env),
+      "\uFEFF" + JSON.stringify({ baseUrl: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "sk-test" }),
+      "utf8",
+    );
+    const result = readUserConfig(env);
+    assert.equal(result.kind, "loaded");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  });
+
 test("saveUserConfig/readUserConfig：写入并读回，目录自动创建", () => {
   const dir = makeTempDir();
   try {

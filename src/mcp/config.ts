@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { stripBom } from "../config.js";
+
 /**
  * `.mewcode/mcp.json` 里的单个 stdio MCP server 定义。
  * 加载后归一化：文件里 args/env 可省略，返回的配置里一定是数组/对象。
@@ -156,7 +158,7 @@ export function loadMcpConfig(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(stripBom(text));
   } catch (error) {
     return { kind: "invalid", path: filePath, error: `MCP 配置文件不是合法 JSON：${describeError(error)}` };
   }
