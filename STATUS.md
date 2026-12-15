@@ -1,7 +1,7 @@
 # STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 最后更新：2026-12-08 · 会话 105（v0.4.0 已发布到 npm）
+> 最后更新：2026-12-15 · 会话 106（文档：v0.3/v0.4 开发复盘与项目总复盘补齐）
 
 ## 版本与阶段
 
@@ -60,6 +60,8 @@
 | [`docs/adr/0003-extension-trust.md`](docs/adr/0003-extension-trust.md) | 命令/Skill/Hook 信任模型 |
 | [`docs/v0.3/`](docs/v0.3/README.md) | v0.3 历史文档（plan/tasks/testing/checklist/acceptance） |
 | [`AGENTS.md`](AGENTS.md) | 所有 AI 代理的规则与红线 |
+| [`MewAgent-v0.1.0-开发复盘.md`](MewAgent-v0.1.0-开发复盘.md) ~ [`MewAgent-v0.4.0-开发复盘.md`](MewAgent-v0.4.0-开发复盘.md) | 四个版本的开发复盘（各版规划/执行/机制/复现） |
+| [`MewAgent-项目总复盘.md`](MewAgent-项目总复盘.md) | 四版总复盘：选型、规划、执行、方法、复现与访谈素材 |
 
 ## 更新约定
 

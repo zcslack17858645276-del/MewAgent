@@ -430,13 +430,16 @@ MewAgent/
 │   ├── context/            token 估算 + 摘要压缩 + usage 解析 + memory.md
 │   ├── mcp/                MCP 配置 / 客户端 / 工具适配 / 运行时装配
 │   └── ui/                 Ink TUI（App、输入框、历史、审批、diff、会话选择器、slash）
-├── tests/                  node:test 单元/集成测试（55 个文件，665 例；含 MCP fixture）
-├── docs/                   spec / tasks / testing / checklist / rollback / v0.2
+├── tests/                  node:test 单元/集成测试（64 个测试文件，797 例；含 MCP fixture）
+├── docs/                   spec / tasks / testing / checklist / rollback / v0.2 / v0.3 / v0.4 / adr
 ├── .github/workflows/ci.yml
 ├── HANDOFF.md              交接文档（阶段状态、决策、会话记录）
 ├── MewCode-TS实施方案.md    总体实施方案（S0~S4 拆解）
 ├── MewAgent-v0.1.0-开发复盘.md   v0.1.0 收尾复盘（规划/执行/设计/复现）
-└── MewAgent-v0.2.0-开发复盘.md   v0.2.0 收尾复盘（增量演进/机制/复现）
+├── MewAgent-v0.2.0-开发复盘.md   v0.2.0 收尾复盘（增量演进/机制/复现）
+├── MewAgent-v0.3.0-开发复盘.md   v0.3.0 收尾复盘（个人化加固/发布/复现）
+├── MewAgent-v0.4.0-开发复盘.md   v0.4.0 收尾复盘（五个扩展点/发布链路/复现）
+└── MewAgent-项目总复盘.md        四版总复盘（规划、执行、方法、复现与访谈素材）
 ```
 
 ## 工具
@@ -700,7 +703,7 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 - MCP 远程传输（SSE / Streamable HTTP、`${ENV}` 展开、headers 脱敏、失败隔离）；
 - 发布自动化（Trusted Publishing + provenance）、`STATUS.md`、分支清理清单。
 
-下一步（v0.4 已规划，见 [docs/v0.4/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/plan.md)）：补齐个人版计划的 P2 五项扩展点——**自定义命令**（`~/.mewcode/commands/*.md`）、**Skill**（会话级技能包）、**Hook**（工具/会话事件钩子）、**SubAgent**（独立上下文子 loop）、**Plan 模式**（只读规划模式）。规划期间不改 `src/types.ts`、不加依赖；项目级扩展默认关闭。
+v0.4.0 已完成并发布（2026-12-08，见 [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) 与 [docs/v0.4/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.4/acceptance)）：补齐个人版计划的 P2 五项扩展点——**自定义命令**（`~/.mewcode/commands/*.md`）、**Skill**（会话级技能包）、**Hook**（工具/会话事件钩子）、**SubAgent**（独立上下文子 loop）、**Plan 模式**（`/plan` 只读规划）；`src/types.ts` 零改动、零新依赖、项目级扩展默认关闭；发布链路升级为 Trusted Publishing（OIDC + provenance）。
 
 不做（v0.4 仍不做）：多模型路由、Agent Teams、Git Worktree 隔离、桌面 GUI / OpenTUI、图片多模态、Skill/Hook 市场与安装器、把 MewAgent 作为 MCP server 供他人接入。
 
@@ -709,7 +712,7 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 | 文档 | 内容 |
 | --- | --- |
 | [STATUS.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/STATUS.md) | **当前状态单一入口**：版本、阶段、下一步、阻塞（≤100 行） |
-| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | **当前版本（v0.4 规划完成）**文档入口：P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
+| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | **当前版本（v0.4.0 已发布）**文档入口：P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
 | [docs/v0.4/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/plan.md) | v0.4 方案：范围与验收、D1–D10 决策、架构影响、与个人版计划 §4.1 的 P2 对照、风险 |
 | [docs/v0.4/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/tasks.md) | v0.4 任务看板（唯一状态来源） |
 | [docs/v0.4/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/testing.md) | v0.4 分级验收：16 个 task 的 A/B 步骤、阶段回归表、临时目录夹具约定 |
@@ -732,7 +735,7 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 | [docs/v0.3/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.3/checklist.md) | v0.3.0 发布前 44 项验收门（含 34 ✅ / 6 ⚠️ / 4 ⏳ 结果） |
 | [docs/v0.3/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.3/acceptance) | 阶段验收记录（v0.3-s1 ~ v0.3-s3、v0.3.0 发布候选与最终总结） |
 | [docs/adr/0001-dependency-policy.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/adr/0001-dependency-policy.md) | ADR-0001：依赖策略与 MCP SDK 选型 |
-| [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) | 版本变更记录（0.1.0 / 0.2.0 / 0.3.0） |
+| [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) | 版本变更记录（0.1.0 / 0.2.0 / 0.3.0 / 0.4.0） |
 | [docs/spec.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/spec.md) | v0.1 规格说明（历史，回归依据） |
 | [docs/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/tasks.md) | v0.1 任务看板（历史） |
 | [docs/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/testing.md) | v0.1 分级验收（历史） |
@@ -742,6 +745,9 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 | [MewCode-TS实施方案.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewCode-TS实施方案.md) | 总体实施方案（S0~S4 拆分与风险） |
 | [MewAgent-v0.1.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.1.0-开发复盘.md) | v0.1.0 收尾复盘 |
 | [MewAgent-v0.2.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.2.0-开发复盘.md) | v0.2.0 收尾复盘：五个能力的规划、执行、机制与复现 |
+| [MewAgent-v0.3.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.3.0-开发复盘.md) | v0.3.0 收尾复盘：个人化加固、发布链路与复现路线 |
+| [MewAgent-v0.4.0-开发复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-v0.4.0-开发复盘.md) | v0.4.0 收尾复盘：五个扩展点、OIDC 发布与复现路线 |
+| [MewAgent-项目总复盘.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/MewAgent-项目总复盘.md) | 四版总复盘：项目如何从选型走到 0.4.0，规划/执行/方法/复现路线 |
 | [LICENSE](https://github.com/zcslack17858645276-del/MewAgent/blob/main/LICENSE) | MIT 许可 |
 
 ## License
