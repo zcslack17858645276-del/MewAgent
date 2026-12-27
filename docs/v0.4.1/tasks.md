@@ -143,6 +143,8 @@
 
 - S5 复核 FIX-05（基于 5efa5a0，Windows Node v26.7.0）沿用上方同编号命令，修复前退出 1。修复非用户触发的 AbortError、错误结束原因和非独立用量帧后的断流误报，已有增量不再重试。复测退出 0，tests 98 / pass 98 / fail 0 / skipped 0。类型检查、全量、构建均退出 0，tests 876 / pass 875 / fail 0 / skipped 1（Windows POSIX 0600）。
 
+- S5 复核 FIX-08（基于 beeca19，Windows Node v26.7.0）沿用上方同编号命令，修复前退出 1。空摘要立即恢复时用量从 0 修正为 20，原始消息与上次有效摘要保持不变。复测退出 0，tests 72 / pass 72 / fail 0 / skipped 0。类型检查、全量、构建均退出 0，tests 877 / pass 876 / fail 0 / skipped 1（Windows POSIX 0600）。
+
 ## 计划外问题
 
 暂无。发现范围外问题先记录现象、影响和建议归属，不混入当前修复。

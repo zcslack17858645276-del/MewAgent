@@ -359,3 +359,18 @@ test("/compact 期间清空会话，迟到的摘要不能写入新会话", async
   assert.ok(loaded.kind === "loaded");
   assert.equal(loaded.summary, undefined);
 });
+
+test("手动摘要返回空白但有用量，直接恢复时保留旧摘要、原文和新增用量", async (t) => {
+  const history: Message[] = [...longHistory, { role: "user", content: "four" }];
+  const saved = saveSession(workspace, "A", history, { summary: "previous", summarizedTurns: 1 });
+  assert.ok(saved.ok);
+  const tui = await captureTui(t, async () => reply(" ", { prompt_tokens: 11, completion_tokens: 9 }),
+    workspace, ["--resume", saved.id]);
+  assert.equal((await tui.slash?.("/compact", history))?.kind, "message");
+  const loaded = loadSessionById(workspace, saved.id);
+  assert.ok(loaded.kind === "loaded");
+  assert.equal(loaded.summary, "previous");
+  assert.equal(loaded.summarizedTurns, 1);
+  assert.deepEqual(loaded.messages, history);
+  assert.equal(loaded.usage?.totalTokens, 20);
+});

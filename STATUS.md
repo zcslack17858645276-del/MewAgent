@@ -12,8 +12,8 @@
 | 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
 | 当前阶段 | v0.4.1 已完成 15/15 项代码及自动回归。下一项 S5 候选验收 |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | S5 复核 FIX-05 · tests 876 / pass 875 / fail 0 / skipped 1（Windows POSIX 0600） |
-| 类型/构建 | S5 复核 FIX-05 两项均退出 0 |
+| 测试基线 | S5 复核 FIX-08 · tests 877 / pass 876 / fail 0 / skipped 1（Windows POSIX 0600） |
+| 类型/构建 | S5 复核 FIX-08 两项均退出 0 |
 | 上版验收 | `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 41 项全绿）、`v0.4.0-final.md`、checklist 42 ✅ / 2 ⏳ |
 
 ## tag

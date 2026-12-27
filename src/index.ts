@@ -986,10 +986,14 @@ export async function main(
       signal?: AbortSignal,
     ): Promise<CompactRunResult | undefined> => {
       const active = compress;
+      const previousCost = costTotals;
       const manual = buildCompressor(summaryState, client, true);
       const result = await manual(messages, readContextTokens(env), signal);
       signal?.throwIfAborted();
-      if (active !== compress || result.summary === undefined || result.summarizedTurns === 0) {
+      if (active !== compress) return undefined;
+      if (result.summary === undefined || result.summarizedTurns === 0) {
+        // 空摘要不会触发 UI 的成功保存，但已完成请求的用量仍需随原历史落盘。
+        if (costTotals !== previousCost) persistMessages(messages);
         return undefined;
       }
       summaryState = { summary: result.summary, summarizedTurns: result.droppedTurns };
