@@ -283,3 +283,19 @@ for (const [mode, reason] of [["pages-loop", /游标/], ["pages-error", /second 
     assert.equal((await manager.callTool("good", "echo", { text: "ok" })).isError, false);
   });
 }
+
+test("分页重名只停用异常服务，不泄漏部分工具", async () => {
+  const manager = await connect({ dup: fixtureServer("pages-duplicate"), normal: fixtureServer() });
+  const [bad, good] = manager.servers;
+  assert.equal(bad?.status, "failed");
+  assert.match(bad.error ?? "", /工具名重复/);
+  assert.deepEqual(bad.tools, []);
+  assert.equal(good?.status, "connected");
+});
+
+test("取完后页仍按 SDK 校验前页工具的结构化输出和执行方式", async () => {
+  const manager = await connect({ schema: fixtureServer("pages-schema") });
+  assert.deepEqual(manager.servers[0]?.tools.map((item) => item.name), ["echo", "slow", "big"]);
+  await assert.rejects(manager.callTool("schema", "echo", { text: "no schema" }), /structured content/);
+  await assert.rejects(manager.callTool("schema", "slow", { ms: 0 }), /task-based execution/);
+});

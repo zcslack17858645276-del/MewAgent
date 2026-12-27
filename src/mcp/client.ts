@@ -2,6 +2,9 @@
 //
 // V3-3-1 起 server 可以是本地子进程（stdio）或远程地址（SSE / Streamable HTTP）：
 // 传输方式由 config.selectServerTransport 决定，远程连接超时默认 8s 并重试一次。
+import { ListToolsResultSchema, type Request, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { AnySchema, SchemaOutput } from "@modelcontextprotocol/sdk/server/zod-compat.js";
+import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -209,26 +212,38 @@ export function resolveCallTimeoutMs(
   return MCP_CALL_TIMEOUT_MS;
 }
 
-/** 所有页共用原有列表超时，任一页失败都不暴露部分工具。 */
-async function listAllTools(client: Client, name: string, timeoutMs: number): Promise<McpToolInfo[]> {
-  const tools: McpToolInfo[] = [];
-  const seen = new Set<string>();
-  const deadline = Date.now() + timeoutMs;
-  const label = `列出 MCP server "${name}" 工具 `;
-  let cursor: string | undefined;
-  do {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new TimeoutError(`${label}超时（${timeoutMs}ms）`);
-    const page = await withTimeout(
-      client.listTools(cursor === undefined ? undefined : { cursor }), remaining, label,
-    );
-    for (const tool of page.tools) tools.push(toToolInfo(tool));
-    cursor = page.nextCursor;
-    if (cursor === undefined) break;
-    if (seen.has(cursor)) throw new Error(`${label}失败，分页游标重复。请检查服务端分页配置。`);
-    seen.add(cursor);
-  } while (cursor !== undefined);
-  return tools;
+/**
+ * SDK 每次 listTools 都会重建输出校验器和任务限制缓存。
+ * 在其公开 request 接口内逐页校验并汇总，让 SDK 一次缓存完整清单。
+ */
+class PagedClient extends Client {
+  override request<T extends AnySchema>(request: Request, schema: T, options?: RequestOptions): Promise<SchemaOutput<T>>;
+  override async request(request: Request, schema: AnySchema, options?: RequestOptions): Promise<unknown> {
+    if (request.method !== "tools/list" || schema !== ListToolsResultSchema) {
+      return super.request(request, schema, options);
+    }
+    const tools: Tool[] = [];
+    const names = new Set<string>();
+    const seen = new Set<string>();
+    const deadline = Date.now() + (options?.timeout ?? MCP_CALL_TIMEOUT_MS);
+    let params = request.params;
+    for (;;) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new TimeoutError("列出 MCP 工具超时。");
+      const page = await super.request({ ...request, params }, ListToolsResultSchema, options);
+      for (const tool of page.tools) {
+        const name = tool.name.trim();
+        if (names.has(name)) throw new Error("MCP 工具名重复，请检查服务端工具列表。");
+        names.add(name);
+        tools.push(tool);
+      }
+      const cursor = page.nextCursor;
+      if (cursor === undefined) return { ...page, tools };
+      if (seen.has(cursor)) throw new Error("MCP 分页游标重复，请检查服务端分页配置。");
+      seen.add(cursor);
+      params = { ...request.params, cursor };
+    }
+  }
 }
 
 async function connectServer(
@@ -244,13 +259,16 @@ async function connectServer(
   // 每次尝试都用新的 transport + client：SDK 的 transport 不能复用，重连必须重建。
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const transport = createServerTransport(config, options);
-    const client = new Client(
+    const client = new PagedClient(
       { name: options.clientName ?? "mewagent", version: options.clientVersion ?? "0.3.0" },
       { capabilities: {} },
     );
     try {
       await withTimeout(client.connect(transport), connectTimeoutMs, `连接 MCP server "${name}" `);
-      const tools = await listAllTools(client, name, callTimeoutMs);
+      const listed = await withTimeout(
+        client.listTools(undefined, { timeout: callTimeoutMs }), callTimeoutMs, `列出 MCP server "${name}" 工具 `,
+      );
+      const tools = listed.tools.map(toToolInfo);
       return {
         state: {
           name,
