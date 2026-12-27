@@ -30,6 +30,7 @@ import {
   resolveSessionsDir,
   saveSession,
 } from "../src/session/store.js";
+import { captureTui, reply, turnOptions } from "./tui-fixture.js";
 import type { Message } from "../src/types.js";
 
 const root = mkdtempSync(path.join(tmpdir(), "mewagent-session-v3-"));
@@ -277,4 +278,99 @@ test("v3 但缺 usage：可读，读回补空汇总", () => {
   }
   assert.deepEqual(loaded.usage, EMPTY_SESSION_USAGE);
   assert.deepEqual(readdirSync(resolveSessionsDir(workspace)).sort(), [`${SESSION_ID}.json`]);
+});
+
+const longHistory: Message[] = [
+  { role: "user", content: "OLD-1" },
+  { role: "assistant", content: "回答一", toolCalls: [] },
+  { role: "user", content: "OLD-2" },
+  { role: "assistant", content: "回答二", toolCalls: [] },
+  { role: "user", content: "LAST-3" },
+  { role: "assistant", content: "", toolCalls: [{ id: "read", name: "read_file", arguments: "{}" }] },
+  { role: "tool", content: "文".repeat(2500) + "TOOL-END", toolCallId: "read" },
+  { role: "assistant", content: "x".repeat(5000) + "ANSWER-END", toolCalls: [] },
+];
+
+test("/compact 同 ID 恢复完整历史，模型只见摘要与未覆盖原文，重复操作不重算", async (t) => {
+  const bodies: string[] = [];
+  const fetchImpl = async (_url: string, init: { body: string }) => {
+    bodies.push(init.body);
+    return reply("SUMMARY-" + bodies.length);
+  };
+  const tui = await captureTui(t, fetchImpl, workspace);
+  const saved = tui.persistMessages?.(longHistory);
+  assert.ok(saved);
+  const result = await tui.slash?.("/compact", longHistory);
+  assert.ok(result?.kind === "compact");
+  assert.equal(tui.persistMessages?.(result.messages)?.id, saved.id);
+  const loaded = loadSessionById(workspace, saved.id);
+  assert.ok(loaded.kind === "loaded");
+  assert.equal(loaded.messages.length, longHistory.length);
+  assert.deepEqual(loaded.messages, longHistory);
+  assert.equal(loaded.summarizedTurns, 1);
+  assert.match(loaded.summary ?? "", /SUMMARY-1/);
+  await tui.slash?.("/compact", longHistory);
+  const resumed = await captureTui(t, fetchImpl, workspace, ["--resume", saved.id]);
+  assert.deepEqual(resumed.initialMessages, longHistory);
+  await resumed.slash?.("/model B", longHistory);
+  await resumed.slash?.("/compact", longHistory);
+  assert.equal(bodies.length, 1);
+  const next = await resumed.runTurn([...longHistory, { role: "user", content: "NEXT" }], turnOptions());
+  assert.doesNotMatch(bodies[1]!, /OLD-1/);
+  assert.match(bodies[1]!, /SUMMARY-1.*OLD-2.*LAST-3.*TOOL-END.*ANSWER-END.*NEXT/);
+  const second = await resumed.slash?.("/compact", next.messages);
+  assert.ok(second?.kind === "compact");
+  assert.equal(bodies.length, 3);
+  assert.match(bodies[2]!, /SUMMARY-1.*OLD-2/);
+  assert.doesNotMatch(bodies[2]!, /OLD-1|LAST-3/);
+  resumed.persistMessages?.(second.messages);
+  const updated = loadSessionById(workspace, saved.id);
+  assert.ok(updated.kind === "loaded");
+  assert.equal(updated.summarizedTurns, 2);
+});
+
+test("/compact 一至两轮不请求摘要，失败或取消保留完整记录", async (t) => {
+  let count = 0;
+  const tui = await captureTui(t, async () => { count++; return new Response("bad", { status: 400 }); }, workspace);
+  for (const len of [2, 4]) assert.equal((await tui.slash?.("/compact", longHistory.slice(0, len)))?.kind, "message");
+  assert.equal(count, 0);
+  const saved = tui.persistMessages?.(longHistory);
+  assert.ok(saved);
+  assert.equal((await tui.slash?.("/compact", longHistory))?.kind, "message");
+  assert.equal(count, 1);
+  await assert.rejects(async () => tui.slash?.("/compact", longHistory, AbortSignal.abort()), { name: "AbortError" });
+  const loaded = loadSessionById(workspace, saved.id);
+  assert.ok(loaded.kind === "loaded");
+  assert.deepEqual(loaded.messages, longHistory);
+  assert.equal(loaded.summary, undefined);
+});
+
+test("/compact 期间清空会话，迟到的摘要不能写入新会话", async (t) => {
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>((done) => { resolve = done; });
+  const tui = await captureTui(t, async () => pending, workspace);
+  const compact = tui.slash?.("/compact", longHistory);
+  await tui.slash?.("/clear", []);
+  resolve(reply("stale"));
+  assert.equal((await compact)?.kind, "message");
+  const saved = tui.persistMessages?.(SAMPLE);
+  assert.ok(saved);
+  const loaded = loadSessionById(workspace, saved.id);
+  assert.ok(loaded.kind === "loaded");
+  assert.equal(loaded.summary, undefined);
+});
+
+test("手动摘要返回空白但有用量，直接恢复时保留旧摘要、原文和新增用量", async (t) => {
+  const history: Message[] = [...longHistory, { role: "user", content: "four" }];
+  const saved = saveSession(workspace, "A", history, { summary: "previous", summarizedTurns: 1 });
+  assert.ok(saved.ok);
+  const tui = await captureTui(t, async () => reply(" ", { prompt_tokens: 11, completion_tokens: 9 }),
+    workspace, ["--resume", saved.id]);
+  assert.equal((await tui.slash?.("/compact", history))?.kind, "message");
+  const loaded = loadSessionById(workspace, saved.id);
+  assert.ok(loaded.kind === "loaded");
+  assert.equal(loaded.summary, "previous");
+  assert.equal(loaded.summarizedTurns, 1);
+  assert.deepEqual(loaded.messages, history);
+  assert.equal(loaded.usage?.totalTokens, 20);
 });

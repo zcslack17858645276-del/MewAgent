@@ -11,7 +11,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { addUsage, runAgent } from "./agent/loop.js";
+import { addUsage, runAgent, usageForChat } from "./agent/loop.js";
 import type { UsageSummary } from "./agent/loop.js";
 import { buildSystemPrompt } from "./agent/prompt.js";
 import {
@@ -47,7 +47,7 @@ import type { HookDefinition } from "./hooks/config.js";
 import { hookFailureWarnings, runHooks } from "./hooks/runner.js";
 import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
-import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
+import { EMPTY_SESSION_USAGE, createSessionId, inspectSessions, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
 import type { Gate, LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
@@ -518,10 +518,20 @@ export async function main(
       return 0;
     }
 
-    // 加载两处 .env：用户级（默认 ~/.mewcode/.env，供全局安装跨目录使用）在前，
-    // 项目根目录 .env 在后；加载器不覆盖已存在的环境变量，因此项目配置优先。
+    const version = readPackageVersion();
+    if (options.listSessions) {
+      const workspace = resolveWorkspacePath(cwd, options.workspace);
+      write(formatSessionList(version, workspace, inspectSessions(workspace)));
+      return 0;
+    }
+
+    // 两种加载器都只填未定义项，因此按优先级从高到低加载。
     const loadEnv = deps.loadDotEnv ?? loadDotEnv;
     for (const envPath of resolveEnvFilePaths(cwd, env)) {
+      // 与 resolveConfig 的 firstNonEmpty 一致，空值不能挡住下一层。
+      for (const key of ["MEWCODE_MODEL", "MEWCODE_BASE_URL", "MEWCODE_API_KEY"]) {
+        if (env[key]?.trim() === "") delete env[key];
+      }
       loadEnv(envPath);
     }
 
@@ -536,14 +546,6 @@ export async function main(
       );
     }
 
-    const version = readPackageVersion();
-    // V2-2-2：--list 是纯只读命令，不需要模型/API key，也不启动 TUI（非 TTY 也可用）。
-    if (options.listSessions) {
-      const workspace = resolveWorkspacePath(cwd, options.workspace);
-      const listed = listSessions(workspace);
-      write(formatSessionList(version, workspace, listed.sessions));
-      return 0;
-    }
     const interactive = !options.print && stdinIsTTY && stdoutIsTTY;
     if (options.setup && !interactive) {
       throw new CliError(
@@ -713,22 +715,10 @@ export async function main(
     const planMode = createPlanModeController();
     const retryMax = readRetryMax(env);
     // V3-2-3：用量口径改为「本会话累计」——恢复会话时从文件里的 usage 续算，新会话从零开始。
-    let costTotals: UsageSummary =
-      session.kind === "loaded" && session.usage !== undefined
-        ? { ...session.usage }
-        : {
-            promptTokens: 0,
-            completionTokens: 0,
-            totalTokens: 0,
-            estimatedTurns: 0,
-          };
-    // V4-4-2：单独记子代理用量，/cost 才能给出「其中子代理」明细（会话恢复时无法还原，从 0 起算）。
-    let subagentTotals: UsageSummary = {
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      estimatedTurns: 0,
-    };
+    const savedUsage = session.kind === "loaded" ? session.usage : undefined;
+    let costTotals: UsageSummary = savedUsage ?? EMPTY_SESSION_USAGE;
+    let subagentTotals = savedUsage?.subagent ?? EMPTY_SESSION_USAGE;
+    let sessionGeneration = 0;
     const priceInput = readPricePerMillion(env, "MEWCODE_PRICE_INPUT");
     const priceOutput = readPricePerMillion(env, "MEWCODE_PRICE_OUTPUT");
     // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
@@ -740,6 +730,7 @@ export async function main(
             baseUrl: config.baseUrl,
             apiKey: config.apiKey,
             model,
+            fetchImpl: deps.fetchImpl,
             retry: { maxRetries: retryMax },
             onRetry: retryStatus.report,
           });
@@ -747,17 +738,27 @@ export async function main(
     const buildCompressor = (
       state: { summary: string; summarizedTurns: number },
       llm: LlmClient,
+      manual = false,
     ): CompressFn =>
-      createCompressor(llm, {
+      createCompressor({
+        async chat(messages, tools, options) {
+          const generation = sessionGeneration;
+          const result = await llm.chat(messages, tools, options);
+          // 只在实际摘要请求完成时计费，复用摘要不会经过这里。
+          if (generation === sessionGeneration && !options?.signal?.aborted) {
+            costTotals = addUsage(costTotals, usageForChat(messages, result));
+          }
+          return result;
+        },
+      }, {
         ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
         summarizeTimeoutMs: summaryTimeout.timeoutMs,
-        // V3-2-6：手动 /compact 会截短历史，摘要只剩内存里的 previousSummary；
-        // 必须让压缩器在未超预算时也把摘要补回请求副本，否则早期上下文下一轮就丢了。
+        manual,
         injectSummaryWhenUnderBudget: true,
         ...(state.summary !== "" ? { previousSummary: state.summary } : {}),
         ...(state.summarizedTurns > 0 ? { initialCoveredTurns: state.summarizedTurns } : {}),
         onSummaryChange: (next) => {
-          summaryState = next;
+          if (!manual) summaryState = next;
         },
       });
     let client: LlmClient;
@@ -789,7 +790,8 @@ export async function main(
     let currentTurnSignal: AbortSignal | undefined;
     const subagentStatus = createSubagentStatusController();
     const subagentTool = createSubagentTool({
-      llm: client,
+      // 注册表跨轮复用，派发时再取 /model 当前选中的客户端。
+      get llm() { return modelController.client; },
       baseTools,
       // 惰性求值：每轮主提示词可能随 memory/skill 变化，派发时才生成。
       systemPrompt: () => buildTurnSystemPrompt(),
@@ -892,7 +894,7 @@ export async function main(
     const planAwareGate = createPlanModeGate(permissions.gate, tools, () => planMode.current());
     // 子代理工具在构造期就拿不到 gate（gate 依赖含该工具的 registry），用一次性赋值补上。
     permissionGate = planAwareGate;
-    const runTurn: RunAgentTurn = async (messages, { signal, emit }) => {
+    const runTurn: RunAgentTurn = async (messages, { signal, emit, onFailure }) => {
       // 子代理的 signal 从当前轮取：Esc/Ctrl+C 取消主循环时子代理也停。
       currentTurnSignal = signal;
       try {
@@ -905,6 +907,10 @@ export async function main(
         signal,
         emit,
         gate: planAwareGate,
+        onFailure: (completed, usage) => {
+          costTotals = addUsage(costTotals, usage);
+          onFailure?.(completed);
+        },
         contextTokens: readContextTokens(env),
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),
@@ -939,7 +945,7 @@ export async function main(
             }
           : {}),
         // V3-2-3：会话级用量随每轮落盘；恢复会话时 /cost 能接着显示历史累计。
-        usage: costTotals,
+        usage: subagentTotals.totalTokens > 0 ? { ...costTotals, subagent: subagentTotals } : costTotals,
       });
       if (!saved.ok) {
         writeError(`警告：会话保存失败：${saved.reason}\n`);
@@ -953,11 +959,13 @@ export async function main(
     // V2-2-4：/clear 清空上下文并开新会话（旧会话文件保留；下一次保存写到新文件）。
     // V3-2-3：新会话是新账本，用量归零（旧会话累计已写在旧文件里）。
     const startNewSession = (): SessionHeaderInfo => {
+      permissions.resetSession();
       sessionId = createSessionId();
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
-      costTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
-      subagentTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
+      sessionGeneration++;
+      costTotals = EMPTY_SESSION_USAGE;
+      subagentTotals = EMPTY_SESSION_USAGE;
       // V4-2-2：新会话不继承旧会话激活的技能。
       activeSkillName = null;
       skillStatus.clear();
@@ -972,20 +980,23 @@ export async function main(
       ...(priceInput !== undefined ? { priceInputPerMillion: priceInput } : {}),
       ...(priceOutput !== undefined ? { priceOutputPerMillion: priceOutput } : {}),
     });
-    /**
-     * V3-2-6：手动压缩。用极小预算强制走摘要分支；成功后记住新摘要并重建压缩器。
-     * 返回 undefined 表示「没有可压缩的早期对话」（App 会提示而不是报错）。
-     */
+    // 手动摘要先在独立压缩器中计算，成功且会话仍有效时才提交。
     const compactMessages = async (
       messages: readonly Message[],
       signal?: AbortSignal,
     ): Promise<CompactRunResult | undefined> => {
-      // V4-1-3：把 Esc 的中断信号交给压缩器，避免等待 15s 摘要期间无法取消。
-      const result = await compress([...messages], 1, signal);
-      if (result.strategy !== "summary" || result.summary === undefined) {
+      const active = compress;
+      const previousCost = costTotals;
+      const manual = buildCompressor(summaryState, client, true);
+      const result = await manual(messages, readContextTokens(env), signal);
+      signal?.throwIfAborted();
+      if (active !== compress) return undefined;
+      if (result.summary === undefined || result.summarizedTurns === 0) {
+        // 空摘要不会触发 UI 的成功保存，但已完成请求的用量仍需随原历史落盘。
+        if (costTotals !== previousCost) persistMessages(messages);
         return undefined;
       }
-      summaryState = { summary: result.summary, summarizedTurns: 0 };
+      summaryState = { summary: result.summary, summarizedTurns: result.droppedTurns };
       compress = buildCompressor(summaryState, client);
       return {
         droppedTurns: result.droppedTurns,
@@ -993,8 +1004,7 @@ export async function main(
         summarizedTurns: result.summarizedTurns,
         beforeTokens: result.beforeTokens,
         afterTokens: result.afterTokens,
-        // 摘要 system 消息由压缩器每轮重新注入，不写进会话历史。
-        messages: result.messages.filter((message) => message.role !== "system"),
+        messages,
       };
     };
     const buildMcpSnapshot = (): McpSnapshot => ({
@@ -1104,7 +1114,7 @@ export async function main(
       writeError(`${error.message}\n下一步：${describeHttpStatus(error.status)}\n`);
       return 1;
     }
-    if (isNetworkFailure(error)) {
+    if (isNetworkFailure(error) || (error instanceof Error && error.name === "LlmStreamError")) {
       const failure = describeFailure(error);
       writeError(`${failure.what}\n下一步：${failure.next}\n`);
       return 1;

@@ -75,7 +75,8 @@ function isWithin(parent: string, child: string): boolean {
 /** 真实路径；不存在/无权限时返回 undefined（用于向上找最近的已存在祖先）。 */
 function tryRealPath(value: string): string | undefined {
   try {
-    return realpathSync(value);
+    // Windows 上部分 Node 22 版本的 JS 实现会原样返回 junction 路径。
+    return isWindows() ? realpathSync.native(value) : realpathSync(value);
   } catch {
     return undefined;
   }

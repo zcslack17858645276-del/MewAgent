@@ -74,6 +74,7 @@ import { DEFAULT_THEME, type Theme } from "./theme.js";
 export interface AgentTurnOptions {
   readonly signal: AbortSignal;
   readonly emit: (event: AgentEvent) => void;
+  readonly onFailure?: (completed: readonly Message[]) => void;
 }
 
 export type RunAgentTurn = (
@@ -355,11 +356,9 @@ export function App({
         setQueue([]);
         setErrorText(null);
       }
-      // V3-2-6：手动压缩后历史被截短，必须同步本地副本与会话文件，
-      // 否则下一轮 start() 仍从旧历史继续，压缩等于没做。
+      // 摘要只影响模型请求，会话文件仍保存完整历史。
       if (outcome.kind === "compact") {
-        commitMessages([...outcome.messages]);
-        persistMessages?.([...outcome.messages]);
+        persistMessages?.(messagesRef.current);
       }
       // V4-1-2：自定义命令展开成 prompt 后按普通消息排队；user 条目由 start() 自己写，
       // 这里不能再写一次，否则同一句话会出现两遍。
@@ -435,6 +434,9 @@ export function App({
       try {
         const result = await runTurn(nextMessages, {
           signal: controller.signal,
+          onFailure: (completed) => {
+            commitMessages(completed.filter((message) => message.role !== "system"));
+          },
           emit: (event) => {
             switch (event.type) {
               case "assistant_text": {
@@ -569,6 +571,11 @@ export function App({
             setPhase("compacting");
             void outcome
               .then((resolved) => {
+                if (commandAbortRef.current !== controller) return;
+                if (controller.signal.aborted) {
+                  appendEntry("info", "已取消，历史未改变。");
+                  return;
+                }
                 if (historyVersionRef.current !== versionAtStart) {
                   appendEntry(
                     "error",
@@ -579,8 +586,9 @@ export function App({
                 applySlashOutcome(resolved);
               })
               .catch((error: unknown) => {
+                if (commandAbortRef.current !== controller) return;
                 if (controller.signal.aborted) {
-                  appendEntry("info", "已取消；历史未改变。");
+                  appendEntry("info", "已取消，历史未改变。");
                   return;
                 }
                 appendEntry(
@@ -589,6 +597,7 @@ export function App({
                 );
               })
               .finally(() => {
+                if (commandAbortRef.current !== controller) return;
                 commandAbortRef.current = null;
                 setPhase("idle");
               });
@@ -807,6 +816,8 @@ export function App({
         flushTimerRef.current = null;
       }
       abortRef.current?.abort();
+      commandAbortRef.current?.abort();
+      commandAbortRef.current = null;
     };
   }, []);
 

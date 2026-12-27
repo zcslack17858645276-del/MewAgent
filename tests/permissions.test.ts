@@ -236,3 +236,25 @@ test("summarizeToolCall：bash 显示命令、路径工具显示路径与 patter
   assert.ok(long.length <= 161, `摘要应截断，实际 ${long.length}`);
   assert.ok(long.endsWith("…"));
 });
+
+test("已有 a 授权也不能越界写入或执行危险命令", async () => {
+  const { ask, requests } = makeAsk(["a", "a"]);
+  const { gate } = createPermissionGate({ tools: registry, workspace, mode: "interactive", ask });
+  assert.equal((await gate(makeCall("write_file", { path: "ok" }))).allow, true);
+  assert.equal((await gate(makeCall("bash", { command: "echo ok" }))).allow, true);
+  assert.equal((await gate(makeCall("write_file", { path: "../outside" }))).allow, false);
+  assert.equal((await gate(makeCall("bash", { command: "rm -rf /" }))).allow, false);
+  assert.equal(requests.length, 2);
+});
+
+test("旧会话迟到的 a 不执行写入，也不授权新会话", async () => {
+  const { ask, requests } = makeAsk(["a", "n"]);
+  const permissions = createPermissionGate({ tools: registry, workspace, mode: "interactive", ask });
+  const call = makeCall("write_file", { path: "a.txt" });
+  const pending = permissions.gate(call);
+  permissions.resetSession();
+  assert.equal((await pending).allow, false);
+  assert.deepEqual(permissions.whitelistedTools(), []);
+  assert.equal((await permissions.gate(call)).allow, false);
+  assert.equal(requests.length, 2);
+});

@@ -1,3 +1,4 @@
+import { captureTui, reply, toolReply, turnOptions } from "./tui-fixture.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -658,4 +659,21 @@ describe("自定义命令（V4-1-2）", () => {
     );
     assert.deepEqual(getSlashSuggestions("/rev "), []);
   });
+});
+
+it("切换模型、非法切换和切回时主请求、子请求、续答始终一致", async (t) => {
+  const models: string[] = [];
+  const tui = await captureTui(t, async (_url, { body }) => {
+    const request: unknown = JSON.parse(body);
+    assert.ok(request && typeof request === "object" && "model" in request && typeof request.model === "string");
+    models.push(request.model);
+    return models.length % 3 === 1 ? toolReply("subagent", { task: "检查" }) : reply();
+  });
+  for (const name of ["B", "x".repeat(101), "A"]) {
+    const outcome = await tui.slash?.("/model " + name, []);
+    assert.ok(outcome?.kind === "message");
+    if (name.length > 100) assert.match(outcome.text, /过长/);
+    await tui.runTurn([{ role: "user", content: "检查" }], turnOptions());
+  }
+  assert.deepEqual(models, ["B", "B", "B", "B", "B", "B", "A", "A", "A"]);
 });

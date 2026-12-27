@@ -14,7 +14,7 @@ import {
   withoutSubagent,
   SUBAGENT_DEFAULT_MAX_STEPS,
   SUBAGENT_MAX_STEPS_LIMIT,
-  SUBAGENT_RESULT_MAX_CHARS,
+  SUBAGENT_RESULT_MAX_BYTES,
 } from "../src/tools/subagent.js";
 
 interface ScriptedTurn {
@@ -174,7 +174,7 @@ test("结果超过 30KB 时截断并带标记", async () => {
   const result = await tool.run({ task: "长结果" }, { workspace: "D:/work" });
 
   assert.equal(result.ok, true);
-  assert.ok(result.output.length <= SUBAGENT_RESULT_MAX_CHARS, `长度 ${result.output.length}`);
+  assert.ok(Buffer.byteLength(result.output) <= SUBAGENT_RESULT_MAX_BYTES, `长度 ${result.output.length}`);
   assert.match(result.output, /已截断/);
 });
 
@@ -273,9 +273,33 @@ test("system prompt = 主 prompt + 子代理段", async () => {
 });
 
 test("truncateSubagentResult 不超上限且保留标记", () => {
-  const long = "y".repeat(SUBAGENT_RESULT_MAX_CHARS + 100);
+  const long = "y".repeat(SUBAGENT_RESULT_MAX_BYTES + 100);
   const trimmed = truncateSubagentResult(long);
-  assert.ok(trimmed.length <= SUBAGENT_RESULT_MAX_CHARS);
+  assert.ok(Buffer.byteLength(trimmed) <= SUBAGENT_RESULT_MAX_BYTES);
   assert.match(trimmed, /已截断/);
   assert.equal(truncateSubagentResult("短文本"), "短文本");
+});
+
+for (const content of ["a".repeat(30720), "a".repeat(30721), "中".repeat(20000), "A🙂中文".repeat(5000)]) {
+  test("子代理按 UTF-8 截断：" + Buffer.byteLength(content), () => {
+    const output = truncateSubagentResult(content);
+    assert.ok(Buffer.byteLength(output) <= 30720);
+    assert.ok(!output.includes("�"));
+    if (Buffer.byteLength(content) <= 30720) assert.equal(output, content);
+    else assert.match(output, /已截断/);
+  });
+}
+
+test("超长子代理回答保留标题、截断标记和高用量提示，异常同样受限", async () => {
+  const content = "🙂".repeat(30000);
+  for (const llm of [createScriptedLlm([{ content, usage: usage(40000, 1) }]),
+    { chat: async () => { throw new Error(content); } }]) {
+    const tool = createSubagentTool({ llm, baseTools: new ToolRegistry([]) });
+    const { ok, output } = await tool.run({ task: "检查" }, { workspace: "D:/work" });
+    assert.ok(Buffer.byteLength(output) <= 30720);
+    assert.match(output, /已截断/);
+    assert.equal(Buffer.from(output).toString(), output);
+    if (ok) assert.match(output, /^子代理完成.*40001 token[\s\S]*已超过单次建议上限/);
+    else assert.match(output, /^Error:/);
+  }
 });

@@ -341,3 +341,17 @@ test("chat：onRequest 在发请求前回调一次，请求体不含 apiKey（ME
   assert.equal(record["stream"], true);
   assert.ok(Array.isArray(record["messages"]));
 });
+
+test("chat：EOF 的 [DONE] 不进入 JSON，普通末帧仍严格解析", async () => {
+  const run = (tail: string) => {
+    const { fetchImpl } = createFetchStub({ body: sseStream([
+      'data: {"choices":[{"delta":{"content":"末帧"}}]}\n\n', "data: ", tail,
+    ]) });
+    return createOpenAiLlmClient({ apiKey: "fixture", baseUrl: "https://fixture.invalid", model: "test", fetchImpl })
+      .chat([userMessage], []);
+  };
+  for (const tail of ["", "\n", "\n\n", "\r\n", "\r\n\r\n"]) {
+    assert.equal((await run("[DONE]" + tail)).content, "末帧");
+  }
+  await assert.rejects(run("{malformed"), /不是合法 JSON/);
+});

@@ -3,7 +3,7 @@
 // 与无 id 的降级行为、坏 id / 坏会话文件的可操作报错。全程不联网、不进入 Ink 渲染。
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -13,6 +13,7 @@ import { test } from "node:test";
 const TEST_HOME_DIR = path.join(tmpdir(), `mewagent-test-home-resume-${process.pid}`);
 
 import { CliError, parseArgs } from "../src/config.js";
+import { loadLatestSession, saveSession } from "../src/session/store.js";
 import { main } from "../src/index.js";
 import type { Message } from "../src/types.js";
 import type { SetupOutcome, SetupWizardRequest } from "../src/ui/start-setup.js";
@@ -299,3 +300,53 @@ test("main：--resume 指向损坏会话文件时报损坏原因", async () => {
     removeTempDir(cwd);
   }
 });
+
+function snapshot(cwd: string) {
+  return ["", ...readdirSync(cwd, { recursive: true, encoding: "utf8" }).sort()].map((name) => {
+    const file = path.join(cwd, name);
+    const stat = statSync(file, { bigint: true });
+    return [name, stat.mtimeNs, stat.isFile() ? readFileSync(file) : null];
+  });
+}
+
+for (const mode of ["empty", "no-index", "bad-index", "legacy", "broken-legacy", "normal", "broken"]) {
+  test("--list 只读快照 " + mode, async (t) => {
+    const cwd = makeTempDir();
+    t.after(() => removeTempDir(cwd));
+    const root = path.join(cwd, ".mewcode");
+    const dir = path.join(root, "sessions");
+    if (mode.endsWith("legacy")) {
+      mkdirSync(root);
+      writeFileSync(path.join(root, "session.json"), mode === "legacy"
+        ? JSON.stringify({ version: 1, messages: OLDER }) : "{broken");
+    } else if (mode === "normal") {
+      const saved = saveSession(cwd, "fixture", NEWER, { summary: "old", summarizedTurns: 1 });
+      assert.ok(saved.ok);
+    } else if (mode !== "empty") {
+      writeSessionFile(cwd, "20261130-100000-aaaa", "最新问题", NEWER, "2026-11-30T02:00:00.000Z");
+      if (mode === "bad-index") writeFileSync(path.join(dir, "index.json"), "{broken");
+      if (mode === "broken") writeFileSync(path.join(dir, "20261130-140000-bbbb.json"), "{broken");
+    }
+    const before = snapshot(cwd);
+    const result = await runCli(["--list"], { cwd });
+    assert.equal(result.code, 0);
+    assert.deepEqual(snapshot(cwd), before);
+    if (mode === "empty") assert.match(result.out, /还没有会话/);
+    else if (mode === "legacy") {
+      assert.match(result.out, /旧问题/);
+      assert.match(result.out, /迁移/);
+      assert.equal(loadLatestSession(cwd).kind, "loaded");
+      assert.ok(statSync(path.join(root, "session.json.bak")).isFile());
+    } else if (mode === "broken-legacy") assert.match(result.out, /损坏/);
+    else {
+      assert.match(result.out, /最新问题/);
+      if (mode === "broken") assert.match(result.out, /20261130-140000-bbbb.*损坏/);
+      if (mode === "normal") {
+        const loaded = loadLatestSession(cwd);
+        assert.ok(loaded.kind === "loaded");
+        assert.equal(loaded.summary, "old");
+        assert.deepEqual(loaded.messages, NEWER);
+      }
+    }
+  });
+}

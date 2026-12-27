@@ -431,7 +431,7 @@ MewAgent/
 │   ├── mcp/                MCP 配置 / 客户端 / 工具适配 / 运行时装配
 │   └── ui/                 Ink TUI（App、输入框、历史、审批、diff、会话选择器、slash）
 ├── tests/                  node:test 单元/集成测试（64 个测试文件，797 例；含 MCP fixture）
-├── docs/                   spec / tasks / testing / checklist / rollback / v0.2 / v0.3 / v0.4 / adr
+├── docs/                   spec / tasks / testing / checklist / rollback / v0.2 / v0.3 / v0.4 / v0.4.1 / adr
 ├── .github/workflows/ci.yml
 ├── HANDOFF.md              交接文档（阶段状态、决策、会话记录）
 ├── MewCode-TS实施方案.md    总体实施方案（S0~S4 拆解）
@@ -446,7 +446,7 @@ MewAgent/
 
 | 工具 | 作用 | 只读 | 关键行为 |
 | --- | --- | --- | --- |
-| `read_file` | 读文件 | ✅ | 输出行号；支持 `offset`/`limit`；单次最多 30KB，截断时给出续读提示 |
+| `read_file` | 读文件 | ✅ | 输出行号；支持 `offset`/`limit`。超长行按提示同时传 `offset` 和 `column`（行内 Unicode 码点从 1 起算），含提示最多 30 KiB |
 | `write_file` | 写文件（覆盖/新建） | ❌ 需审批 | 自动建父目录；先写临时文件再原子替换 |
 | `edit_file` | 精确替换文本 | ❌ 需审批 | 默认要求唯一匹配；支持 `replace_all`；保留 CRLF；成功后输出红绿 diff |
 | `glob` | 按模式找文件 | ✅ | 支持 `*`/`?`/`**`/`[abc]`；跳过 `.git`、`node_modules`；最多 200 条 |
@@ -600,11 +600,10 @@ npm run dev -- --mock --print "用 hello 工具向 Ada 问好"
 
 ## 会话与上下文压缩
 
-- **会话文件**：`.mewcode/session.json`（当前工作区），每轮 `finally` 落盘，只保存 user/assistant/tool 消息；损坏时自动降级为“新会话”并提示。
-- **恢复**：默认启动时读取上次会话并提示“已恢复 N 条消息”；`--new` 忽略历史。
-- **压缩**：发送给模型前，按“用户轮次”分组；system 永远保留，最新一轮无条件保留，从新到旧累加，直到预算（`MEWCODE_CONTEXT_TOKENS × 0.7`，默认 89600）用完，装不下的旧轮**整轮丢弃**；最新一轮自身超预算时，tool 结果截到 2000 字符、assistant 文本截到 4000 字符。
-- **可观察**：`MEWCODE_CONTEXT_TOKENS=300 MEWCODE_DEBUG=1` 时可以立刻看到 `[压缩] 丢弃 N 轮，tokens X → Y`。
-- **说明**：压缩只作用于“发给模型的副本”，UI 历史与磁盘会话始终保留完整内容；v0.2 计划改为 LLM 摘要压缩（见 `docs/v0.2/plan.md`），v0.1 行为保持不变。
+- 会话保存在当前工作区的 `.mewcode/sessions/<id>.json`，包括完整的用户、助手和工具记录。每轮结束写入一次，后续请求失败也会保留已完成步骤。
+- `--list` 仅读取文件。即使索引缺失或损坏也不会写入，旧版 `session.json` 在正常启动时迁移并留备份。`--resume <id>` 恢复指定会话，`--new` 忽略历史。
+- `/compact` 将早期对话汇总，保留最近两轮原文。摘要与覆盖轮数另存，后续请求只带摘要及未覆盖的对话。
+- 自动压缩以 `MEWCODE_CONTEXT_TOKENS × 0.7` 为预算。摘要失败时按整轮裁剪请求，最新一轮本身过长时限制工具结果和助手文本。磁盘历史保持完整。
 
 ## 错误展示
 
@@ -631,7 +630,7 @@ npm run build         # 输出 dist/
 
 - 测试覆盖：SSE 解析、OpenAI 客户端（含重试与 usage）、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话 v3 迁移与多会话、摘要压缩与超时配置、Slash 解析/执行/候选补全（八条命令）、MCP 配置/客户端/远程传输/适配器/权限集成、diff 生成与解析、Markdown 渲染与工具输出折叠、TUI 组件辅助函数等。
 - CI：`.github/workflows/ci.yml`，Ubuntu + Node 22，执行 `npm ci` → `npm run typecheck` → `npm test`；每次 push 全绿。
-- 分级验收见 `docs/v0.4/testing.md`（当前版本；v0.3 历史步骤见 `docs/v0.3/testing.md`）；发布门禁见 `docs/v0.4/checklist.md`；阶段验收记录在 `docs/v0.4/acceptance/`（随阶段创建）与 `docs/v0.3/acceptance/`。
+- v0.4.1 分级验收见 `docs/v0.4.1/testing.md`，发布检查见 `docs/v0.4.1/checklist.md`，证据见 `docs/v0.4.1/acceptance/`。已发布版本的验收记录保留在 `docs/v0.4/acceptance/` 和 `docs/v0.3/acceptance/`。
 
 ## 维护者发布（Trusted Publishing）
 
@@ -657,7 +656,7 @@ npm run build         # 输出 dist/
 
 **发布步骤**
 
-1. 确认 `STATUS.md` 与 `docs/v0.4/checklist.md` 的发布门禁全绿；
+1. 确认 `STATUS.md` 与 `docs/v0.4.1/checklist.md` 的发布门禁全绿；
 2. 合并版本号与 CHANGELOG 到 `main`；
 3. 打并推送发布 tag：`git tag vX.Y.Z && git push origin vX.Y.Z`；
 4. workflow 自动执行：判定 tag 形态 → 版本一致性 → typecheck → test → build → `npm pack` 文件清单校验 → `npm publish --provenance` → `gh release create`。
@@ -705,6 +704,8 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 
 v0.4.0 已完成并发布（2026-12-08，见 [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) 与 [docs/v0.4/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.4/acceptance)）：补齐个人版计划的 P2 五项扩展点——**自定义命令**（`~/.mewcode/commands/*.md`）、**Skill**（会话级技能包）、**Hook**（工具/会话事件钩子）、**SubAgent**（独立上下文子 loop）、**Plan 模式**（`/plan` 只读规划）；`src/types.ts` 零改动、零新依赖、项目级扩展默认关闭；发布链路升级为 Trusted Publishing（OIDC + provenance）。
 
+v0.4.1 稳定性修复进展见[看板](docs/v0.4.1/tasks.md)。[S1](docs/v0.4.1/acceptance/s1.md)、[S2](docs/v0.4.1/acceptance/s2.md)、[S3](docs/v0.4.1/acceptance/s3.md)、[S4](docs/v0.4.1/acceptance/s4.md) 和 [S5 候选](docs/v0.4.1/acceptance/candidate.md) 本地自动回归通过，远端 CI 与[真实验收](docs/v0.4.1/acceptance/B-items.md) 待完成。
+
 不做（v0.4 仍不做）：多模型路由、Agent Teams、Git Worktree 隔离、桌面 GUI / OpenTUI、图片多模态、Skill/Hook 市场与安装器、把 MewAgent 作为 MCP server 供他人接入。
 
 ## 文档索引
@@ -712,9 +713,10 @@ v0.4.0 已完成并发布（2026-12-08，见 [CHANGELOG.md](https://github.com/z
 | 文档 | 内容 |
 | --- | --- |
 | [STATUS.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/STATUS.md) | **当前状态单一入口**：版本、阶段、下一步、阻塞（≤100 行） |
-| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | **当前版本（v0.4.0 已发布）**文档入口：P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
+| [docs/v0.4.1/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4.1/README.md) | **当前维护计划** · 15 项稳定性修复、唯一任务看板、分级测试与验收 |
+| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | v0.4.0 已发布，含 P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
 | [docs/v0.4/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/plan.md) | v0.4 方案：范围与验收、D1–D10 决策、架构影响、与个人版计划 §4.1 的 P2 对照、风险 |
-| [docs/v0.4/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/tasks.md) | v0.4 任务看板（唯一状态来源） |
+| [docs/v0.4/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/tasks.md) | v0.4 历史任务看板 |
 | [docs/v0.4/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/testing.md) | v0.4 分级验收：16 个 task 的 A/B 步骤、阶段回归表、临时目录夹具约定 |
 | [docs/v0.4/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/playbook.md) | v0.4 执行规则：单模型单会话、分支、DoD、停止条件、扩展点特有失败模式 |
 | [docs/v0.4/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/checklist.md) | v0.4.0 发布前 44 项验收门 |

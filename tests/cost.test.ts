@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { captureTui, reply, toolReply, turnOptions } from "./tui-fixture.js";
 import { runAgent } from "../src/agent/loop.js";
 import { estimateMessagesTokens, estimateTextTokens } from "../src/context/tokens.js";
 import { ToolRegistry } from "../src/tools/registry.js";
@@ -301,4 +302,100 @@ describe("/cost 命令接入（V3-2-2）", () => {
       outcome.text,
     );
   });
+});
+
+it("手动摘要 11+9 只记一次，主子代理总数与子项均可恢复，/clear 归零", async (t) => {
+  const history: Message[] = ["old", "recent", "last"].map((content) => ({ role: "user", content }));
+  const frames = [
+    reply("summary", { prompt_tokens: 11, completion_tokens: 9 }),
+    toolReply("subagent", { task: "检查" }, "child", { prompt_tokens: 3, completion_tokens: 1 }),
+    reply("child", { prompt_tokens: 5, completion_tokens: 2 }),
+    reply("ok", { prompt_tokens: 6, completion_tokens: 3 }),
+    reply("next", { prompt_tokens: 2, completion_tokens: 1 }),
+  ];
+  const fetchImpl = async () => {
+    const response = frames.shift();
+    assert.ok(response);
+    return response;
+  };
+  const tui = await captureTui(t, fetchImpl);
+  await tui.slash?.("/compact", history);
+  await tui.slash?.("/compact", history);
+  assert.match((await tui.slash?.("/cost", []))!.text, /输入 11 .*输出 9 .*\n合计 20 token/);
+  const turn = await tui.runTurn(history, turnOptions());
+  const saved = tui.persistMessages?.(turn.messages);
+  assert.ok(saved);
+  const resumed = await captureTui(t, fetchImpl, tui.config.workspace, ["--resume", saved.id]);
+  for (const session of [tui, resumed]) {
+    const text = (await session.slash?.("/cost", []))!.text;
+    assert.match(text, /输入 25 .*输出 15 .*\n合计 40 token/);
+    assert.match(text, /其中子代理：输入 5 .*输出 2 .*合计 7/);
+  }
+  await resumed.runTurn([...turn.messages, { role: "user", content: "again" }], turnOptions());
+  assert.match((await resumed.slash?.("/cost", []))!.text, /合计 43 token/);
+  await resumed.slash?.("/clear", []);
+  const cleared = (await resumed.slash?.("/cost", []))!.text;
+  assert.match(cleared, /合计 0 token/);
+  assert.doesNotMatch(cleared, /其中子代理/);
+  assert.equal(frames.length, 0);
+});
+
+it("子代理工具执行后异常仍回传已完成步骤的用量", async (t) => {
+  const usage = { prompt_tokens: 3, completion_tokens: 1 };
+  const responses = [
+    toolReply("subagent", { task: "检查" }, "child", usage),
+    toolReply("glob", { pattern: "*.txt" }, "files", usage),
+    new Response("fixture", { status: 400 }), reply("ok", usage),
+  ];
+  const tui = await captureTui(t, async () => responses.shift()!);
+  await tui.runTurn([{ role: "user", content: "检查" }], turnOptions());
+  const text = (await tui.slash?.("/cost", []))!.text;
+  assert.match(text, /合计 12 token/);
+  assert.match(text, /其中子代理：输入 3 .*输出 1 .*合计 4/);
+});
+
+it("手动摘要无用量时标记一轮估算，复用不增加", async (t) => {
+  const tui = await captureTui(t, async () => reply("done"));
+  const history: Message[] = ["old", "two", "three"].map((content) => ({ role: "user", content }));
+  await tui.slash?.("/compact", history);
+  await tui.slash?.("/compact", history);
+  assert.match((await tui.slash?.("/cost", []))!.text, /含 1 轮估算.*\n合计 ≈[1-9]/);
+});
+
+it("切换模型并摘要后派发子代理，主代理续答失败仍按请求恢复用量", async (t) => {
+  const history: Message[] = ["old", "recent", "last"].map((content) => ({ role: "user", content }));
+  const frames = [
+    reply("summary", { prompt_tokens: 11, completion_tokens: 9 }),
+    toolReply("subagent", { task: "检查" }, "child", { prompt_tokens: 3, completion_tokens: 1 }),
+    reply("child-done", { prompt_tokens: 5, completion_tokens: 2 }),
+    new Response("fixture", { status: 400 }),
+  ];
+  const requests: string[] = [];
+  const tui = await captureTui(t, async (_url, init) => {
+    requests.push(init.body);
+    const frame = frames.shift();
+    assert.ok(frame);
+    return frame;
+  });
+  await tui.slash?.("/model B", history);
+  await tui.slash?.("/compact", history);
+  let id: string | undefined;
+  await assert.rejects(tui.runTurn([...history, { role: "user", content: "检查" }], {
+    ...turnOptions(),
+    onFailure: (messages) => {
+      id = tui.persistMessages?.(messages.filter((message) => message.role !== "system"))?.id;
+    },
+  }), /400/);
+  assert.ok(id);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every((body) => body.includes('"model":"B"')));
+  assert.match(requests[3]!, /child-done/);
+  const resumed = await captureTui(t, async () => assert.fail("恢复不应自动发起请求"),
+    tui.config.workspace, ["--resume", id]);
+  assert.equal(resumed.initialMessages?.at(-1)?.role, "tool");
+  for (const current of [tui, resumed]) {
+    const cost = (await current.slash?.("/cost", []))!.text;
+    assert.match(cost, /输入 19 .*输出 12 .*\n合计 31 token/);
+    assert.match(cost, /其中子代理：输入 5 .*输出 2 .*合计 7/);
+  }
 });

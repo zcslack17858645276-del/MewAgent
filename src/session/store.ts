@@ -56,6 +56,11 @@ export const TITLE_MAX_CHARS = 60;
 const TITLE_FALLBACK = "新会话";
 const SESSION_FILE_SUFFIX = ".json";
 
+/** 子代理明细已包含在总数中，旧会话可以缺省。 */
+interface SessionUsage extends UsageSummary {
+  readonly subagent?: UsageSummary;
+}
+
 /** 落盘的会话文件结构（v3；summary / usage 相关字段可缺省）。 */
 export interface SessionFile {
   readonly version: number;
@@ -70,7 +75,7 @@ export interface SessionFile {
   /** 摘要已覆盖的旧轮数，用于重启后恢复滚动位置，避免重复摘要。 */
   readonly summarizedTurns?: number;
   /** 会话级用量汇总（V3-2-3）；旧会话迁移时补零，从未统计过的会话可缺省。 */
-  readonly usage?: UsageSummary;
+  readonly usage?: SessionUsage;
   readonly messages: readonly Message[];
 }
 
@@ -124,7 +129,7 @@ export type SessionLoadResult =
       readonly summary?: string;
       readonly summarizedTurns?: number;
       /** 会话级用量汇总（v3 起；旧会话为全零）。 */
-      readonly usage?: UsageSummary;
+      readonly usage?: SessionUsage;
     }
   | { readonly kind: "not_found"; readonly id: string }
   | { readonly kind: "corrupt"; readonly reason: string; readonly id?: string };
@@ -157,7 +162,7 @@ export interface SaveSessionOptions {
   /** 摘要覆盖的旧轮数；仅当 summary 非空时写入。 */
   readonly summarizedTurns?: number | undefined;
   /** 会话级用量汇总（V3-2-3）；不传则不写 usage 字段。 */
-  readonly usage?: UsageSummary | undefined;
+  readonly usage?: SessionUsage | undefined;
 }
 
 /** 会话目录绝对路径：`<workspace>/.mewcode/sessions`。 */
@@ -305,7 +310,7 @@ interface ParsedSession {
   readonly model: string;
   readonly summary: string | undefined;
   readonly summarizedTurns: number | undefined;
-  readonly usage: UsageSummary | undefined;
+  readonly usage: SessionUsage | undefined;
 }
 
 /** 解析 v2 的摘要字段；返回错误字符串表示文件损坏。 */
@@ -335,8 +340,16 @@ function parseSummaryFields(
 }
 
 /** 解析 v3 的 usage 汇总；返回错误字符串表示文件损坏。 */
-function parseUsageFields(record: Record<string, unknown>): UsageSummary | string | undefined {
+function parseUsageFields(record: Record<string, unknown>): SessionUsage | string | undefined {
   const raw = record["usage"];
+  const total = parseUsage(raw);
+  if (!isRecord(raw) || !total || typeof total === "string") return total;
+  const subagent = parseUsage(raw["subagent"]);
+  if (typeof subagent === "string") return subagent.replace("usage", "usage.subagent");
+  return subagent ? { ...total, subagent } : total;
+}
+
+function parseUsage(raw: unknown): UsageSummary | string | undefined {
   if (raw === undefined) {
     return undefined;
   }
@@ -437,7 +450,7 @@ interface SessionData {
   readonly model: string;
   readonly summary: string | undefined;
   readonly summarizedTurns: number | undefined;
-  readonly usage: UsageSummary | undefined;
+  readonly usage: SessionUsage | undefined;
 }
 
 /** 解析索引条目；返回 null 表示索引损坏。 */
@@ -734,47 +747,55 @@ function archiveLegacyFile(legacyPath: string): void {
   }
 }
 
-/**
- * 旧版单会话文件迁移（v1/v2 均可）。
- *
- * 成功返回新会话 id；损坏时备份 `.bak` 并同时返回原因，但**不删除源文件**。
- */
+/** 单独读取旧文件，查询与迁移共用校验，备份仅由迁移路径执行。 */
+function readLegacySession(legacyPath: string): ParsedSession | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(legacyPath, "utf8"));
+  } catch (error) {
+    return error instanceof SyntaxError
+      ? "旧会话文件不是合法 JSON。"
+      : `无法读取旧会话文件：${describeError(error)}`;
+  }
+  if (!isRecord(parsed)) return "旧会话文件顶层不是对象。";
+  const version = parsed["version"];
+  if (version !== LEGACY_SESSION_VERSION && version !== SESSION_VERSION) {
+    return `不支持的旧会话版本：${String(version)}。`;
+  }
+  return parseSessionPayload(parsed);
+}
+
+/** --list 直接读取正文，不重建索引，不分配尚不能用于恢复的会话 ID。 */
+export function inspectSessions(workspace: string): readonly SessionIndexEntry[] {
+  const cached = new Map(readIndex(workspace)?.sessions.map((entry) => [entry.id, entry]));
+  const entries = readSessionIds(resolveSessionsDir(workspace)).map((id): SessionIndexEntry => {
+    const data = tryReadSessionData(workspace, id);
+    if (data) return toEntry(data);
+    const meta = cached.get(id) ?? { id, title: "无法读取", createdAt: "", updatedAt: "", messageCount: 0 };
+    return { ...meta, corrupt: "会话文件损坏或无法读取。" };
+  });
+  const legacyPath = resolveLegacySessionPath(workspace);
+  if (existsSync(legacyPath)) {
+    const legacy = readLegacySession(legacyPath);
+    const id = "session.json";
+    entries.push(typeof legacy === "string"
+      ? { id, title: "旧会话", corrupt: legacy, createdAt: "", updatedAt: "", messageCount: 0 }
+      : {
+          id, title: `${legacy.title ?? deriveTitle(legacy.messages)}（旧会话，正常启动时迁移）`,
+          createdAt: legacy.createdAt, updatedAt: legacy.updatedAt ?? legacy.createdAt,
+          messageCount: legacy.messages.length,
+        });
+  }
+  return sortEntries(entries);
+}
+
 function ensureLegacyMigrated(workspace: string): {
   readonly migratedId?: string;
   readonly corrupt?: string;
 } {
   const legacyPath = resolveLegacySessionPath(workspace);
-  if (!existsSync(legacyPath)) {
-    return {};
-  }
-
-  let raw: string;
-  try {
-    raw = readFileSync(legacyPath, "utf8");
-  } catch (error) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: `无法读取旧会话文件：${describeError(error)}` };
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: `旧会话文件不是合法 JSON：${describeError(error)}` };
-  }
-  if (!isRecord(parsed)) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: "旧会话文件顶层不是对象。" };
-  }
-
-  const version = parsed["version"];
-  if (version !== LEGACY_SESSION_VERSION && version !== SESSION_VERSION) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: `不支持的旧会话版本：${String(version)}。` };
-  }
-
-  const payload = parseSessionPayload(parsed);
+  if (!existsSync(legacyPath)) return {};
+  const payload = readLegacySession(legacyPath);
   if (typeof payload === "string") {
     backupLegacyFile(legacyPath);
     return { corrupt: payload };

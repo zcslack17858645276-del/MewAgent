@@ -10,6 +10,11 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { PassThrough } from "node:stream";
+import { setImmediate as tick } from "node:timers/promises";
+import { createElement } from "react";
+import { render } from "ink";
+import { App } from "../src/ui/App.js";
 
 import { createCompressor } from "../src/context/compress.js";
 import { initMemoryFile, loadMemory } from "../src/context/memory.js";
@@ -135,7 +140,7 @@ describe("/compact（V3-2-6）", () => {
     );
   });
 
-  it("成功时返回 compact 结果：替换历史 + 说清释放了多少 token", async () => {
+  it("成功时返回 compact 结果：保留完整历史 + 说清释放了多少 token", async () => {
     const messages: readonly Message[] = [
       { role: "user", content: "旧问题" },
       { role: "assistant", content: "旧回答", toolCalls: [] },
@@ -148,7 +153,7 @@ describe("/compact（V3-2-6）", () => {
       summarizedTurns: 2,
       beforeTokens: 1000,
       afterTokens: 400,
-      messages: [{ role: "user", content: "新问题" }],
+      messages,
     };
     const context = makeContext({
       compact: async (input) => {
@@ -168,7 +173,7 @@ describe("/compact（V3-2-6）", () => {
     }
   });
 
-  it("formatCompactText 包含汇总/丢弃/保留/释放四项", () => {
+  it("formatCompactText 包含汇总/覆盖/保留/释放四项", () => {
     const text = formatCompactText({
       droppedTurns: 6,
       keptTurns: 2,
@@ -178,7 +183,7 @@ describe("/compact（V3-2-6）", () => {
       messages: [],
     });
     assert.ok(text.includes("汇总 3 轮"), text);
-    assert.ok(text.includes("丢弃 6 轮"), text);
+    assert.ok(text.includes("累计覆盖 6 轮"), text);
     assert.ok(text.includes("保留最近 2 轮"), text);
     assert.ok(text.includes("≈2000 → ≈500 token"), text);
     assert.ok(text.includes("释放 ≈1500 token"), text);
@@ -396,3 +401,70 @@ describe("压缩器：手动压缩后补回摘要（V3-2-6）", () => {
     assert.equal(emptyResult.messages.length, messages.length);
   });
 });
+
+for (const mode of ["成功", "取消", "卸载"] as const) {
+  it("/compact " + mode + "时只保存有效结果，排队消息最多发送一次", async (t) => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
+    const stdout = new PassThrough();
+    stdout.resume();
+    const original: Message[] = [{ role: "user", content: "原文" }];
+    const turns: Message[][] = [];
+    const saves: Message[][] = [];
+    let signal: AbortSignal | undefined;
+    let finish!: (result: SlashOutcome) => void;
+    const pending = new Promise<SlashOutcome>((resolve) => { finish = resolve; });
+    const view = render(createElement(App, {
+      version: "test", model: "mock", mock: true, workspace: tmpdir(), toolNames: [],
+      initialMessages: original,
+      slash: (_line, _history, controller) => {
+        signal = controller;
+        return pending;
+      },
+      runTurn: async (messages) => {
+        turns.push([...messages]);
+        return {
+          messages: [...messages], stopReason: "stop", finishReason: "stop",
+          steps: 1, toolCallCount: 0, durationMs: 0,
+        };
+      },
+      persistMessages: (messages) => {
+        saves.push([...messages]);
+        return undefined;
+      },
+    }), {
+      stdin, stdout, stderr: stdout, patchConsole: false, exitOnCtrlC: false,
+      interactive: true, kittyKeyboard: { mode: "disabled" },
+    });
+    t.after(() => view.cleanup());
+    const press = async (key: string) => {
+      stdin.write(key);
+      await tick();
+      await view.waitUntilRenderFlush();
+    };
+    await view.waitUntilRenderFlush();
+    await press("/compact");
+    await press("\r");
+    assert.ok(signal);
+    await press("queued");
+    await press("\r");
+    assert.equal(turns.length, 0);
+    if (mode === "取消") await press("\x03");
+    if (mode === "卸载") {
+      view.unmount();
+      await view.waitUntilExit();
+    }
+    // 模拟不响应取消、仍成功返回的服务。
+    finish({ kind: "compact", text: "压缩完成", messages: original });
+    await tick();
+    assert.equal(signal.aborted, mode !== "成功");
+    if (mode === "卸载") {
+      assert.deepEqual(saves, []);
+      assert.deepEqual(turns, []);
+      return;
+    }
+    await view.waitUntilRenderFlush();
+    const next = [...original, { role: "user", content: "queued" }];
+    assert.deepEqual(turns, [next]);
+    assert.deepEqual(saves, mode === "成功" ? [original, next] : [next]);
+  });
+}

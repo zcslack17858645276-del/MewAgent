@@ -323,3 +323,38 @@ test("summarize：完全没有标题时正文归入「目标」，不丢内容",
   assert.ok(normalized.summary.includes("随手写的一段摘要"));
   assert.ok(normalized.summary.includes("## 约束\n（暂无）"));
 });
+
+test("自动摘要仅计费一次，主请求失败仍保留已用量，缺 usage 时按摘要请求估算", async (t) => {
+  const { captureTui, reply, turnOptions } = await import("./tui-fixture.js");
+  const { estimateMessagesTokens, estimateTextTokens } = await import("../src/context/tokens.js");
+  const first = chatPair("旧".repeat(100_000));
+  const history: Message[] = [...first, ...chatPair("第二轮"), { role: "user", content: "第三轮" }];
+  for (const estimated of [false, true]) {
+    const requests: string[] = [];
+    const tui = await captureTui(t, async (_url, init) => {
+      requests.push(init.body);
+      if (requests.length === 1) {
+        return reply(GOOD_SUMMARY, estimated ? undefined : { prompt_tokens: 11, completion_tokens: 9 });
+      }
+      if (requests.length === 2) return new Response("fixture", { status: 400 });
+      return reply("完成", { prompt_tokens: 3, completion_tokens: 2 });
+    });
+    const input = estimated ? estimateMessagesTokens(buildSummarizeMessages(undefined, [first])) : 11;
+    const output = estimated ? estimateTextTokens(GOOD_SUMMARY) : 9;
+    const mark = estimated ? "≈" : "";
+    const checkCost = async (prompt: number, completion: number) => {
+      const cost = await tui.slash?.("/cost", history);
+      assert.ok(cost);
+      assert.match(cost.text, new RegExp(`输入 ${mark}${prompt} / 输出 ${mark}${completion} token（含 ${Number(estimated)} 轮估算）`));
+      assert.match(cost.text, new RegExp(`合计 ${mark}${prompt + completion} token`));
+    };
+    await assert.rejects(tui.runTurn(history, turnOptions()), /HTTP 400/);
+    assert.match(requests[0]!, /新增旧轮/);
+    assert.match(requests[1]!, /滚动摘要，不做全量重摘要/);
+    await checkCost(input, output);
+    await tui.runTurn(history, turnOptions());
+    assert.equal(requests.length, 3);
+    assert.match(requests[2]!, /滚动摘要，不做全量重摘要/);
+    await checkCost(input + 3, output + 2);
+  }
+});

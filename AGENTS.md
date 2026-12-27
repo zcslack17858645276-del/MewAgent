@@ -7,8 +7,8 @@
 
 1. `STATUS.md` —— **当前状态单一入口**（版本、阶段、下一步、阻塞，≤100 行）。
 2. `HANDOFF.md` —— 已定决策、Git 流程、S0–S4 红线、历史会话交接。
-3. `docs/v0.4/tasks.md` —— **当前唯一任务看板**（v0.3 及更早看板为历史）；一次只做一个 task，状态 `todo → doing → done`。
-4. `docs/v0.4/testing.md` —— 当前 task 的 A/B 级测试步骤与证据要求。
+3. `docs/v0.4.1/tasks.md` —— **当前唯一任务看板**（v0.4 及更早看板为历史）。一次只做一个 task，状态 `todo → doing → done`。
+4. `docs/v0.4.1/testing.md` —— 当前 task 的 A/B 级测试步骤与证据要求。
 5. `MewCode-TS实施方案.md` —— 施工图纸（§3 架构与契约、§4 阶段任务、§5 工作流、§6 关键模块细节）。
 
 ## 1. 技术栈
@@ -51,8 +51,8 @@ npm run build && npm start       # 产物运行
 ## 5. 完成定义（DoD）
 
 - 本次改动：`npm run typecheck` 0 错误 + `npm test` 全绿 + 当前 task 的手工验收项通过。
-- 按 `docs/testing.md` 对应小节留证据（命令、退出码、关键输出）。
-- 更新 `docs/tasks.md` 状态、`HANDOFF.md` §6/§7；新增行为必须有测试（至少包含一个失败路径）。
+- 按 `docs/v0.4.1/testing.md` 对应小节留证据（命令、退出码、关键输出）。
+- 更新 `docs/v0.4.1/tasks.md` 状态、`HANDOFF.md` §6/§7。新增行为必须有测试（至少包含一个失败路径）。
 - 按 `HANDOFF.md` §5 走 Git 流程：`task/*` 分支 → push 分支（保留原始提交）→ squash 进 `main` → push `main` → 删本地分支。
 - 阶段验收通过后打 tag（`v0.1-s0` → `v0.1-s1` → `v0.1-s2` → `v0.1-s3` → `v0.1.0`）。
 

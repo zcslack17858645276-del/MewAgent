@@ -14,6 +14,7 @@ import {
   writeFileTool,
 } from "../src/tools/fs.js";
 import { ToolRegistry } from "../src/tools/registry.js";
+import { createUnifiedDiff } from "../src/tools/diff.js";
 
 function createWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "mewagent-fs-"));
@@ -268,4 +269,73 @@ test("fs：只读标记与注册表集成", async () => {
     { workspace },
   );
   assert.ok(expectOk(result).includes("integrate.txt（第 1–1 行，共 1 行）"), result.output);
+});
+
+for (const eol of ["\r\n", "\n"]) {
+  for (const [before, old_string, new_string, expected] of [
+    ["a\nb\nc", "\nb", "", "a\nc"],
+    ["a\n中文🙂\nc", "中文🙂\n", "新\r\n行\n", "a\n新\n行\nc"],
+    ["a\nb\nb\nc", "\nb", "🙂", "a🙂🙂\nc"],
+  ] as const) {
+    test("edit_file 字节及预览 " + JSON.stringify([eol, old_string, new_string]), async () => {
+      const file = path.join(workspace, "bytes.txt");
+      writeFileSync(file, Buffer.from(before.replaceAll("\n", eol)));
+      const output = expectOk(await runTool(editFileTool, {
+        path: "bytes.txt", old_string, new_string, replace_all: true,
+      }));
+      assert.deepEqual(readFileSync(file), Buffer.from(expected.replaceAll("\n", eol)));
+      assert.equal(output.slice(output.indexOf("\n") + 1), createUnifiedDiff("bytes.txt", before, expected).text);
+    });
+  }
+}
+
+test("edit_file 换行归一后歧义、零命中或仅匹配 CR 时原字节不变", async () => {
+  const file = path.join(workspace, "mixed.txt");
+  const before = Buffer.from("a\r\nb\na\nb");
+  writeFileSync(file, before);
+  for (const old_string of ["a\nb", "miss", "\r"]) {
+    expectFail(await runTool(editFileTool, { path: "mixed.txt", old_string, new_string: "" }), "下一步");
+    assert.deepEqual(readFileSync(file), before);
+  }
+});
+
+for (const [label, lines] of [
+  ["接近上限", ["a".repeat(30700), "b".repeat(300) + "-END", "third"]],
+  ["整行后移", ["a".repeat(29000), "中".repeat(900) + "-END", "", "third"]],
+  ["超长单行", ["文🙂ab".repeat(10000) + "-END"]],
+  ["跨行", ["x", "😊".repeat(8100), "tail"]],
+] as const) {
+  test("read_file 按续读提示完整复原 " + label, async () => {
+    writeFileSync(path.join(workspace, "pages.txt"), lines.join("\n"));
+    const restored: string[] = [];
+    let offset = 1;
+    let column = 1;
+    for (let page = 0; page < 10; page++) {
+      const output = expectOk(await runTool(readFileTool, { path: "pages.txt", offset, column }));
+      assert.ok(Buffer.byteLength(output) <= MAX_TOOL_OUTPUT_BYTES, String(Buffer.byteLength(output)));
+      assert.ok(!output.includes("�"));
+      for (const line of output.split("\n")) {
+        const match = /^ *(\d+)│(.*)$/.exec(line);
+        if (!match) continue;
+        const row = Number(match[1]) - 1;
+        restored[row] = (restored[row] ?? "") + match[2];
+      }
+      const cursor = /offset=(\d+)(?:, column=(\d+))? 继续读取/.exec(output);
+      if (!cursor) break;
+      const next = Number(cursor[1]);
+      const col = Number(cursor[2] ?? "1");
+      assert.ok(next > offset || (next === offset && col > column));
+      if (label === "整行后移" && page === 0) assert.deepEqual([next, col], [2, 1]);
+      offset = next;
+      column = col;
+    }
+    assert.deepEqual(restored, lines);
+  });
+}
+
+test("read_file column 按 Unicode 码点计数，拒绝无效位置", async () => {
+  writeFileSync(path.join(workspace, "col.txt"), "🙂中A");
+  const read = (column: number) => runTool(readFileTool, { path: "col.txt", column });
+  assert.match(expectOk(await read(2)), /│中A$/);
+  for (const col of [0, -1, 1.5, 4]) expectFail(await read(col), "column", "下一步");
 });

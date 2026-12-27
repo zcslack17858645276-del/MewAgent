@@ -365,7 +365,7 @@ export function resolveUserEnvPath(
 }
 
 /**
- * 按优先级返回要加载的 `.env` 路径：先用户级、后项目根目录（cwd）。
+ * 按优先级返回要加载的 `.env` 路径：先项目根目录（cwd）、后用户级。
  * 加载器「已存在的环境变量优先」，因此最终优先级是：
  * shell 环境变量 > 项目 `.env` > 用户级 `.env` > 内置默认值。
  */
@@ -375,10 +375,10 @@ export function resolveEnvFilePaths(
 ): string[] {
   const userEnv = resolveUserEnvPath(env);
   const localEnv = path.join(cwd, ".env");
-  if (path.resolve(userEnv) === path.resolve(localEnv)) {
+  if (path.relative(userEnv, localEnv) === "") {
     return [localEnv];
   }
-  return [userEnv, localEnv];
+  return [localEnv, userEnv];
 }
 
 /** 用户级结构化配置（首次启动向导写入 `<用户配置目录>/config.json`）。 */

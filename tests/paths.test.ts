@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -111,6 +111,12 @@ test("paths：允许工作区内的绝对路径（保留原始大小写）", () 
   assert.equal(resolveInside(workspace, absolute), toPosixPath(absolute));
 });
 
+function removeDirectoryLink(link: string): void {
+  // Windows 的 junction 应单独移除，递归清理可能进入目标目录。
+  if (process.platform === "win32") rmdirSync(link);
+  else unlinkSync(link);
+}
+
 test("paths：junction/symlink 指向工作区外时拒绝", (t) => {
   const outside = mkdtempSync(path.join(tmpdir(), "mewagent-outside-"));
   const linkPath = path.join(workspace, "linked-outside");
@@ -128,8 +134,34 @@ test("paths：junction/symlink 指向工作区外时拒绝", (t) => {
       "路径通过符号链接/junction 指向工作区外",
     );
   } finally {
-    rmSync(linkPath, { recursive: true, force: true });
+    removeDirectoryLink(linkPath);
     rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("paths：按联接目标校验已有文件和待创建的深层路径，保留区内联接", (t) => {
+  const outside = mkdtempSync(path.join(tmpdir(), "mewagent-outside-"));
+  const links: string[] = [];
+  t.after(() => {
+    for (const link of links) removeDirectoryLink(link);
+    rmSync(outside, { recursive: true, force: true });
+  });
+  writeFileSync(path.join(outside, "exists.txt"), "fixture");
+  const external = path.join(workspace, "external");
+  const internal = path.join(workspace, "internal");
+  const type = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(outside, external, type);
+  links.push(external);
+  symlinkSync(path.join(workspace, "src"), internal, type);
+  links.push(internal);
+  for (const name of ["exists.txt", "missing/nested/new.txt"]) {
+    assert.equal(isInsideWorkspace(workspace, path.join(external, name)), false);
+    assert.equal(expectRejected("external/" + name).reason, "路径通过符号链接/junction 指向工作区外");
+  }
+  for (const name of ["a.ts", "nested/new.txt"]) {
+    const target = path.join(internal, name);
+    assert.equal(isInsideWorkspace(workspace, target), true);
+    assert.equal(resolveInside(workspace, "internal/" + name), toPosixPath(target));
   }
 });
 

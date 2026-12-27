@@ -1,7 +1,7 @@
 # MewAgent 会话交接文档（HANDOFF）
 
 > **每个新会话的第一件事**：读本文件。
-> **每个会话结束前**：更新 §7 交接记录，并同步 `docs/tasks.md` 的任务状态。
+> **每个会话结束前**更新 §7 交接记录，并同步 [当前看板](docs/v0.4.1/tasks.md) 的任务状态。
 > 最后更新：2026-12-04 ｜ 当前阶段：S0 已完成（tag `v0.1-s0` 已推送）；S1 已完成（tag `v0.1-s1` 已推送）；S2 已完成（tag `v0.1-s2` 已推送，S2-1~S2-8 全部完成，含流式叠字修复）；S3 已完成（tag `v0.1-s3` 已推送）；S4-1 已完成（edit diff 红绿展示 + 统一错误描述，全量 296/296，B 级 3 条已由用户 2026-11-24 实测通过）；S4-2 已完成（README 重写 + docs 收尾：安装/配置/命令/架构图/3 步加工具教程等齐全，`--help` banner 改「（v0.1）」；A 级：仓库克隆到新目录仅照 README 跑通 install → typecheck → 296/296 → `--mock` → build → dist；B 级 3 条已由用户 2026-11-24 实测通过）；S4-3 已完成（打包与启动：`package.json` 增 `bin`/`prepare`（HF-2 起；原 `prepack`）/`files` 白名单，入口加 shebang 且直跑判断改用 realpath，`npm link`/`npx .`/含空格与中文路径启动/`npm unlink` 清理全通过，全量 303/303；B 级 4 条已由用户 2026-11-24 实测通过；hotfix（2026-11-24）：新增用户级 `.env`（默认 `~/.mewcode/.env`，`MEWCODE_HOME` 可改目录），启动时与项目 `.env` 一起加载（优先级 shell 环境变量 > 项目 `.env` > 用户级 `.env` > 默认值），全局安装后任意目录共用同一份 key/模型，全量 305/305）；HF-1 已完成（首启配置向导：交互式缺配置时弹 3 步向导 base-url/模型/API key，可测试连接后保存到用户级 `config.json`（0600），`--setup` 重跑、非 TTY 不弹，全量 330/330（1 skip），E2E 证明用户级 `config.json` 生效；B 级 4 条已由用户 2026-11-24 实测通过）｜ **S4-4 已完成（2026-11-24）：10 条成功标准逐条验收 + 3 分钟 demo（`docs/demo.md`）+ tag `v0.1.0` 已打并 push；全量 330/330（1 skip）、真实 API 首字 1314ms / 3 次工具调用（4 轮 LLM）/ 审批拒绝原因回填、冒烟三项全过、`INTEGRATION OK`；S0~S4 全部完成，v0.1.0 发布** ；HF-2 已完成（2026-11-25，一键安装：新增 `scripts/install.ps1`/`scripts/install.sh` 一行安装 + `prepack`→`prepare` + README「一键安装」；A 级脚本端到端通过（任意目录 0.1.0、mock 正常、全局为真实目录拷贝）、全量 330/330；B 级 4 条待用户）；HF-3 已完成（2026-11-26，一键安装修复：兼容 `irm … | iex`、全局安装失败自动回退用户目录；A 级 iex 模拟/参数绑定/权限回退/Git Bash 端到端通过，typecheck 0、全量 330/330；B 级 4 条待用户）｜ V2-0-1 已完成（2026-11-30，PR #1 squash 合并 `543352d`）；V2-0-2 已完成（2026-11-30：ADR-0001 依赖策略，PR #2 squash 合并 `b9bb183`）；V2-0-3 已完成（2026-11-30：压缩验收剧本 `tests/fixtures/long-conversation.md`，60 轮 + 10 条关键事实，PR #3 squash 合并 `c7acda8`）；V2-1-1 已完成（2026-11-30：摘要器 `src/context/summarize.ts`，PR #4 squash 合并 `7fe5219`）；V2-1-2 已完成（2026-11-30：摘要压缩策略 `createCompressor`，PR #5 squash 合并 `873c81e`）；V2-1-3 已完成（2026-11-30：Loop 注入异步压缩 `AgentLoopOptions.compress`，PR #6 squash 合并 `0a66746`）；V2-1-4 已完成（2026-11-30：会话 v2 摘要落盘与重启复用 `src/session/store.ts`，PR #7 squash 合并 `da13778`）；V2-1-5 已完成（2026-11-30：阶段验收通过，tag `v0.2-s1`，PR #8 squash 合并 `11ffe77`）；V2-2-1 已完成（2026-11-30：多会话存储 `.mewcode/sessions/<id>.json` + 可重建索引，PR #9 squash 合并 `b10533b`）；V2-2-2 已完成（2026-11-30：CLI 参数 `--resume`/`--list`/`--new` 与参数冲突校验，PR #10 squash 合并 `b2e78a8`）；V2-2-3 已完成（2026-11-30：启动会话选择器 `src/ui/SessionPicker.tsx`，PR #11 squash 合并 `bcff535`）；V2-2-4 已完成（2026-11-30：会话生命周期贯通 `/clear` 与 header，PR #12 squash 合并 `c2096f0`）；V2-2-5 已完成（2026-11-30：v0.2-s2 阶段验收通过，tag `v0.2-s2` 于合并 `d065569` 后推送）；V2-3-1 已完成（2026-11-30：`parseSlash` 解析器与帮助文本，PR #14 squash 合并 `69fe5a5`）；V2-3-2 已完成（2026-11-30：slash 执行器与模型控制器，PR #15 squash 合并 `430637e`）；V2-3-3 已完成（2026-11-30：App 接线与忙碌保护，PR #16 squash 合并 `6b74311`）；V2-3-3b 已完成（2026-11-30：slash 候选补全（计划外），PR #17 squash 合并 `3002555`）；V2-3-4 已完成（2026-11-30：v0.2-s3 阶段验收通过，tag `v0.2-s3` 于合并 `2226bcd` 后推送）；V2-4-1 已完成（2026-11-30：MCP SDK 接入与配置校验，PR #19 squash 合并 `8865fb3`）；V2-4-2 已完成（2026-11-30：MCP 客户端管理，PR #20 squash 合并 `9916076`）；V2-4-3 已完成（2026-11-30：MCP 工具适配器，PR #21 squash 合并 `87c2a23`）；V2-4-4 已完成（2026-11-30：权限与 UI 集成，PR #22 squash 合并 `97d16ca`）；V2-4-5 已完成（2026-12-01：v0.2-s4 阶段验收通过，tag `v0.2-s4` 于合并 `f3c6e86` 后推送）；V2-5-1 已完成（2026-12-01：发布配置与 MIT LICENSE，PR #24 squash 合并 `ac684b2`）；V2-5-2 已完成（2026-12-01：README/CHANGELOG/文档索引，PR #25 squash 合并 `91f6145`）；V2-5-3 已完成（2026-12-01：安装验证，PR #26 squash 合并 `7412ee7`）；V2-5-4 已完成（2026-12-04：发布 npm `mewagent@0.2.0`、tag `v0.2.0` 与 GitHub Release，PR #27 squash 合并 `7f60b18`）；V2-5-5 已完成（2026-12-04：最终验收与收尾，PR #28 squash 合并 `f0a6a6a`）；**v0.2.0 全部任务完成（v0.2 里程碑收尾）**；后续维护与交接见 §7 会话 68；PR 流程自本日起由 agent 全自动（§5.8）；文档入口 `docs/v0.2/README.md`
 
 ---
@@ -28,7 +28,7 @@
 
 1. 读本文件，尤其 §4（已定决策）、§5（Git 工作流）、§7（上次交接）。
 2. 读 `MewCode-TS实施方案.md` 的 §3（核心契约）和 §4 中本次阶段。
-3. 打开 `docs/tasks.md`，认领本次 task（`todo` → `doing`）；同时读 `docs/testing.md` 中该 task 的测试小节，完成前按它跑自动化和人工验收。
+3. 打开 `docs/v0.4.1/tasks.md`，认领本次 task（`todo` → `doing`）。同时读 `docs/v0.4.1/testing.md` 中该 task 的测试小节，完成前按它做自动化和人工验收。
 4. 终端确认环境：
 
    ```powershell
@@ -41,9 +41,9 @@
    ```
 
 5. 建任务分支（见 §5.1），实现，跑 `npm run typecheck && npm test`，按阶段验收项手动验收。
-6. 提交 → 推送 → 合并；更新 `docs/tasks.md` 状态和本文件 §7。
+6. 提交 → 推送 → 合并，更新 `docs/v0.4.1/tasks.md` 状态和本文件 §7。
 
-**新会话开场提示词（直接复制给 AI）**：
+**新会话开场提示词（以下为 v0.1 历史模板，v0.4.1 使用 [执行手册](docs/v0.4.1/playbook.md)）**
 
 ```text
 项目：D:\workplace\AIAgent\MewCode（MewAgent，TypeScript + Ink 的 CLI Coding Agent）。
@@ -147,6 +147,8 @@ npm run build
 | v0.3 范围（2026-12-04 定稿） | 九件事：网络错误重试与退避（仅在"零输出"时重试）、真实 token 与 `/cost`（`LlmChatResult.usage?` + 会话 v3）、压缩过程可见、MCP 远程传输（仅出站客户端）、v0.2 遗留收口、发布自动化（trusted publishing），加个人版计划 P1 未完成三项：跨会话记忆 `memory.md`、`/compact`·`/init`·`/memory`、TUI 打磨（markdown/折叠/主题）；18 个 task / 约 15–17 会话 / tag `v0.3-s1`→`v0.3-s2`→`v0.3-s3`→`v0.3.0`，见 `docs/v0.3/plan.md` | 复盘 §12 高优先项 + v0.2 遗留 + 用户 2026-12-04 对照 `MewCode-个人版实施计划.md` §4.1 决定「只做 P1 未完成的内容，P2 留到之后的版本」；重试与成本是日常最痛的两点，MCP 远程补云端工具接入；**不做** MCP server 形态——用户拍板「本机作云端供他人使用就不发布」，自用多设备走同一份 `url` 配置即可 |
 | **v0.4 范围（2026-12-05 定稿）** | 五项 P2 扩展点：自定义命令（`~/.mewcode/commands/*.md` + `$ARGUMENTS`/`$1..$9`，展开一次）、Skill（会话级 `/skill` 激活 + prompt 注入，8KB 上限）、Hook（`hooks.json`，`session_start`/`before_tool`/`after_tool`/`session_end`，退出码 2 拦截）、SubAgent（深度 1、`readOnly: true`、usage 回传 `/cost`）、Plan 模式（`/plan` + gate 只读包装）。16 个 task / 约 12–15 会话 / tag `v0.4-s1`→`s2`→`s3`→`s4`→`v0.4.0`；**`src/types.ts` 零改动、零新依赖**；项目级扩展默认关闭，见 `docs/v0.4/plan.md` 与 ADR-0002/0003 | 用户 2026-12-05「做 P2 的内容」；`MewCode-个人版实施计划.md` §4.1 的 #14–#18；v0.3 plan §4/§4.1 的「何时考虑」。实现路径全部走注入回调/控制器/子类（`onUsage`、`onProgress`、`HookedToolRegistry`），与 v0.3 的 `onRetry`/`onCompressPhase` 一致；信任模型见 ADR-0003（用户级默认开、项目级默认关） |
 
+**v0.4.1 范围（2026-12-27 确认）**。按 [稳定性修复方案](docs/v0.4.1/plan.md) 完成 15 项，P0 六项、P1 七项、P2 两项。沿用现有技术栈，暂缓入口大规模拆分和新功能。FIX-06 完成前暂停正式发布。
+
 ---
 
 ## 5. Git 工作流（长期开发、测试、回滚的基础）
@@ -213,8 +215,8 @@ git status               # 确认没有 .env / node_modules / 密钥
 
 ### 5.6 文档更新义务
 
-- 每个会话结束：更新本文件 §7 + `docs/tasks.md` 状态。
-- 每个 task 完成：按 `docs/testing.md` 对应小节留测试证据（自动命令输出 + 人工验收结论），再改状态为 `done`。
+- 每个会话结束时更新本文件 §7 和 `docs/v0.4.1/tasks.md` 状态。
+- 每个 task 完成时按 `docs/v0.4.1/testing.md` 对应小节留测试证据（自动命令输出和人工验收结论），再改状态为 `done`。
 - 每个阶段完成：更新 README 的进度/用法，以及 §4 的未定项。
 - 改架构/契约：先改 `MewCode-TS实施方案.md` §3，再改代码。
 - 新增依赖：在 commit 正文说明理由，必要时更新 §4。
@@ -238,7 +240,9 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 ## 6. 任务看板
 
-**v0.4 以 [`docs/v0.4/tasks.md`](docs/v0.4/tasks.md) 为唯一看板**（16 个 task：V4-0 文档与 ADR、V4-1 自定义命令、V4-2 Skill、V4-3 Hook、V4-4 SubAgent、V4-5 Plan 模式、V4-6 发布；V4-6-1 完成后 16 个 task 全部 `done`，v0.4.0 发布候选已就绪）；v0.3 看板 [`docs/v0.3/tasks.md`](docs/v0.3/tasks.md)（18 个 task 全部 `done`）、v0.2 与 v0.1 看板均为历史。v0.4 文档入口 `docs/v0.4/README.md`；**当前状态摘要只看 [`STATUS.md`](STATUS.md)**。
+**v0.4.1 会话 108** · 15/15 项完成，[S5 候选 b6fb39f](docs/v0.4.1/acceptance/candidate.md) 本地回归通过。未推送，Ubuntu CI 与 B01–B09 待验。
+
+**v0.4.1 唯一任务看板为 [docs/v0.4.1/tasks.md](docs/v0.4.1/tasks.md)**。15 项修复按 S1–S4 顺序执行，S0 建立基线，S5 做候选验收。[状态摘要](STATUS.md) 记录下一步和阻塞。[v0.4 看板](docs/v0.4/tasks.md) 的 16 项及 [v0.3 看板](docs/v0.3/tasks.md) 的 18 项均已完成，与更早看板一并保留作历史。
 **S3 进度（2026-11-24）**：S3-1（权限三道闸：`src/safety/danger.ts` 9 例 + `src/safety/permissions.ts` 18 例 + headless 端到端 1 例，全量 **232/232**；B 级 5/6/8 已由用户实测通过）、S3-2（交互审批：`src/ui/approval.ts` + `src/ui/ApprovalPrompt.tsx`，`tests/approval.test.ts` 9 例 + 假 stdin 冒烟 `APPROVAL SMOKE OK`，全量 **241/241**；B 级 4 条已由用户实测通过）与 S3-3（会话持久化：`src/session/store.ts`，`tests/session.test.ts` 14 例 + `tests/config.test.ts` 3 例端到端，全量 **258/258**；B 级 2–5 已由用户实测通过）与 S3-4（上下文压缩：`src/context/tokens.ts` + `compress.ts`，`tests/compress.test.ts` 17 例 + loop 压缩接线 2 例，全量 **277/277**；B 级 2–4 已由用户实测通过）与 S3-5（S3 集成验收：全量回归 277/277、TUI/审批/全工具冒烟全绿、脚本化集成 25 项断言 `INTEGRATION OK`（50 轮压缩 / 会话重启恢复 / 审批拒绝后继续 / 危险命令硬拦），tag `v0.1-s3` 已 push）全部完成——**S3 阶段已完成**；下一任务 S4-1（diff 与错误展示）。
 
 **S4 进度（2026-11-24）**：S4-1（diff 与错误展示）已完成——新增 `src/tools/diff.ts`（行级 unified diff）、`src/errors.ts`（HTTP/网络/中断/工具失败统一「发生了什么 + 下一步」）、`src/ui/diff-view.ts` + `HistoryItem` diff 条目（红删/绿增/青 hunk/4 位行号/最多 80 行），`edit_file` 输出改为 diff，`App` 与 headless 共用 `errors.ts`；`tests/diff.test.ts` 9 例 + `tests/errors.test.ts` 4 例 + `tests/diff-view.test.ts` 5 例 + ui/fs/tool-display 断言更新，全量 **296/296**（26 个测试文件）；B 级 3 条已由用户 2026-11-24 实测通过。**S4-2 已完成**：`README.md` 由 11 字节占位重写为完整文档（安装、配置、快速开始、命令参数、ASCII 架构图 + 数据流、目录结构、6 工具表、3 步加工具教程、权限与安全、会话与压缩、错误展示、测试与 CI、Windows 注意、已知限制/Roadmap、文档索引），`src/config.ts` 的 `--help` banner 改「（v0.1）」并修正 `MEWCODE_SHELL` 说明；A 级：把仓库克隆到临时目录后**只照 README** 跑通 `npm install`（52 包/4s）→ `npm run typecheck` 0 → `npm test` 296/296（4.4s）→ `npm run dev -- --mock --print "你好"` 0 → `npm run build` 0 → `node dist/index.js --mock --print "你好"` 0；顺带发现无 `.env` 时 mock 的模型标识是内置 `mock`（已修正 README 示例）。**S4-3 已完成**：`package.json` 增 `bin`/`prepack`/`files` 白名单，入口加 shebang 且直跑判断改用 realpath（修 `npm link`/`npx` 经 junction/symlink 启动时静默退出）；A 级：`npm link` 后任意目录（含空格+中文路径）`mewagent --version`/`--help`/`--mock --print` 均 0、`npx . --mock --print hello` 0、`npm unlink -g mewagent` 无残留、`npm pack --dry-run` 77 项/230KB 仅含 dist+README+docs；`tests/packaging.test.ts` 5 例，全量 **303/303**；B 级 4 条已由用户 2026-11-24 实测通过。**HF-1 已完成（2026-11-24）**：首启配置向导——交互式缺配置时弹 3 步向导（base-url / 模型 / API key），确认页 Enter 先用 `probeConnection` 测 `/chat/completions` 再保存（10s 超时、错误带下一步、不回显 key），`s` 跳过测试保存，Esc 取消；结果写用户级 `~/.mewcode/config.json`（`MEWCODE_HOME` 可改目录，0600，与已有配置合并）；`mewagent --setup` 重跑，非 TTY 不弹（`--setup` 非 TTY 报错 exit 2）；`resolveConfig` 新增第 4 参，优先级 CLI > env > 用户 config.json > 默认；新增 `src/setup/probe.ts`、`src/ui/setup-state.ts`、`src/ui/SetupWizard.tsx`、`src/ui/start-setup.tsx`，新增 25 例测试，全量 **330/330**（1 skip）、build 0；E2E 证明用户级 `config.json` 生效；B 级 4 条已由用户 2026-11-24 实测通过。**S4-4 已完成（2026-11-24）**：10 条成功标准逐条取证（`docs/spec.md` §3 全部 ✅）；3 分钟 demo 写成 `docs/demo.md`（README §7 与文档索引链接，30s 流式+中断 / 60s 多工具读架构 / 60s 改文件看红绿 diff 跑 typecheck / 30s 危险命令与审批、退出重进恢复）；全量 **330/330**（1 skip）、build 0、`SMOKE OK`+`APPROVAL SMOKE OK`+`ALL TOOLS OK`、真实 API 首字 1314ms / 3 次工具调用（4 轮 LLM）/ 审批拒绝原因回填、`INTEGRATION OK`；测试 hermeticity 修复（`tests/config.test.ts`、`tests/setup-wizard.test.ts` 注入 `MEWCODE_HOME` 与 `readStdin`，避免 ambient 用户 `config.json` 污染导致本机挂起）；tag `v0.1.0` 已打并 push。**S0~S4 全部完成，v0.1.0 已发布**——下一阶段（v0.2 候选：LLM 摘要压缩、多会话、MCP/SubAgent、GUI）待用户规划。；HF-2（2026-11-25）：一键安装脚本 `scripts/install.ps1`/`install.sh` + `prepare` 构建，A 级端到端通过、全量 330/330（B 级 4 条待用户）。**HF-3 已完成（2026-11-26）**：一键安装修复——`install.ps1` 兼容 `irm … | iex`（去 `param()`/`exit`、函数作用域、安装目录内验证），全局安装失败自动回退用户目录（`%APPDATA%\npm` / `~/.npm-global`）并提示 PATH，`install.sh` 同步；A 级 iex 模拟、`-File` 参数绑定、权限回退模拟、`bash -n` + Git Bash 端到端、typecheck 0、全量 330/330（B 级 4 条待用户）。
@@ -1378,6 +1382,36 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 1. 提交并推送本次复盘文档（`main`）。
 2. 其余按 `STATUS.md`：v0.3.0 补发决策、B 级回填、v0.5 规划。
 
+### 2026-12-27 · 会话 107（v0.4.1 修复计划与 S0 基线）
+
+- 用户确认 [v0.4.1 稳定性修复方案](docs/v0.4.1/plan.md)，要求先整理文档，再开新会话修复代码。新建六份主文档及基线、B 级手工验收表，更新当前看板入口。历史看板保持不变。
+- `ab31cc2` 上 `npm.cmd run typecheck` 与 `npm.cmd test` 均退出 0，797 项中 796 通过、0 失败、1 项 Windows 跳过。见 [S0 证据](docs/v0.4.1/acceptance/baseline.md)。本次仅整理文档，未修改代码、测试、依赖、工作流或版本号。
+- 下个会话从 [FIX-01](docs/v0.4.1/testing.md#fix-01) 开始。先写跨 `/clear` 的回归测试，再修复主代理与子代理的授权生命周期。按看板一次一项，B 级实测另记，正式发布不属于当前任务。
+
+### 2026-12-27 · 会话 108（v0.4.1 稳定性修复）
+
+从 a1f09b0 依次建立本地 fix 分支，旧版 PR 授权仅限 v2/*。各项定向、类型、全量、构建与待验项见 [看板](docs/v0.4.1/tasks.md)。
+- FIX-01 · 会话权限隔离。主子双向复用 a，清空后 n 拒写且文件仍为 2。Plan 保持开启，迟到审批、越界、危险命令和 headless 写入均被拒。801 项，800 通过，0 失败，1 跳过。
+- FIX-04 · 统一跨行编辑的换行匹配与预览。删除后字节为 61 0d 0a 63，LF、中文表情、首尾跨行、全替换及预览一致，失败不写入。808 项，807 通过，0 失败，1 跳过。
+- FIX-02 · 手动压缩保留完整会话与摘要覆盖数。同 ID 恢复 8/8，长回复及工具尾标完整。切模型及恢复后只增量汇总，覆盖轮数 1→2。短历史、失败、超时、取消、卸载及排队单发均验证。814 项，813 通过，0 失败，1 跳过。
+- FIX-03 · 模型异常时保留已完成工具和用量。重读后保留 user、assistant 与同 ID 工具结果，原错误可见。继续对话未重放，累计 17→28，首步错误和中断不虚增。817 项，816 通过，0 失败，1 跳过。[S1 回归](docs/v0.4.1/acceptance/s1.md)。
+- FIX-05 · 识别流内错误并拒绝残缺响应。已有文字或工具增量后不重试，退出 1 且错误脱敏，首帧 503 可重试。独立用量末帧和 finish_reason 仍有效。822 项，821 通过，0 失败，1 跳过。
+- FIX-12 · 统一 EOF 与空行的结束标记处理。零至两个换行、分块、LF 与 CRLF 均不输出结束标记。普通尾帧仅处理一次，损坏 JSON 仍报错。828 项，827 通过，0 失败，1 跳过。
+- FIX-07 · 派发子代理时读取当前模型。切换、非法切换与切回的三组请求分别为 BBB、BBB、AAA。829 项，828 通过，0 失败，1 跳过。
+- FIX-08 · 补齐两种摘要与子代理异常用量。摘要实测 20，主子合计后 40（含子代理 7），恢复续算 43，清空归零。缺失估算、失败保留和复用不重计均通过。833 项，832 通过，0 失败，1 跳过。[S2 回归](docs/v0.4.1/acceptance/s2.md)。
+- FIX-09 · 按未读行列续读并限制整页字节。逐页复原 30700 字符首行、无末尾换行、中文表情和超长单行，标题及提示计入 30720 字节，越界有提示。838 项，837 通过，0 失败，1 跳过。
+- FIX-10 · 按 UTF-8 字节限制子代理结果。30720 字节原样，超限正文及错误保留完整码点、截断标记和超过 40k 的提示。843 项，842 通过，0 失败，1 跳过。
+- FIX-11 · 按游标完整加载工具列表。声明和 /mcp 同时可见 echo 与 big，游标重复、后页异常和超时仅停用该服务。原有 300ms 启动断言曾超时，未改阈值重跑通过。847 项，846 通过，0 失败，1 跳过。
+- FIX-13 · 优先加载项目配置并跳过空值。CLI、系统、项目、用户环境、用户 JSON 和默认逐层移除后值正确，空值回落、非法值、缺模型和路径去重通过。854 项，853 通过，0 失败，1 跳过。[S3 回归](docs/v0.4.1/acceptance/s3.md)。
+- FIX-06 · 使诊断与实际发布互斥。冲突在 guard 退出 1，校验和诊断不允许发布。npm 与 GitHub Release 共用 release 输出，脚本仅离线判定。863 项，862 通过，0 失败，1 跳过。
+- FIX-15 · 仅正式标签校验包版本。模拟 v0.4-s1 跳过版本比对，v0.4.1 配 0.4.0 拒绝，配 0.4.1 通过，允许的模拟发布步骤数依次 0、0、2。866 项，865 通过，0 失败，1 跳过。
+- FIX-14 · 仅在内存中查询会话列表。七类快照的目录、字节、mtime 均一致，损坏文件有标识，正常启动仍迁移，带摘要会话仍可恢复。873 项，872 通过，0 失败，1 跳过。[S4 回归](docs/v0.4.1/acceptance/s4.md)。
+- S5 复核 FIX-05。修复非用户触发的 AbortError、错误结束原因和非独立用量帧后的断流误报，已有增量不再重试。
+- S5 复核 FIX-08。空摘要立即恢复时用量从 0 修正为 20，原始消息与上次有效摘要保持不变。
+- S5 复核 FIX-11。跨页重名仅停用异常服务，前页结构化输出与任务执行限制在汇总后仍由 SDK 校验。
+- S5 复核 FIX-01。Windows Node 22.24.0 目录联接路径校验改用原生解析。与 Node 26.7.0 均通过 69 项定向、类型检查、全量和构建。原有 Hook 用例一次耗时超限见看板。
+- S5 联调与候选验收。分支 `test/v041-candidate` 的 `b6fb39f` 通过 Windows Node 22.24.0 和 26.7.0 类型检查、全量测试与构建，每版 882 项中 881 通过，0 失败，跳过 POSIX 0600。打包预览 131 文件。模型切换、摘要、派发、异常、恢复见 [候选记录](docs/v0.4.1/acceptance/candidate.md)。保留本地 main 的 a1f09b0，远端 CI 与 B01–B09 待验，未打标签或发布。
+
 ## 8. 文档索引
 
 | 文件 | 用途 | 什么时候读 |
@@ -1385,8 +1419,8 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 | `HANDOFF.md` | 会话交接、已定决策、Git 流程（本文件） | 每次新会话第一件事 |
 | `MewCode-TS实施方案.md` | 施工图纸：契约、S0–S4、提示词、验收 | 开工前 + 每个 task |
 | `STATUS.md` | **当前状态单一入口**：版本/阶段/下一步/阻塞（≤100 行） | 每次开工第一眼、会话交接 |
-| `docs/tasks.md` | 任务看板（ID / 状态 / 验收） | 每次认领任务 |
-| `docs/testing.md` | 每个 task 的测试手册（AI 自动化 + 用户手工验收） | task 完成前必读 |
+| [docs/v0.4.1/README.md](docs/v0.4.1/README.md) | 补丁版方案、任务、测试、执行与验收 | 每次认领任务 |
+| `docs/tasks.md`、`docs/testing.md` | v0.1 历史看板与验收 | 回归旧版能力 |
 | `docs/spec.md` | v0.1 规格：目标/非目标/十条标准/架构/契约/CLI/工具/权限/TUI/阶段状态 | 动手实现前、改行为前 |
 | `docs/checklist.md` | 验收清单：通用 DoD、阶段清单、十条标准证据表、回归与发布清单 | 每个 task 收尾、阶段验收、发布 |
 | `docs/rollback.md` | v0.1.0 冻结锚点、回滚脚本用法、v0.2 多模型分支/worktree 工作流 | v0.2 开发前后、需要回滚时 |

@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { captureTui, reply, turnOptions } from "./tui-fixture.js";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import {
@@ -248,4 +252,50 @@ test("V3-3-1 远程连接被拒绝时错误带底层原因", async () => {
   const dead = manager.servers[0];
   assert.equal(dead?.status, "failed");
   assert.match(dead?.error ?? "", /ECONNREFUSED|fetch failed/);
+});
+test("tools/list 以返回的游标取第二页，模型声明和 /mcp 共享完整列表", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "mewagent-pages-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, ".mewcode"));
+  writeFileSync(path.join(root, ".mewcode", "mcp.json"), JSON.stringify(config({
+    paged: fixtureServer("pages"), bad: fixtureServer("pages-error"), normal: fixtureServer(),
+  })));
+  let request = "";
+  const tui = await captureTui(t, async (_url, init) => { request = init.body; return reply(); }, root);
+  const report = await tui.slash?.("/mcp", []);
+  assert.match(report?.text ?? "", /paged .*2 个工具.*echo.*big/);
+  assert.match(report?.text ?? "", /invalid second page/);
+  await tui.runTurn([{ role: "user", content: "列出" }], turnOptions());
+  for (const name of ["mcp__paged__echo", "mcp__paged__big", "mcp__normal__echo", "read_file"]) {
+    assert.ok(request.includes('"name":"' + name + '"'), name);
+  }
+  assert.ok(!request.includes("mcp__bad__"));
+});
+
+for (const [mode, reason] of [["pages-loop", /游标/], ["pages-error", /second page/], ["pages-timeout", /超时/]] as const) {
+  test("分页失败不注册部分工具且其他服务仍可用：" + mode, async () => {
+    const manager = await connect({ bad: fixtureServer(mode), good: fixtureServer() }, { callTimeoutMs: 500 });
+    const [bad, good] = manager.servers;
+    assert.equal(bad?.status, "failed");
+    assert.match(bad.error ?? "", reason);
+    assert.deepEqual(bad.tools, []);
+    assert.equal(good?.tools.length, 4);
+    assert.equal((await manager.callTool("good", "echo", { text: "ok" })).isError, false);
+  });
+}
+
+test("分页重名只停用异常服务，不泄漏部分工具", async () => {
+  const manager = await connect({ dup: fixtureServer("pages-duplicate"), normal: fixtureServer() });
+  const [bad, good] = manager.servers;
+  assert.equal(bad?.status, "failed");
+  assert.match(bad.error ?? "", /工具名重复/);
+  assert.deepEqual(bad.tools, []);
+  assert.equal(good?.status, "connected");
+});
+
+test("取完后页仍按 SDK 校验前页工具的结构化输出和执行方式", async () => {
+  const manager = await connect({ schema: fixtureServer("pages-schema") });
+  assert.deepEqual(manager.servers[0]?.tools.map((item) => item.name), ["echo", "slow", "big"]);
+  await assert.rejects(manager.callTool("schema", "echo", { text: "no schema" }), /structured content/);
+  await assert.rejects(manager.callTool("schema", "slow", { ms: 0 }), /task-based execution/);
 });
