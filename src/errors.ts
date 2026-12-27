@@ -70,6 +70,9 @@ export function describeFailure(error: unknown): FailureDescription {
   if (isLlmHttpErrorLike(error)) {
     return { what: error.message, next: describeHttpStatus(error.status) };
   }
+  if (error instanceof Error && error.name === "LlmStreamError") {
+    return { what: error.message, next: "请核对已完成的工具操作，再决定是否继续请求。" };
+  }
   if (isNetworkFailure(error)) {
     return {
       what: `网络请求失败：${error.message}`,

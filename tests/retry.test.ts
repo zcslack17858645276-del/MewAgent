@@ -296,7 +296,7 @@ test("已吐出首个 delta 后断流：不重试、不重复文本", async () =
       }),
     (error: unknown) => {
       assert.ok(error instanceof TypeError);
-      assert.match(error.message, /terminated/);
+      assert.match(error.message, /未完成.*terminated/);
       return true;
     },
   );
@@ -463,4 +463,33 @@ test("withRetry：可注入 isRetryable/annotate，失败次数与错误包装�
 
   assert.equal(attempts, 3);
   assert.deepEqual(seen, [1, 2, 3]);
+});
+
+const streamFailure = 'data: {"error":{"message":"backend sk-test-secret","code":503}}\n\n';
+for (const [label, first] of [["文字", deltaChunk("partial")], ["工具", toolCallChunk()]] as const) {
+  test(label + "后 HTTP 200 内部错误不重试，不返回残缺回答", async () => {
+    const harness = createHarness([{ chunks: [first, streamFailure, DONE] }]);
+    await assert.rejects(chatOnce(harness), (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /未完成.*backend/);
+      assert.doesNotMatch(err.message, /sk-test-secret/);
+      return true;
+    });
+    assert.equal(harness.calls.length, 1);
+  });
+}
+test("首帧可重试的流内错误与不可重试错误分开处理", async () => {
+  const temporary = createHarness([{ chunks: [streamFailure] }, { chunks: [deltaChunk("ok"), DONE] }]);
+  assert.equal((await chatOnce(temporary)).content, "ok");
+  assert.equal(temporary.calls.length, 2);
+  const permanent = createHarness([{ chunks: [streamFailure.replace("503", "400")] }]);
+  await assert.rejects(chatOnce(permanent), /未完成/);
+  assert.equal(permanent.calls.length, 1);
+});
+test("无结束标记的半段响应报错，明确 finish_reason 可独立结束", async () => {
+  const partial = createHarness([{ chunks: [deltaChunk("partial")] }]);
+  await assert.rejects(chatOnce(partial), /未完成/);
+  assert.equal(partial.calls.length, 1);
+  const valid = createHarness([{ chunks: [deltaChunk("ok"), 'data: {"choices":[{"finish_reason":"stop"}]}'] }]);
+  assert.equal((await chatOnce(valid)).content, "ok");
 });

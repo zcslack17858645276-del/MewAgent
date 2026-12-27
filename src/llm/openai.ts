@@ -217,11 +217,19 @@ function readDeltaChunk(payload: string): DeltaChunk {
   try {
     parsed = JSON.parse(payload);
   } catch {
-    throw new Error(`流式响应不是合法 JSON：${truncate(payload)}`);
+    throw new Error("流式响应不是合法 JSON。");
   }
 
   const chunk: DeltaChunk = { content: "", toolCallDeltas: [], finishReason: null };
   if (!isRecord(parsed)) return chunk;
+  if (parsed.error != null) {
+    const error = isRecord(parsed.error) ? parsed.error : {};
+    const message = typeof parsed.error === "string" ? parsed.error : error.message;
+    const status = error.status ?? error.code ?? parsed.status;
+    throw Object.assign(new Error(typeof message === "string" ? message : "服务返回错误帧"), {
+      status: typeof status === "number" ? status : undefined,
+    });
+  }
 
   // usage 先解析：它通常出现在 `choices: []` 的独立末块里，不能因为 choices 为空就提前返回。
   const usage = toUsage(parsed.usage);
@@ -288,7 +296,7 @@ function annotateRetryFailure(error: unknown, retries: number): unknown {
   }
 
   if (error instanceof TypeError) {
-    return new TypeError(`${error.message}${note}`);
+    return Object.assign(new TypeError(`${error.message}${note}`), { name: error.name });
   }
 
   if (error instanceof Error) {
@@ -360,21 +368,37 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
         let usage: Usage | undefined;
         const toolCallDeltas: ToolCallDelta[] = [];
 
-        for await (const payload of parseSseStream(response.body, { signal })) {
+        let done = false;
+        let usageTail = false;
+        try {
+          const stream = parseSseStream(response.body, { signal, onDone: () => { done = true; } });
+          for await (const payload of stream) {
+            throwIfAborted(signal);
+            const chunk = readDeltaChunk(payload);
+            usageTail = chunk.usage !== undefined && chunk.content === "" && chunk.toolCallDeltas.length === 0;
+            if (chunk.usage !== undefined) usage = chunk.usage;
+            if (chunk.content !== "") {
+              outputStarted = true;
+              content += chunk.content;
+              onText?.(chunk.content);
+            }
+            if (chunk.toolCallDeltas.length > 0) {
+              outputStarted = true;
+              toolCallDeltas.push(...chunk.toolCallDeltas);
+            }
+            if (chunk.finishReason !== null) finishReason = chunk.finishReason;
+          }
+          // 部分兼容服务以独立用量帧结束，既无 finish_reason 也无 [DONE]。
+          if (!done && !usageTail && finishReason === null) throw new Error("响应流提前结束。");
+        } catch (error) {
           throwIfAborted(signal);
-
-          const chunk = readDeltaChunk(payload);
-          if (chunk.usage !== undefined) usage = chunk.usage;
-          if (chunk.content !== "") {
-            outputStarted = true;
-            content += chunk.content;
-            onText?.(chunk.content);
-          }
-          if (chunk.toolCallDeltas.length > 0) {
-            outputStarted = true;
-            toolCallDeltas.push(...chunk.toolCallDeltas);
-          }
-          if (chunk.finishReason !== null) finishReason = chunk.finishReason;
+          if (error instanceof Error && error.name === "AbortError") throw error;
+          const detail = error instanceof Error ? error.message : String(error);
+          const safe = config.apiKey ? detail.replaceAll(config.apiKey, "[REDACTED]") : detail;
+          const message = `回答未完成，流式响应出错：${truncate(safe)}`;
+          const failure = error instanceof TypeError ? new TypeError(message) : new Error(message);
+          failure.name = "LlmStreamError";
+          throw Object.assign(failure, { status: isRecord(error) ? error.status : undefined });
         }
 
         const toolCalls = aggregateToolCallDeltas(toolCallDeltas);

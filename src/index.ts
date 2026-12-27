@@ -1108,7 +1108,7 @@ export async function main(
       writeError(`${error.message}\n下一步：${describeHttpStatus(error.status)}\n`);
       return 1;
     }
-    if (isNetworkFailure(error)) {
+    if (isNetworkFailure(error) || (error instanceof Error && error.name === "LlmStreamError")) {
       const failure = describeFailure(error);
       writeError(`${failure.what}\n下一步：${failure.next}\n`);
       return 1;

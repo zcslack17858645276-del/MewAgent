@@ -13,6 +13,7 @@ const DONE_MARKER = "[DONE]";
 export interface ParseSseOptions {
   /** 调用方中断时传入；中断后生成器以 name === "AbortError" 的错误结束。 */
   signal?: AbortSignal;
+  onDone?: () => void;
 }
 
 function createAbortError(): Error {
@@ -61,7 +62,10 @@ export async function* parseSseStream(
     if (line === "") {
       const payload = takePayload();
       if (payload === null) return { payload: null, done: false };
-      if (payload === DONE_MARKER) return { payload: null, done: true };
+      if (payload === DONE_MARKER) {
+        options.onDone?.();
+        return { payload: null, done: true };
+      }
       return { payload, done: false };
     }
 

@@ -1051,3 +1051,24 @@ test("main：--print headless 拒绝写工具，拒绝原因回填给模型（�
     removeTempDir(cwd);
   }
 });
+
+test("--print 流内报错保留已有文字一次，stderr 脱敏并以非零退出", async () => {
+  const { fetchImpl, calls } = createFetchStub({ body: sseStream([
+    'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',
+    'data: {"error":{"message":"invalid fixture-secret"}}\n\n',
+    "data: [DONE]\n\n",
+  ]) });
+  const cwd = makeTempDir();
+  try {
+    const result = await runCli(["--print", "hi"], {
+      cwd, env: { MEWCODE_API_KEY: "fixture-secret", MEWCODE_MODEL: "fixture" }, fetchImpl,
+    });
+    assert.equal(result.code, 1);
+    assert.equal(result.out.trim(), "partial");
+    assert.match(result.err, /未完成/);
+    assert.doesNotMatch(result.err, /fixture-secret|内部错误/);
+    assert.equal(calls.length, 1);
+  } finally {
+    removeTempDir(cwd);
+  }
+});
