@@ -92,10 +92,9 @@ export interface CompressorOptions {
   readonly previousSummary?: string;
   /** 恢复时摘要已覆盖的旧轮数（V2-1-4）；仅当 previousSummary 非空时生效。 */
   readonly initialCoveredTurns?: number;
-  /**
-   * V3-2-6：手动 `/compact` 后历史已被截短，摘要只存在于这里。
-   * 打开后即使当前未超预算也注入摘要 system 消息，否则早期上下文会彻底丢失。
-   */
+  /** 手动摘要只强制汇总旧轮，不用缩小预算触发截断。 */
+  readonly manual?: boolean;
+  /** 在预算内也用已确认的摘要替代其覆盖的原文。 */
   readonly injectSummaryWhenUnderBudget?: boolean;
   /** 每次摘要滚动后回传最新状态，供调用方落盘（V2-1-4）。 */
   readonly onSummaryChange?: (state: {
@@ -270,7 +269,7 @@ function dropResult(
 
 /** 构造注入请求的摘要 system 消息（不写回历史）。 */
 function summaryMessage(summary: string, summarizedTurns: number): Message {
-  // 手动 `/compact` 后 summarizedTurns 归零（旧轮已不在历史里），此时说清"更早"而不是"0 轮"。
+  // 兼容旧版仅保留摘要、覆盖数为零的会话。
   const label = summarizedTurns > 0 ? `已汇总 ${summarizedTurns} 轮旧对话` : "已汇总更早的对话";
   return {
     role: "system",
@@ -318,39 +317,32 @@ export function createCompressor(
     const budget = computeBudgetTokens(contextTokens, budgetRatio);
     const beforeTokens = estimateMessagesTokens(messages);
 
-    // 未超预算：不摘要也不丢轮，行为与 v0.1 一致。
-    // V3-2-6：手动压缩过的会话历史已被截短，摘要只剩内存里的 previousSummary，
-    // 因此这里必须把它补回请求副本，否则早期上下文会从下一轮开始丢失。
-    if (beforeTokens <= budget) {
-      if (options.injectSummaryWhenUnderBudget !== true || previousSummary.length === 0) {
-        return dropResult(messages, contextTokens, budgetRatio);
-      }
-      const { system, turns } = groupIntoTurns(messages);
-      const injected: Message[] = system.map(cloneMessage);
-      injected.push(summaryMessage(previousSummary, coveredTurns));
-      for (const turn of turns) {
-        for (const message of turn) {
-          injected.push(cloneMessage(message));
-        }
-      }
-      return {
-        messages: injected,
-        droppedTurns: 0,
-        keptTurns: turns.length,
-        beforeTokens,
-        afterTokens: estimateMessagesTokens(injected),
-        truncated: false,
-        strategy: "summary",
-        summarizedTurns: 0,
-        summary: previousSummary,
-        summaryChars: Array.from(previousSummary).length,
-      };
-    }
-
     const { system, turns } = groupIntoTurns(messages);
-    const recentCount = Math.min(keepRecentTurns, turns.length);
-    const oldEnd = turns.length - recentCount;
+    const oldEnd = Math.max(0, turns.length - keepRecentTurns);
     const start = Math.min(coveredTurns, oldEnd);
+    // 按实际待发送的内容核算预算，避免会话全量历史反复触发摘要。
+    if (!options.manual) {
+      const inject = options.injectSummaryWhenUnderBudget && previousSummary !== "";
+      const active = inject
+        ? [...system, summaryMessage(previousSummary, start), ...turns.slice(start).flat()]
+        : messages;
+      const activeTokens = estimateMessagesTokens(active);
+      if (activeTokens <= budget) {
+        if (!inject) return dropResult(messages, contextTokens, budgetRatio);
+        return {
+          messages: active.map(cloneMessage),
+          droppedTurns: 0,
+          keptTurns: turns.length - start,
+          beforeTokens: activeTokens,
+          afterTokens: activeTokens,
+          truncated: false,
+          strategy: "summary",
+          summarizedTurns: 0,
+          summary: previousSummary,
+          summaryChars: Array.from(previousSummary).length,
+        };
+      }
+    }
     const newOldTurns = turns.slice(start, oldEnd);
 
     // 没有可摘要的旧轮，也没有上一版摘要：只能退回 v0.1 的整轮丢弃。
@@ -383,6 +375,7 @@ export function createCompressor(
       return dropResult(messages, contextTokens, budgetRatio);
     }
 
+    signal?.throwIfAborted();
     previousSummary = summarized.summary;
     coveredTurns = start + newOldTurns.length;
     options.onSummaryChange?.({ summary: previousSummary, summarizedTurns: coveredTurns });
@@ -398,7 +391,7 @@ export function createCompressor(
 
     // 摘要 + 最近轮仍超预算（例如最近轮本身极长）：沿用 v0.1 的截断兜底。
     let truncated = false;
-    if (estimateMessagesTokens(resultMessages) > budget && recentTurns.length > 0) {
+    if (!options.manual && estimateMessagesTokens(resultMessages) > budget && recentTurns.length > 0) {
       const latestTurn = recentTurns[recentTurns.length - 1]!;
       const truncatedTurn = truncateTurn(latestTurn, {});
       if (truncatedTurn.changed) {

@@ -748,17 +748,17 @@ export async function main(
     const buildCompressor = (
       state: { summary: string; summarizedTurns: number },
       llm: LlmClient,
+      manual = false,
     ): CompressFn =>
       createCompressor(llm, {
         ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
         summarizeTimeoutMs: summaryTimeout.timeoutMs,
-        // V3-2-6：手动 /compact 会截短历史，摘要只剩内存里的 previousSummary；
-        // 必须让压缩器在未超预算时也把摘要补回请求副本，否则早期上下文下一轮就丢了。
+        manual,
         injectSummaryWhenUnderBudget: true,
         ...(state.summary !== "" ? { previousSummary: state.summary } : {}),
         ...(state.summarizedTurns > 0 ? { initialCoveredTurns: state.summarizedTurns } : {}),
         onSummaryChange: (next) => {
-          summaryState = next;
+          if (!manual) summaryState = next;
         },
       });
     let client: LlmClient;
@@ -974,20 +974,19 @@ export async function main(
       ...(priceInput !== undefined ? { priceInputPerMillion: priceInput } : {}),
       ...(priceOutput !== undefined ? { priceOutputPerMillion: priceOutput } : {}),
     });
-    /**
-     * V3-2-6：手动压缩。用极小预算强制走摘要分支；成功后记住新摘要并重建压缩器。
-     * 返回 undefined 表示「没有可压缩的早期对话」（App 会提示而不是报错）。
-     */
+    // 手动摘要先在独立压缩器中计算，成功且会话仍有效时才提交。
     const compactMessages = async (
       messages: readonly Message[],
       signal?: AbortSignal,
     ): Promise<CompactRunResult | undefined> => {
-      // V4-1-3：把 Esc 的中断信号交给压缩器，避免等待 15s 摘要期间无法取消。
-      const result = await compress([...messages], 1, signal);
-      if (result.strategy !== "summary" || result.summary === undefined) {
+      const active = compress;
+      const manual = buildCompressor(summaryState, client, true);
+      const result = await manual(messages, readContextTokens(env), signal);
+      signal?.throwIfAborted();
+      if (active !== compress || result.summary === undefined || result.summarizedTurns === 0) {
         return undefined;
       }
-      summaryState = { summary: result.summary, summarizedTurns: 0 };
+      summaryState = { summary: result.summary, summarizedTurns: result.droppedTurns };
       compress = buildCompressor(summaryState, client);
       return {
         droppedTurns: result.droppedTurns,
@@ -995,8 +994,7 @@ export async function main(
         summarizedTurns: result.summarizedTurns,
         beforeTokens: result.beforeTokens,
         afterTokens: result.afterTokens,
-        // 摘要 system 消息由压缩器每轮重新注入，不写进会话历史。
-        messages: result.messages.filter((message) => message.role !== "system"),
+        messages,
       };
     };
     const buildMcpSnapshot = (): McpSnapshot => ({

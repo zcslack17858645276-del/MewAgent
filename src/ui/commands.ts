@@ -207,9 +207,9 @@ export interface CustomCommandInfo {
 }
 
 /**
- * `/compact` 的结果：App 用 `messages` 替换当前历史，其余字段用于展示。
+ * `/compact` 的结果：App 持久化完整历史与更新后的摘要，其余字段用于展示。
  *
- * 只保留「可展示的数字」与「新历史」，不把 CompressResult 整体透传，
+ * 只保留「可展示的数字」与「完整历史」，不把 CompressResult 整体透传，
  * 避免 UI 依赖 context 层的内部字段（将来换压缩策略也不影响这里）。
  */
 export interface CompactRunResult {
@@ -225,7 +225,7 @@ export interface CompactRunResult {
  * 执行结果：由 App 决定怎么消费。
  * - `message`：直接写进历史区（help / 当前模型 / 切换结果 / 用法提示 / 未知命令）。
  * - `clear`：清空上下文并把 header 切到新会话（session 用于更新 header 与提示）。
- * - `compact`：用 `messages` 替换当前历史（V3-2-6，手动压缩）。
+ * - `compact`：保存全量历史和摘要（V3-2-6，手动压缩）。
  * - `prompt`：自定义命令展开结果（V4-1-2），按普通用户消息入队，**不再按命令解析**。
  */
 export type SlashOutcome =
@@ -330,7 +330,7 @@ export function formatCostReport(snapshot: CostSnapshot): string {
 export function formatCompactText(result: CompactRunResult): string {
   const saved = Math.max(0, result.beforeTokens - result.afterTokens);
   return [
-    `已手动压缩上下文：汇总 ${result.summarizedTurns} 轮（丢弃 ${result.droppedTurns} 轮），保留最近 ${result.keptTurns} 轮原文。`,
+    `已手动压缩上下文：新增汇总 ${result.summarizedTurns} 轮（累计覆盖 ${result.droppedTurns} 轮），保留最近 ${result.keptTurns} 轮原文。`,
     `≈${result.beforeTokens} → ≈${result.afterTokens} token（释放 ≈${saved} token）。`,
     "之后每轮都会带上这段摘要；会话文件里仍保留完整历史。",
   ].join("\n");
@@ -610,7 +610,7 @@ export function executeSlash(
       return compact([...messages], signal).then((result): SlashOutcome => {
         if (result === undefined) {
           return MESSAGE(
-            "没有可压缩的早期对话：至少需要超过 2 轮且能成功摘要；再聊几轮后重试 /compact。",
+            "没有可压缩的早期对话，或未能生成有效摘要。历史未改变，请稍后重试 /compact。",
           );
         }
         return { kind: "compact", text: formatCompactText(result), messages: result.messages };
