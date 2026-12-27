@@ -74,6 +74,7 @@ import { DEFAULT_THEME, type Theme } from "./theme.js";
 export interface AgentTurnOptions {
   readonly signal: AbortSignal;
   readonly emit: (event: AgentEvent) => void;
+  readonly onFailure?: (completed: readonly Message[]) => void;
 }
 
 export type RunAgentTurn = (
@@ -433,6 +434,9 @@ export function App({
       try {
         const result = await runTurn(nextMessages, {
           signal: controller.signal,
+          onFailure: (completed) => {
+            commitMessages(completed.filter((message) => message.role !== "system"));
+          },
           emit: (event) => {
             switch (event.type) {
               case "assistant_text": {

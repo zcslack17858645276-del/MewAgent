@@ -893,7 +893,7 @@ export async function main(
     const planAwareGate = createPlanModeGate(permissions.gate, tools, () => planMode.current());
     // 子代理工具在构造期就拿不到 gate（gate 依赖含该工具的 registry），用一次性赋值补上。
     permissionGate = planAwareGate;
-    const runTurn: RunAgentTurn = async (messages, { signal, emit }) => {
+    const runTurn: RunAgentTurn = async (messages, { signal, emit, onFailure }) => {
       // 子代理的 signal 从当前轮取：Esc/Ctrl+C 取消主循环时子代理也停。
       currentTurnSignal = signal;
       try {
@@ -906,6 +906,10 @@ export async function main(
         signal,
         emit,
         gate: planAwareGate,
+        onFailure: (completed, usage) => {
+          costTotals = addUsage(costTotals, usage);
+          onFailure?.(completed);
+        },
         contextTokens: readContextTokens(env),
         compress,
         onCompress: createCompressionReporter(readDebugEnabled(env), writeError),

@@ -645,3 +645,40 @@ test("loop：最新一轮工具输出超预算时只截断发给模型的副本�
   assert.equal(localTool.content.length, 3000);
 });
 
+
+test("后续模型错误保留多工具配对和完成用量，原错误照常抛出", async () => {
+  const seen = { count: 0 };
+  const error = new Error("HTTP 400");
+  const llm = createScriptedLlm([
+    { toolCalls: [toolCall("a", "echo", { text: "one" }), toolCall("b", "echo", { text: "two" })] },
+    { error },
+  ]);
+  const recovered: Message[][] = [];
+  const counts: number[] = [];
+  await assert.rejects(runAgent(baseOptions(llm, new ToolRegistry([createEchoTool(seen)]), {
+    onFailure: (messages, usage) => {
+      recovered.push([...messages]);
+      counts.push(usage.estimatedTurns);
+    },
+  })), (cause: unknown) => cause === error);
+  assert.equal(seen.count, 2);
+  assert.deepEqual(counts, [1]);
+  assert.deepEqual(recovered[0]?.slice(-2), [
+    { role: "tool", toolCallId: "a", content: "echo:one" },
+    { role: "tool", toolCallId: "b", content: "echo:two" },
+  ]);
+});
+
+test("首步异常或中断不产生虚构的成功步骤", async () => {
+  for (const name of ["Error", "AbortError"]) {
+    const error = Object.assign(new Error("failed"), { name });
+    const llm = createScriptedLlm([{ error }]);
+    let callbacks = 0;
+    const pending = runAgent(baseOptions(llm, new ToolRegistry(), {
+      onFailure: () => { callbacks++; },
+    }));
+    if (name === "Error") await assert.rejects(pending, /failed/);
+    else assert.equal((await pending).usage, undefined);
+    assert.equal(callbacks, 0);
+  }
+});

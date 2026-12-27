@@ -1,6 +1,6 @@
 // V2-2-4：会话生命周期贯通（header / `--clear` 换会话 / 每轮写正确文件 / 损坏降级）。
 //
-// 全程用注入的 `startTui` 捕获入口传参，不进入真实 Ink 渲染，也不联网。
+// 注入 startTui 捕获入口，Ink 交互用内存流，不访问真实终端或网络。
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +9,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
+import { PassThrough } from "node:stream";
+import { setImmediate as tick } from "node:timers/promises";
+import { createElement } from "react";
+import { render } from "ink";
+import { App } from "../src/ui/App.js";
 
 /** 指向不存在的路径，避免测试读到开发者本机的 `~/.mewcode/config.json`。 */
 const TEST_HOME_DIR = path.join(tmpdir(), `mewagent-test-home-lifecycle-${process.pid}`);
@@ -315,3 +320,87 @@ for (const childFirst of [false, true]) {
     assert.equal(after, "2");
   });
 }
+
+test("Ink 工具完成后 HTTP 400 保留配对与用量，恢复续答不重放", { timeout: 15000 }, async (t) => {
+  const call = {
+    id: "write_once", index: 0,
+    function: { name: "write_file", arguments: JSON.stringify({ path: "marker.txt", content: "first" }) },
+  };
+  const data = JSON.stringify({
+    choices: [{ delta: { tool_calls: [call] } }],
+    usage: { prompt_tokens: 12, completion_tokens: 5 },
+  });
+  const frames = [
+    new Response("data: " + data + "\n\ndata: [DONE]\n\n"),
+    new Response("fixture-bad-request", { status: 400 }),
+    reply("继续完成", { prompt_tokens: 8, completion_tokens: 3 }),
+  ];
+  const requests: string[] = [];
+  const fetchImpl = async (_url: string, init: { body: string }) => {
+    requests.push(init.body);
+    const next = frames.shift();
+    assert.ok(next);
+    return next;
+  };
+  const tui = await captureTui(t, fetchImpl);
+  const { workspace, model } = tui.config;
+  const file = path.join(workspace, "marker.txt");
+  const { approvals } = tui;
+  assert.ok(approvals);
+  approvals.subscribe(() => {
+    if (approvals.current()) approvals.respond("y");
+  });
+
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
+  const stdout = new PassThrough();
+  let output = "";
+  stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+  let saved!: () => void;
+  const persisted = new Promise<void>((resolve) => { saved = resolve; });
+  const view = render(createElement(App, {
+    ...tui, workspace, model, mock: false,
+    persistMessages: (history) => {
+      const session = tui.persistMessages?.(history);
+      saved();
+      return session;
+    },
+  }), {
+    stdin, stdout, stderr: stdout, patchConsole: false, exitOnCtrlC: false,
+    interactive: true, kittyKeyboard: { mode: "disabled" },
+  });
+  t.after(() => view.cleanup());
+  await view.waitUntilRenderFlush();
+  stdin.write("write");
+  await tick();
+  await view.waitUntilRenderFlush();
+  stdin.write("\r");
+  await persisted;
+  await view.waitUntilRenderFlush();
+  view.unmount();
+  await view.waitUntilExit();
+  assert.match(output, /HTTP 400/);
+  assert.equal(readFileSync(file, "utf8"), "first");
+  const session = listSessions(workspace).sessions[0];
+  assert.ok(session);
+  const loaded = loadSessionById(workspace, session.id);
+  assert.ok(loaded.kind === "loaded");
+  assert.deepEqual(loaded.messages.map((m) => m.role), ["user", "assistant", "tool"]);
+  const [, assistant, result] = loaded.messages;
+  assert.ok(assistant?.role === "assistant" && assistant.toolCalls[0]?.id === call.id);
+  assert.ok(result?.role === "tool" && result.toolCallId === call.id);
+  assert.match(result.content, /marker\.txt/);
+  assert.deepEqual(loaded.usage, { promptTokens: 12, completionTokens: 5, totalTokens: 17, estimatedTurns: 0 });
+
+  writeFileSync(file, "keep");
+  const resumed = await captureTui(t, fetchImpl, workspace, ["--resume", session.id]);
+  assert.deepEqual(resumed.initialMessages, loaded.messages);
+  const continued = await resumed.runTurn([...loaded.messages, { role: "user", content: "continue" }], turnOptions());
+  assert.equal(continued.toolCallCount, 0);
+  assert.equal(readFileSync(file, "utf8"), "keep");
+  assert.equal(requests.length, 3);
+  assert.match(requests[2]!, /"tool_calls":\[\{"id":"write_once".*"tool_call_id":"write_once".*marker\.txt.*continue/);
+  assert.equal(resumed.persistMessages?.(continued.messages)?.id, session.id);
+  const after = loadSessionById(workspace, session.id);
+  assert.ok(after.kind === "loaded");
+  assert.deepEqual(after.usage, { promptTokens: 20, completionTokens: 8, totalTokens: 28, estimatedTurns: 0 });
+});

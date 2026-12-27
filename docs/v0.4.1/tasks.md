@@ -13,7 +13,7 @@
 | [FIX-01](./testing.md#fix-01) | P0 | 会话权限隔离 · `safety/permissions.ts`、`index.ts` | 同会话授权复用，`/clear` 后主、子代理重新审批，Plan 和硬拦截有效 | — | 0.5 天 | done |
 | [FIX-04](./testing.md#fix-04) | P0 | 换行符编辑 · `tools/fs.ts`、`tools/diff.ts` | CRLF 跨行删除无孤立回车，预览与实际一致，匹配失败不写入 | — | 0.5 天 | done |
 | [FIX-02](./testing.md#fix-02) | P0 | 手动压缩 · `context/compress.ts`、`index.ts`、`ui/App.tsx`、`session/store.ts` | 完整历史可恢复，最近两轮原文保留，连续摘要不重复，取消无损 | — | 1.5 天 | done |
-| [FIX-03](./testing.md#fix-03) | P0 | 异常恢复 · `agent/loop.ts`、`ui/App.tsx`、`index.ts` | 后续模型请求失败仍保存已完成调用、结果和用量，恢复不自动重放 | FIX-02 | 1 天 | todo |
+| [FIX-03](./testing.md#fix-03) | P0 | 异常恢复 · `agent/loop.ts`、`ui/App.tsx`、`index.ts` | 后续模型请求失败仍保存已完成调用、结果和用量，恢复不自动重放 | FIX-02 | 1 天 | done |
 
 ## S2 · 协议与模型调用
 
@@ -66,6 +66,12 @@
 - Windows / Node v26.7.0，基于 e76b2bb。在隔离目录执行 `node --import tsx --test tests/commands-compact.test.ts tests/context-compress-summary.test.ts tests/agent-loop-compress.test.ts tests/session-v3.test.ts`，修复前退出 1，恢复后只剩 6/8 条，另有过期结果错误提交。
 - 修复后同命令退出 0，54 项，54 通过，0 失败，0 跳过。同 ID 恢复 8/8，长回复及工具尾标完整。切模型及恢复后只增量汇总，覆盖轮数 1→2。短历史、失败、超时、取消、卸载及排队单发均验证。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。814 项，813 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B02 待用户实测，旧版已丢失原文无法重建。
+
+### FIX-03 · 模型异常时保留已完成工具和用量
+
+- Windows / Node v26.7.0，基于 e943e9d。在隔离目录执行 `node --import tsx --test tests/loop.test.ts tests/session-lifecycle.test.ts tests/cost.test.ts tests/ui.test.ts`，修复前退出 1，多工具失败回调缺失，内存 Ink 写入后 HTTP 400 恢复仅见 user。
+- 修复后同命令退出 0，55 项，55 通过，0 失败，0 跳过。重读后保留 user、assistant 与同 ID 工具结果，原错误可见。继续对话未重放，累计 17→28，首步错误和中断不虚增。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。817 项，816 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B03 待用户实测。
 
 ## 计划外问题
 

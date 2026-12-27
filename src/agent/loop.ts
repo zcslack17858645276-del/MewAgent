@@ -45,6 +45,8 @@ export interface AgentLoopOptions {
   readonly workspace: string;
   /** 事件回调；缺省为丢弃（纯逻辑测试）。 */
   readonly emit?: (event: AgentEvent) => void;
+  /** 后续请求失败时交还已完成的步骤，保留原始异常供上层诊断。 */
+  readonly onFailure?: (messages: readonly Message[], usage: UsageSummary) => void;
   /** 传入则归一化到消息首位（旧 system 会被替换，§S1-3）。 */
   readonly systemPrompt?: string;
   /** 历史消息（可含 system；不含本轮新 user 时由调用方自行追加）。 */
@@ -334,6 +336,7 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
           durationMs: Date.now() - startedAt,
         });
       }
+      if (recordedSteps > 0) options.onFailure?.(messages, { ...usageTotals });
       throw error;
     }
 
