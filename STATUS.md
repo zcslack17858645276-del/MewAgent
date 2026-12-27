@@ -1,7 +1,7 @@
 # STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 最后更新：2026-12-15 · 会话 106（文档：v0.3/v0.4 开发复盘与项目总复盘补齐）
+> 更新于 2026-12-27 · 会话 107（v0.4.1 方案确认与修复前基线）
 
 ## 版本与阶段
 
@@ -10,11 +10,11 @@
 | 已发布 | `mewagent@0.4.0`（npm latest，MIT，含 provenance）；GitHub Release `v0.4.0` 已创建 |
 | 待发布 | `v0.3.0`（远端 tag 在，补跑 Release run `47481788516` 即可） |
 | 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
-| 下一阶段 | v0.5 待规划（候选见 `docs/v0.4/acceptance/v0.4.0-final.md` 末尾） |
+| 当前阶段 | v0.4.1 稳定性修复，S0 基线已记录。按 [看板](docs/v0.4.1/tasks.md) 进入 S1，首项 FIX-01。v0.5 后续规划 |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | `npm test` → 797（796 pass + 1 skip + 0 fail），35 suites |
-| 类型/构建 | `tsc --noEmit` 0 错；`npm run build` 0 |
-| 发布候选 | `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 41 项全绿）、`v0.4.0-final.md`、checklist 42 ✅ / 2 ⏳ |
+| 测试基线 | [S0](docs/v0.4.1/acceptance/baseline.md) · `npm test` → 797（796 pass + 1 skip + 0 fail），35 suites |
+| 类型/构建 | S0 类型检查通过。上次构建通过记录属于 v0.4.0 |
+| 上版验收 | `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 41 项全绿）、`v0.4.0-final.md`、checklist 42 ✅ / 2 ⏳ |
 
 ## tag
 
@@ -25,6 +25,11 @@
 | `v0.4.0` | 已推送远端（annotated，指向发布提交 `acb3693`） |
 
 ## 下一步
+
+1. 在独立修复分支认领 [FIX-01](docs/v0.4.1/testing.md#fix-01)，复现 `/clear` 后沿用授权的问题，再修复并回归。
+2. 按 [v0.4.1 执行手册](docs/v0.4.1/playbook.md) 逐项记录证据。全版 15 项，发布前需解决 FIX-06，核对 P0 手工结果。
+
+## 旧版发布与遗留（不属于本轮修复）
 
 1. ~~推送~~ **已完成**：`main`（`8af0aa2`）与 `v0.4-s1~s4`、`v0.4.0` 均已推送；`git push` 走本机 Git Credential Manager，无需 `gh` 登录。
 2. ~~npm 发布 0.4.0~~ **已完成**（2026-12-08）：Trusted Publisher 修正为 GitHub owner + 勾选直接发布后，Release run `48000725185` 第 3 次尝试成功；`npm view mewagent version` = 0.4.0，provenance 已上 sigstore，GitHub Release 已建。
@@ -50,9 +55,11 @@
 | 文件 | 用途 |
 |---|---|
 | [`HANDOFF.md`](HANDOFF.md) | 已定决策（§4）、Git 流程（§5）、红线、历史会话记录（§7） |
-| [`docs/v0.4/README.md`](docs/v0.4/README.md) | **当前版本**文档地图与阅读顺序 |
+| [`docs/v0.4.1/README.md`](docs/v0.4.1/README.md) | **当前维护版本**的方案、执行顺序和验收入口 |
+| [任务看板](docs/v0.4.1/tasks.md) · [测试手册](docs/v0.4.1/testing.md) · [验收表](docs/v0.4.1/checklist.md) | v0.4.1 任务状态、测试与发布条件 |
+| [`docs/v0.4/README.md`](docs/v0.4/README.md) | v0.4 历史文档地图 |
 | [`docs/v0.4/plan.md`](docs/v0.4/plan.md) | v0.4 规划（P2 五项、D1–D10、架构、风险） |
-| [`docs/v0.4/tasks.md`](docs/v0.4/tasks.md) | 唯一任务看板（16 项，全部 done） |
+| [`docs/v0.4/tasks.md`](docs/v0.4/tasks.md) | v0.4 历史看板（16 项，全部 done） |
 | [`docs/v0.4/testing.md`](docs/v0.4/testing.md) | 每 task 的 A/B 级测试步骤 + 阶段回归 |
 | [`docs/v0.4/checklist.md`](docs/v0.4/checklist.md) | v0.4.0 发布前 44 项清单（42 ✅ / 2 ⏳） |
 | [`docs/v0.4/acceptance/`](docs/v0.4/acceptance/v0.4.0-release.md) | 阶段验收、发布候选、B 级总表与剧本 |
@@ -66,5 +73,5 @@
 ## 更新约定
 
 - 版本/阶段/下一步/阻塞只改本文件；**不要**再往 `HANDOFF.md` §1 追加状态行。
-- 每个 task 完成后：`docs/v0.4/tasks.md` 改状态 + 证据块；本文件的「测试基线」「下一步」同步；重大决策才写 `HANDOFF.md` §4/§7。
+- 每个 task 完成后更新 `docs/v0.4.1/tasks.md` 状态和证据，同步本文「测试基线」「下一步」及 `HANDOFF.md` §7。重大决策补充 §4。
 - 本文件目标 ≤100 行，超过就压缩或移入 `HANDOFF.md` §7。

@@ -1,0 +1,54 @@
+# MewAgent v0.4.1 任务看板
+
+本版唯一任务看板。共 15 项，按表中顺序推进。每次只认领一项，状态 `todo → doing → done`。点击编号查看定向测试。依赖列表示代码或验收依赖，阶段顺序见 [方案](./plan.md)。源文件默认相对 `src/`。
+
+## S0 · 基线
+
+[基线记录](./acceptance/baseline.md) 已列出原行为、复现输入和自动化结果。每项开工先把原行为转为可重复的失败测试，再进入实现。S0 不占用修复编号。
+
+## S1 · 权限与数据完整性
+
+| ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
+|---|---|---|---|---|---|---|
+| [FIX-01](./testing.md#fix-01) | P0 | 会话权限隔离 · `safety/permissions.ts`、`index.ts` | 同会话授权复用，`/clear` 后主、子代理重新审批，Plan 和硬拦截有效 | — | 0.5 天 | todo |
+| [FIX-04](./testing.md#fix-04) | P0 | 换行符编辑 · `tools/fs.ts`、`tools/diff.ts` | CRLF 跨行删除无孤立回车，预览与实际一致，匹配失败不写入 | — | 0.5 天 | todo |
+| [FIX-02](./testing.md#fix-02) | P0 | 手动压缩 · `context/compress.ts`、`index.ts`、`ui/App.tsx`、`session/store.ts` | 完整历史可恢复，最近两轮原文保留，连续摘要不重复，取消无损 | — | 1.5 天 | todo |
+| [FIX-03](./testing.md#fix-03) | P0 | 异常恢复 · `agent/loop.ts`、`ui/App.tsx`、`index.ts` | 后续模型请求失败仍保存已完成调用、结果和用量，恢复不自动重放 | FIX-02 | 1 天 | todo |
+
+## S2 · 协议与模型调用
+
+| ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
+|---|---|---|---|---|---|---|
+| [FIX-05](./testing.md#fix-05) | P0 | 流内错误 · `llm/openai.ts`、`errors.ts`、`index.ts` | 有输出后报错不重试，明确未完成，headless 退出非零，正常 usage 有效 | FIX-03 | 0.5–1 天 | todo |
+| [FIX-12](./testing.md#fix-12) | P1 | 结束标记 · `llm/sse.ts` | `[DONE]` 在 EOF 前有无换行均被识别，普通末帧不丢 | FIX-05 | 0.25 天 | todo |
+| [FIX-07](./testing.md#fix-07) | P1 | 子代理模型同步 · `index.ts`、`tools/subagent.ts` | 切换后主、子请求均使用当前模型，非法切换不改变原值 | — | 0.5 天 | todo |
+| [FIX-08](./testing.md#fix-08) | P1 | 成本统计 · `context/summarize.ts`、`context/compress.ts`、`index.ts` | 四类请求仅累计一次，支持估算、异常和恢复 | FIX-03、FIX-07 | 0.5–1 天 | todo |
+
+## S3 · 工具与配置
+
+| ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
+|---|---|---|---|---|---|---|
+| [FIX-09](./testing.md#fix-09) | P1 | 分段读取 · `tools/fs.ts` | 按提示续读能重建正文，长单行可前进，完整输出 ≤30,720 字节 | — | 0.5 天 | todo |
+| [FIX-10](./testing.md#fix-10) | P1 | 子代理输出 · `tools/subagent.ts` | 按 UTF-8 字节限制完整结果，截断不拆字符 | — | 0.25 天 | todo |
+| [FIX-11](./testing.md#fix-11) | P1 | MCP 分页 · `mcp/client.ts`、`mcp/runtime.ts` | 取齐所有页，游标循环、超时和后续页失败可控 | — | 0.5–1 天 | todo |
+| [FIX-13](./testing.md#fix-13) | P1 | 配置优先级 · `config.ts`、`index.ts` | 逐层移除同名项，核对最终生效值和缺省行为 | — | 0.5 天 | todo |
+
+## S4 · 工程与发布
+
+| ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
+|---|---|---|---|---|---|---|
+| [FIX-06](./testing.md#fix-06) | P0 | 诊断与发布互斥 · `.github/workflows/release.yml` | 冲突提前失败，默认校验和诊断均不发布，两个发布步骤共用判据 | — | 0.25 天 | todo |
+| [FIX-15](./testing.md#fix-15) | P2 | 阶段标签 · `.github/workflows/release.yml` | 阶段标签不比较正式版本且不发布，正式标签版本不一致仍失败 | FIX-06 | 0.25 天 | todo |
+| [FIX-14](./testing.md#fix-14) | P2 | 只读列表 · `session/store.ts`、`index.ts` | `--list` 不重建、不迁移、不写入，正常恢复仍支持历史格式 | FIX-02 | 0.5 天 | todo |
+
+## S5 · 候选验收
+
+按 [测试手册](./testing.md) §4 和 [验收清单](./checklist.md) 检查候选提交。记录 15 项状态、CI、构建、打包、[B 级结果](./acceptance/B-items.md) 和剩余风险。验收与正式发布分开记录。
+
+## 证据
+
+在此按完成顺序追加每个 FIX 的证据，使用 [测试手册](./testing.md) 末尾模板。定向测试、全量回归、手工项分别记录。已知失败和未执行的项目保留原始状态。
+
+## 计划外问题
+
+暂无。发现范围外问题先记录现象、影响和建议归属，不混入当前修复。

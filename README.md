@@ -431,7 +431,7 @@ MewAgent/
 │   ├── mcp/                MCP 配置 / 客户端 / 工具适配 / 运行时装配
 │   └── ui/                 Ink TUI（App、输入框、历史、审批、diff、会话选择器、slash）
 ├── tests/                  node:test 单元/集成测试（64 个测试文件，797 例；含 MCP fixture）
-├── docs/                   spec / tasks / testing / checklist / rollback / v0.2 / v0.3 / v0.4 / adr
+├── docs/                   spec / tasks / testing / checklist / rollback / v0.2 / v0.3 / v0.4 / v0.4.1 / adr
 ├── .github/workflows/ci.yml
 ├── HANDOFF.md              交接文档（阶段状态、决策、会话记录）
 ├── MewCode-TS实施方案.md    总体实施方案（S0~S4 拆解）
@@ -631,7 +631,7 @@ npm run build         # 输出 dist/
 
 - 测试覆盖：SSE 解析、OpenAI 客户端（含重试与 usage）、消息格式、Agent Loop（含压缩/中断/超步数）、6 个工具、路径边界、危险命令、权限闸、审批、会话 v3 迁移与多会话、摘要压缩与超时配置、Slash 解析/执行/候选补全（八条命令）、MCP 配置/客户端/远程传输/适配器/权限集成、diff 生成与解析、Markdown 渲染与工具输出折叠、TUI 组件辅助函数等。
 - CI：`.github/workflows/ci.yml`，Ubuntu + Node 22，执行 `npm ci` → `npm run typecheck` → `npm test`；每次 push 全绿。
-- 分级验收见 `docs/v0.4/testing.md`（当前版本；v0.3 历史步骤见 `docs/v0.3/testing.md`）；发布门禁见 `docs/v0.4/checklist.md`；阶段验收记录在 `docs/v0.4/acceptance/`（随阶段创建）与 `docs/v0.3/acceptance/`。
+- v0.4.1 分级验收见 `docs/v0.4.1/testing.md`，发布检查见 `docs/v0.4.1/checklist.md`，证据见 `docs/v0.4.1/acceptance/`。已发布版本的验收记录保留在 `docs/v0.4/acceptance/` 和 `docs/v0.3/acceptance/`。
 
 ## 维护者发布（Trusted Publishing）
 
@@ -657,7 +657,7 @@ npm run build         # 输出 dist/
 
 **发布步骤**
 
-1. 确认 `STATUS.md` 与 `docs/v0.4/checklist.md` 的发布门禁全绿；
+1. 确认 `STATUS.md` 与 `docs/v0.4.1/checklist.md` 的发布门禁全绿；
 2. 合并版本号与 CHANGELOG 到 `main`；
 3. 打并推送发布 tag：`git tag vX.Y.Z && git push origin vX.Y.Z`；
 4. workflow 自动执行：判定 tag 形态 → 版本一致性 → typecheck → test → build → `npm pack` 文件清单校验 → `npm publish --provenance` → `gh release create`。
@@ -712,9 +712,10 @@ v0.4.0 已完成并发布（2026-12-08，见 [CHANGELOG.md](https://github.com/z
 | 文档 | 内容 |
 | --- | --- |
 | [STATUS.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/STATUS.md) | **当前状态单一入口**：版本、阶段、下一步、阻塞（≤100 行） |
-| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | **当前版本（v0.4.0 已发布）**文档入口：P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
+| [docs/v0.4.1/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4.1/README.md) | **当前维护计划** · 15 项稳定性修复、唯一任务看板、分级测试与验收 |
+| [docs/v0.4/README.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/README.md) | v0.4.0 已发布，含 P2 五项扩展点、16 个 task、阶段 tag、开工前提 |
 | [docs/v0.4/plan.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/plan.md) | v0.4 方案：范围与验收、D1–D10 决策、架构影响、与个人版计划 §4.1 的 P2 对照、风险 |
-| [docs/v0.4/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/tasks.md) | v0.4 任务看板（唯一状态来源） |
+| [docs/v0.4/tasks.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/tasks.md) | v0.4 历史任务看板 |
 | [docs/v0.4/testing.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/testing.md) | v0.4 分级验收：16 个 task 的 A/B 步骤、阶段回归表、临时目录夹具约定 |
 | [docs/v0.4/playbook.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/playbook.md) | v0.4 执行规则：单模型单会话、分支、DoD、停止条件、扩展点特有失败模式 |
 | [docs/v0.4/checklist.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/docs/v0.4/checklist.md) | v0.4.0 发布前 44 项验收门 |
