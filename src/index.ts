@@ -790,7 +790,8 @@ export async function main(
     let currentTurnSignal: AbortSignal | undefined;
     const subagentStatus = createSubagentStatusController();
     const subagentTool = createSubagentTool({
-      llm: client,
+      // 注册表跨轮复用，派发时再取 /model 当前选中的客户端。
+      get llm() { return modelController.client; },
       baseTools,
       // 惰性求值：每轮主提示词可能随 memory/skill 变化，派发时才生成。
       systemPrompt: () => buildTurnSystemPrompt(),

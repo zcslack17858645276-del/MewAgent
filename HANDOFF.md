@@ -240,7 +240,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 ## 6. 任务看板
 
-**v0.4.1 会话 108** · 6/15 项代码及自动回归完成，下一步 S2 · FIX-07。B 级单列，未推送。
+**v0.4.1 会话 108** · 7/15 项代码及自动回归完成，下一步 S2 · FIX-08。B 级单列，未推送。
 
 **v0.4.1 唯一任务看板为 [docs/v0.4.1/tasks.md](docs/v0.4.1/tasks.md)**。15 项修复按 S1–S4 顺序执行，S0 建立基线，S5 做候选验收。[状态摘要](STATUS.md) 记录下一步和阻塞。[v0.4 看板](docs/v0.4/tasks.md) 的 16 项及 [v0.3 看板](docs/v0.3/tasks.md) 的 18 项均已完成，与更早看板一并保留作历史。
 **S3 进度（2026-11-24）**：S3-1（权限三道闸：`src/safety/danger.ts` 9 例 + `src/safety/permissions.ts` 18 例 + headless 端到端 1 例，全量 **232/232**；B 级 5/6/8 已由用户实测通过）、S3-2（交互审批：`src/ui/approval.ts` + `src/ui/ApprovalPrompt.tsx`，`tests/approval.test.ts` 9 例 + 假 stdin 冒烟 `APPROVAL SMOKE OK`，全量 **241/241**；B 级 4 条已由用户实测通过）与 S3-3（会话持久化：`src/session/store.ts`，`tests/session.test.ts` 14 例 + `tests/config.test.ts` 3 例端到端，全量 **258/258**；B 级 2–5 已由用户实测通过）与 S3-4（上下文压缩：`src/context/tokens.ts` + `compress.ts`，`tests/compress.test.ts` 17 例 + loop 压缩接线 2 例，全量 **277/277**；B 级 2–4 已由用户实测通过）与 S3-5（S3 集成验收：全量回归 277/277、TUI/审批/全工具冒烟全绿、脚本化集成 25 项断言 `INTEGRATION OK`（50 轮压缩 / 会话重启恢复 / 审批拒绝后继续 / 危险命令硬拦），tag `v0.1-s3` 已 push）全部完成——**S3 阶段已完成**；下一任务 S4-1（diff 与错误展示）。
@@ -1397,6 +1397,7 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - FIX-03 · 模型异常时保留已完成工具和用量。重读后保留 user、assistant 与同 ID 工具结果，原错误可见。继续对话未重放，累计 17→28，首步错误和中断不虚增。817 项，816 通过，0 失败，1 跳过。[S1 回归](docs/v0.4.1/acceptance/s1.md)。
 - FIX-05 · 识别流内错误并拒绝残缺响应。已有文字或工具增量后不重试，退出 1 且错误脱敏，首帧 503 可重试。独立用量末帧和 finish_reason 仍有效。822 项，821 通过，0 失败，1 跳过。
 - FIX-12 · 统一 EOF 与空行的结束标记处理。零至两个换行、分块、LF 与 CRLF 均不输出结束标记。普通尾帧仅处理一次，损坏 JSON 仍报错。828 项，827 通过，0 失败，1 跳过。
+- FIX-07 · 派发子代理时读取当前模型。切换、非法切换与切回的三组请求分别为 BBB、BBB、AAA。829 项，828 通过，0 失败，1 跳过。
 
 ## 8. 文档索引
 
