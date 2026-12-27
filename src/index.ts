@@ -11,7 +11,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { addUsage, runAgent } from "./agent/loop.js";
+import { addUsage, runAgent, usageForChat } from "./agent/loop.js";
 import type { UsageSummary } from "./agent/loop.js";
 import { buildSystemPrompt } from "./agent/prompt.js";
 import {
@@ -47,7 +47,7 @@ import type { HookDefinition } from "./hooks/config.js";
 import { hookFailureWarnings, runHooks } from "./hooks/runner.js";
 import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
-import { createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
+import { EMPTY_SESSION_USAGE, createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
 import type { Gate, LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
@@ -713,22 +713,10 @@ export async function main(
     const planMode = createPlanModeController();
     const retryMax = readRetryMax(env);
     // V3-2-3：用量口径改为「本会话累计」——恢复会话时从文件里的 usage 续算，新会话从零开始。
-    let costTotals: UsageSummary =
-      session.kind === "loaded" && session.usage !== undefined
-        ? { ...session.usage }
-        : {
-            promptTokens: 0,
-            completionTokens: 0,
-            totalTokens: 0,
-            estimatedTurns: 0,
-          };
-    // V4-4-2：单独记子代理用量，/cost 才能给出「其中子代理」明细（会话恢复时无法还原，从 0 起算）。
-    let subagentTotals: UsageSummary = {
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      estimatedTurns: 0,
-    };
+    const savedUsage = session.kind === "loaded" ? session.usage : undefined;
+    let costTotals: UsageSummary = savedUsage ?? EMPTY_SESSION_USAGE;
+    let subagentTotals = savedUsage?.subagent ?? EMPTY_SESSION_USAGE;
+    let sessionGeneration = 0;
     const priceInput = readPricePerMillion(env, "MEWCODE_PRICE_INPUT");
     const priceOutput = readPricePerMillion(env, "MEWCODE_PRICE_OUTPUT");
     // V2-3-2：模型控制器负责按当前模型创建/重建 LlmClient；
@@ -750,7 +738,17 @@ export async function main(
       llm: LlmClient,
       manual = false,
     ): CompressFn =>
-      createCompressor(llm, {
+      createCompressor({
+        async chat(messages, tools, options) {
+          const generation = sessionGeneration;
+          const result = await llm.chat(messages, tools, options);
+          // 只在实际摘要请求完成时计费，复用摘要不会经过这里。
+          if (generation === sessionGeneration && !options?.signal?.aborted) {
+            costTotals = addUsage(costTotals, usageForChat(messages, result));
+          }
+          return result;
+        },
+      }, {
         ...(tuiDebug ? { debug: (message: string) => writeError(`[压缩] ${message}\n`) } : {}),
         summarizeTimeoutMs: summaryTimeout.timeoutMs,
         manual,
@@ -945,7 +943,7 @@ export async function main(
             }
           : {}),
         // V3-2-3：会话级用量随每轮落盘；恢复会话时 /cost 能接着显示历史累计。
-        usage: costTotals,
+        usage: subagentTotals.totalTokens > 0 ? { ...costTotals, subagent: subagentTotals } : costTotals,
       });
       if (!saved.ok) {
         writeError(`警告：会话保存失败：${saved.reason}\n`);
@@ -963,8 +961,9 @@ export async function main(
       sessionId = createSessionId();
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
-      costTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
-      subagentTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
+      sessionGeneration++;
+      costTotals = EMPTY_SESSION_USAGE;
+      subagentTotals = EMPTY_SESSION_USAGE;
       // V4-2-2：新会话不继承旧会话激活的技能。
       activeSkillName = null;
       skillStatus.clear();

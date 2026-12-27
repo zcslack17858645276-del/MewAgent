@@ -56,6 +56,11 @@ export const TITLE_MAX_CHARS = 60;
 const TITLE_FALLBACK = "新会话";
 const SESSION_FILE_SUFFIX = ".json";
 
+/** 子代理明细已包含在总数中，旧会话可以缺省。 */
+interface SessionUsage extends UsageSummary {
+  readonly subagent?: UsageSummary;
+}
+
 /** 落盘的会话文件结构（v3；summary / usage 相关字段可缺省）。 */
 export interface SessionFile {
   readonly version: number;
@@ -70,7 +75,7 @@ export interface SessionFile {
   /** 摘要已覆盖的旧轮数，用于重启后恢复滚动位置，避免重复摘要。 */
   readonly summarizedTurns?: number;
   /** 会话级用量汇总（V3-2-3）；旧会话迁移时补零，从未统计过的会话可缺省。 */
-  readonly usage?: UsageSummary;
+  readonly usage?: SessionUsage;
   readonly messages: readonly Message[];
 }
 
@@ -124,7 +129,7 @@ export type SessionLoadResult =
       readonly summary?: string;
       readonly summarizedTurns?: number;
       /** 会话级用量汇总（v3 起；旧会话为全零）。 */
-      readonly usage?: UsageSummary;
+      readonly usage?: SessionUsage;
     }
   | { readonly kind: "not_found"; readonly id: string }
   | { readonly kind: "corrupt"; readonly reason: string; readonly id?: string };
@@ -157,7 +162,7 @@ export interface SaveSessionOptions {
   /** 摘要覆盖的旧轮数；仅当 summary 非空时写入。 */
   readonly summarizedTurns?: number | undefined;
   /** 会话级用量汇总（V3-2-3）；不传则不写 usage 字段。 */
-  readonly usage?: UsageSummary | undefined;
+  readonly usage?: SessionUsage | undefined;
 }
 
 /** 会话目录绝对路径：`<workspace>/.mewcode/sessions`。 */
@@ -305,7 +310,7 @@ interface ParsedSession {
   readonly model: string;
   readonly summary: string | undefined;
   readonly summarizedTurns: number | undefined;
-  readonly usage: UsageSummary | undefined;
+  readonly usage: SessionUsage | undefined;
 }
 
 /** 解析 v2 的摘要字段；返回错误字符串表示文件损坏。 */
@@ -335,8 +340,16 @@ function parseSummaryFields(
 }
 
 /** 解析 v3 的 usage 汇总；返回错误字符串表示文件损坏。 */
-function parseUsageFields(record: Record<string, unknown>): UsageSummary | string | undefined {
+function parseUsageFields(record: Record<string, unknown>): SessionUsage | string | undefined {
   const raw = record["usage"];
+  const total = parseUsage(raw);
+  if (!isRecord(raw) || !total || typeof total === "string") return total;
+  const subagent = parseUsage(raw["subagent"]);
+  if (typeof subagent === "string") return subagent.replace("usage", "usage.subagent");
+  return subagent ? { ...total, subagent } : total;
+}
+
+function parseUsage(raw: unknown): UsageSummary | string | undefined {
   if (raw === undefined) {
     return undefined;
   }
@@ -437,7 +450,7 @@ interface SessionData {
   readonly model: string;
   readonly summary: string | undefined;
   readonly summarizedTurns: number | undefined;
-  readonly usage: UsageSummary | undefined;
+  readonly usage: SessionUsage | undefined;
 }
 
 /** 解析索引条目；返回 null 表示索引损坏。 */

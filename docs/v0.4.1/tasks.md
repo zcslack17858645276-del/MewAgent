@@ -22,7 +22,7 @@
 | [FIX-05](./testing.md#fix-05) | P0 | 流内错误 · `llm/openai.ts`、`errors.ts`、`index.ts` | 有输出后报错不重试，明确未完成，headless 退出非零，正常 usage 有效 | FIX-03 | 0.5–1 天 | done |
 | [FIX-12](./testing.md#fix-12) | P1 | 结束标记 · `llm/sse.ts` | `[DONE]` 在 EOF 前有无换行均被识别，普通末帧不丢 | FIX-05 | 0.25 天 | done |
 | [FIX-07](./testing.md#fix-07) | P1 | 子代理模型同步 · `index.ts`、`tools/subagent.ts` | 切换后主、子请求均使用当前模型，非法切换不改变原值 | — | 0.5 天 | done |
-| [FIX-08](./testing.md#fix-08) | P1 | 成本统计 · `context/summarize.ts`、`context/compress.ts`、`index.ts` | 四类请求仅累计一次，支持估算、异常和恢复 | FIX-03、FIX-07 | 0.5–1 天 | todo |
+| [FIX-08](./testing.md#fix-08) | P1 | 成本统计 · `context/summarize.ts`、`context/compress.ts`、`index.ts` | 四类请求仅累计一次，支持估算、异常和恢复 | FIX-03、FIX-07 | 0.5–1 天 | done |
 
 ## S3 · 工具与配置
 
@@ -90,6 +90,12 @@
 - Windows / Node v26.7.0，基于 41e41f9。在隔离目录执行 `node --import tsx --test tests/ui-commands.test.ts tests/subagent.test.ts tests/subagent-status.test.ts`，修复前退出 1，切换到 B 后实际为 B、A、B。
 - 修复后同命令退出 0，72 项，72 通过，0 失败，0 跳过。切换、非法切换与切回的三组请求分别为 BBB、BBB、AAA。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。829 项，828 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B05 待真实模型实测。
+
+### FIX-08 · 补齐两种摘要与子代理异常用量
+
+- Windows / Node v26.7.0，基于 6a4be9d。在隔离目录执行 `node --import tsx --test tests/cost.test.ts tests/context-summarize.test.ts tests/commands-compact.test.ts tests/session-v3.test.ts`，修复前退出 1，手动与自动摘要 11+9 记为零，子代理异常漏计。
+- 修复后同命令退出 0，71 项，71 通过，0 失败，0 跳过。摘要实测 20，主子合计后 40（含子代理 7），恢复续算 43，清空归零。缺失估算、失败保留和复用不重计均通过。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。833 项，832 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B06 待服务账单对照。
 
 ## 计划外问题
 

@@ -98,6 +98,7 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
       try {
         const result = await runAgent({
           llm: options.llm,
+          onFailure: (_messages, usage) => options.onUsage?.(usage),
           tools: nestedTools,
           workspace: ctx.workspace,
           systemPrompt: buildSubagentSystemPrompt(mainPrompt),

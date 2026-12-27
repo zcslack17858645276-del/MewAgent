@@ -11,8 +11,8 @@ export function reply(content = "完成", usage?: { prompt_tokens: number; compl
   return frame({ content }, usage);
 }
 
-export function toolReply(name: string, args: Record<string, unknown>, id = "call_1") {
-  return frame({ tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] });
+export function toolReply(name: string, args: Record<string, unknown>, id = "call_1", usage?: { prompt_tokens: number; completion_tokens: number }) {
+  return frame({ tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] }, usage);
 }
 
 function frame(delta: unknown, usage?: unknown) {

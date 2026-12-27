@@ -109,6 +109,17 @@ export function addUsage(total: UsageSummary, delta: UsageSummary): UsageSummary
   };
 }
 
+/** 主循环、子代理和摘要按相同规则结算一次成功响应。 */
+export function usageForChat(messages: readonly Message[], response: LlmChatResult): UsageSummary {
+  if (response.usage) return { ...response.usage, estimatedTurns: 0 };
+  const promptTokens = estimateMessagesTokens(messages);
+  let completionTokens = estimateTextTokens(response.content);
+  for (const call of response.toolCalls) {
+    completionTokens += estimateTextTokens(call.id) + estimateTextTokens(call.name) + estimateTextTokens(call.arguments);
+  }
+  return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, estimatedTurns: 1 };
+}
+
 /** `runAgent` 的返回值：消息历史 + 结束原因，便于调用方持久化/展示。 */
 export interface AgentLoopResult {
   readonly messages: Message[];
@@ -214,43 +225,12 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
   const toolCtx: ToolRunContext = { workspace: options.workspace };
   let toolCallCount = 0;
 
-  // V3-2-2：用量聚合。`recordedSteps` 只数「LLM 真正返回」的步，决定返回值是否带 `usage`。
-  const usageTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedTurns: 0 };
-  let recordedSteps = 0;
-
-  /**
-   * 记录一步用量（V3-2-2，D4）。
-   *
-   * 规则：`response.usage` 存在则按供应商真值累加；缺失（abort 之外的断流、供应商不返回）
-   * 时按字符估算并 `estimatedTurns += 1`——估算不是账单，调用方必须能区分。
-   */
-  const recordUsage = (requestMessages: readonly Message[], response: LlmChatResult): void => {
-    recordedSteps += 1;
-    const usage = response.usage;
-    if (usage !== undefined) {
-      usageTotals.promptTokens += usage.promptTokens;
-      usageTotals.completionTokens += usage.completionTokens;
-      usageTotals.totalTokens += usage.totalTokens;
-      return;
-    }
-
-    const estimatedPrompt = estimateMessagesTokens(requestMessages);
-    let estimatedCompletion = estimateTextTokens(response.content);
-    for (const call of response.toolCalls) {
-      estimatedCompletion +=
-        estimateTextTokens(call.id) +
-        estimateTextTokens(call.name) +
-        estimateTextTokens(call.arguments);
-    }
-    usageTotals.promptTokens += estimatedPrompt;
-    usageTotals.completionTokens += estimatedCompletion;
-    usageTotals.totalTokens += estimatedPrompt + estimatedCompletion;
-    usageTotals.estimatedTurns += 1;
-  };
+  // 首次请求就失败时没有已完成的用量。
+  let usageTotals: UsageSummary | undefined;
 
   /** 只在至少一步完成后附带 `usage`，其余情况保持旧形状（避免 `usage: undefined` 键）。 */
   const withUsage = (result: Omit<AgentLoopResult, "usage">): AgentLoopResult =>
-    recordedSteps === 0 ? result : { ...result, usage: { ...usageTotals } };
+    usageTotals === undefined ? result : { ...result, usage: usageTotals };
 
   /** 中断收敛：不抛错，以 turn_end(aborted) 返回已产生的历史（V2-1-3 压缩中断也走这里）。 */
   const finishAborted = (steps: number): AgentLoopResult => {
@@ -336,11 +316,12 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
           durationMs: Date.now() - startedAt,
         });
       }
-      if (recordedSteps > 0) options.onFailure?.(messages, { ...usageTotals });
+      if (usageTotals) options.onFailure?.(messages, usageTotals);
       throw error;
     }
 
-    recordUsage(requestMessages, response);
+    const usage = usageForChat(requestMessages, response);
+    usageTotals = usageTotals ? addUsage(usageTotals, usage) : usage;
 
     // 非流式 provider 可能不调 onText：补发差额，保证 UI 不丢文本；流式时此处为空。
     if (response.content.length > 0 && response.content !== streamed) {
