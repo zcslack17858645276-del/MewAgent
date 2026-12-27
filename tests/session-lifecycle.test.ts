@@ -321,86 +321,113 @@ for (const childFirst of [false, true]) {
   });
 }
 
-test("Ink 工具完成后 HTTP 400 保留配对与用量，恢复续答不重放", { timeout: 15000 }, async (t) => {
-  const call = {
-    id: "write_once", index: 0,
-    function: { name: "write_file", arguments: JSON.stringify({ path: "marker.txt", content: "first" }) },
-  };
-  const data = JSON.stringify({
-    choices: [{ delta: { tool_calls: [call] } }],
-    usage: { prompt_tokens: 12, completion_tokens: 5 },
-  });
-  const frames = [
-    new Response("data: " + data + "\n\ndata: [DONE]\n\n"),
-    new Response("fixture-bad-request", { status: 400 }),
-    reply("继续完成", { prompt_tokens: 8, completion_tokens: 3 }),
-  ];
-  const requests: string[] = [];
-  const fetchImpl = async (_url: string, init: { body: string }) => {
-    requests.push(init.body);
-    const next = frames.shift();
-    assert.ok(next);
-    return next;
-  };
-  const tui = await captureTui(t, fetchImpl);
-  const { workspace, model } = tui.config;
-  const file = path.join(workspace, "marker.txt");
-  const { approvals } = tui;
-  assert.ok(approvals);
-  approvals.subscribe(() => {
-    if (approvals.current()) approvals.respond("y");
-  });
+for (const scenario of ["HTTP 400", "压缩后流内错误"] as const) {
+  test(`Ink 工具完成后 ${scenario} 保留配对与用量，恢复续答不重放`, { timeout: 15000 }, async (t) => {
+    const compact = scenario === "压缩后流内错误";
+    const history: Message[] = compact ? [
+      ...OLDER, ...NEWER, { role: "user", content: "第三轮" },
+      { role: "assistant", content: "第三轮回答", toolCalls: [] },
+    ] : [];
+    const call = {
+      id: "write_once", index: 0,
+      function: { name: "write_file", arguments: JSON.stringify({ path: "marker.txt", content: "first" }) },
+    };
+    const data = JSON.stringify({
+      choices: [{ delta: { tool_calls: [call] } }],
+      usage: { prompt_tokens: 12, completion_tokens: 5 },
+    });
+    const frames = [
+      new Response("data: " + data + "\n\ndata: [DONE]\n\n"),
+      compact ? new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: {"error":{"message":"broken"}}\n\ndata: [DONE]')
+        : new Response("fixture-bad-request", { status: 400 }),
+      reply("继续完成", { prompt_tokens: 8, completion_tokens: 3 }),
+    ];
+    const requests: string[] = [];
+    const fetchImpl = async (_url: string, init: { body: string }) => {
+      requests.push(init.body);
+      const next = frames.shift();
+      assert.ok(next);
+      return next;
+    };
+    const tui = await captureTui(t, fetchImpl);
+    if (compact) {
+      frames.unshift(reply("previous-summary", { prompt_tokens: 11, completion_tokens: 9 }));
+      await tui.slash?.("/model B", history);
+      const outcome = await tui.slash?.("/compact", history);
+      assert.ok(outcome?.kind === "compact");
+      tui.persistMessages?.(outcome.messages);
+    }
+    const { workspace, model } = tui.config;
+    const file = path.join(workspace, "marker.txt");
+    const { approvals } = tui;
+    assert.ok(approvals);
+    approvals.subscribe(() => {
+      if (approvals.current()) approvals.respond("y");
+    });
 
-  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
-  const stdout = new PassThrough();
-  let output = "";
-  stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
-  let saved!: () => void;
-  const persisted = new Promise<void>((resolve) => { saved = resolve; });
-  const view = render(createElement(App, {
-    ...tui, workspace, model, mock: false,
-    persistMessages: (history) => {
-      const session = tui.persistMessages?.(history);
-      saved();
-      return session;
-    },
-  }), {
-    stdin, stdout, stderr: stdout, patchConsole: false, exitOnCtrlC: false,
-    interactive: true, kittyKeyboard: { mode: "disabled" },
-  });
-  t.after(() => view.cleanup());
-  await view.waitUntilRenderFlush();
-  stdin.write("write");
-  await tick();
-  await view.waitUntilRenderFlush();
-  stdin.write("\r");
-  await persisted;
-  await view.waitUntilRenderFlush();
-  view.unmount();
-  await view.waitUntilExit();
-  assert.match(output, /HTTP 400/);
-  assert.equal(readFileSync(file, "utf8"), "first");
-  const session = listSessions(workspace).sessions[0];
-  assert.ok(session);
-  const loaded = loadSessionById(workspace, session.id);
-  assert.ok(loaded.kind === "loaded");
-  assert.deepEqual(loaded.messages.map((m) => m.role), ["user", "assistant", "tool"]);
-  const [, assistant, result] = loaded.messages;
-  assert.ok(assistant?.role === "assistant" && assistant.toolCalls[0]?.id === call.id);
-  assert.ok(result?.role === "tool" && result.toolCallId === call.id);
-  assert.match(result.content, /marker\.txt/);
-  assert.deepEqual(loaded.usage, { promptTokens: 12, completionTokens: 5, totalTokens: 17, estimatedTurns: 0 });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
+    const stdout = new PassThrough();
+    let output = "";
+    stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+    let saved!: () => void;
+    const persisted = new Promise<void>((resolve) => { saved = resolve; });
+    const view = render(createElement(App, {
+      ...tui, workspace, model, mock: false, initialMessages: history,
+      persistMessages: (history) => {
+        const session = tui.persistMessages?.(history);
+        saved();
+        return session;
+      },
+    }), {
+      stdin, stdout, stderr: stdout, patchConsole: false, exitOnCtrlC: false,
+      interactive: true, kittyKeyboard: { mode: "disabled" },
+    });
+    t.after(() => view.cleanup());
+    await view.waitUntilRenderFlush();
+    stdin.write("write");
+    await tick();
+    await view.waitUntilRenderFlush();
+    stdin.write("\r");
+    await persisted;
+    await view.waitUntilRenderFlush();
+    view.unmount();
+    await view.waitUntilExit();
+    assert.match(output, compact ? /未完成/ : /HTTP 400/);
+    assert.equal(readFileSync(file, "utf8"), "first");
+    const session = listSessions(workspace).sessions[0];
+    assert.ok(session);
+    const loaded = loadSessionById(workspace, session.id);
+    assert.ok(loaded.kind === "loaded");
+    assert.deepEqual(loaded.messages.slice(0, history.length), history);
+    assert.deepEqual(loaded.messages.slice(history.length).map((m) => m.role), ["user", "assistant", "tool"]);
+    const [, assistant, result] = loaded.messages.slice(history.length);
+    assert.ok(assistant?.role === "assistant" && assistant.toolCalls[0]?.id === call.id);
+    assert.ok(result?.role === "tool" && result.toolCallId === call.id);
+    assert.match(result.content, /marker\.txt/);
+    if (compact) {
+      assert.match(loaded.summary ?? "", /previous-summary/);
+      assert.equal(loaded.summarizedTurns, 1);
+      assert.equal(loaded.usage?.totalTokens, 37);
+      assert.ok(requests.every((body) => body.includes('"model":"B"')));
+    } else assert.deepEqual(loaded.usage, { promptTokens: 12, completionTokens: 5, totalTokens: 17, estimatedTurns: 0 });
 
-  writeFileSync(file, "keep");
-  const resumed = await captureTui(t, fetchImpl, workspace, ["--resume", session.id]);
-  assert.deepEqual(resumed.initialMessages, loaded.messages);
-  const continued = await resumed.runTurn([...loaded.messages, { role: "user", content: "continue" }], turnOptions());
-  assert.equal(continued.toolCallCount, 0);
-  assert.equal(readFileSync(file, "utf8"), "keep");
-  assert.equal(requests.length, 3);
-  assert.match(requests[2]!, /"tool_calls":\[\{"id":"write_once".*"tool_call_id":"write_once".*marker\.txt.*continue/);
-  assert.equal(resumed.persistMessages?.(continued.messages)?.id, session.id);
-  const after = loadSessionById(workspace, session.id);
-  assert.ok(after.kind === "loaded");
-  assert.deepEqual(after.usage, { promptTokens: 20, completionTokens: 8, totalTokens: 28, estimatedTurns: 0 });
-});
+    writeFileSync(file, "keep");
+    const resumed = await captureTui(t, fetchImpl, workspace, ["--resume", session.id]);
+    assert.deepEqual(resumed.initialMessages, loaded.messages);
+    const continued = await resumed.runTurn([...loaded.messages, { role: "user", content: "continue" }], turnOptions());
+    assert.equal(continued.toolCallCount, 0);
+    assert.equal(readFileSync(file, "utf8"), "keep");
+    assert.equal(requests.length, compact ? 4 : 3);
+    if (compact) {
+      assert.match(requests.at(-1)!, /previous-summary/);
+      assert.doesNotMatch(requests.at(-1)!, /旧问题|partial/);
+    }
+    assert.match(requests.at(-1)!, /"tool_calls":\[\{"id":"write_once".*"tool_call_id":"write_once".*marker\.txt.*continue/);
+    assert.equal(resumed.persistMessages?.(continued.messages)?.id, session.id);
+    const after = loadSessionById(workspace, session.id);
+    assert.ok(after.kind === "loaded");
+    assert.deepEqual(after.usage, compact
+      ? { promptTokens: 31, completionTokens: 17, totalTokens: 48, estimatedTurns: 0 }
+      : { promptTokens: 20, completionTokens: 8, totalTokens: 28, estimatedTurns: 0 });
+  });
+}
