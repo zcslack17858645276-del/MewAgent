@@ -704,7 +704,7 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 
 v0.4.0 已完成并发布（2026-12-08，见 [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) 与 [docs/v0.4/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.4/acceptance)）：补齐个人版计划的 P2 五项扩展点——**自定义命令**（`~/.mewcode/commands/*.md`）、**Skill**（会话级技能包）、**Hook**（工具/会话事件钩子）、**SubAgent**（独立上下文子 loop）、**Plan 模式**（`/plan` 只读规划）；`src/types.ts` 零改动、零新依赖、项目级扩展默认关闭；发布链路升级为 Trusted Publishing（OIDC + provenance）。
 
-v0.4.1 稳定性修复进展见[看板](docs/v0.4.1/tasks.md)。[S1](docs/v0.4.1/acceptance/s1.md)、[S2](docs/v0.4.1/acceptance/s2.md)、[S3](docs/v0.4.1/acceptance/s3.md)、[S4](docs/v0.4.1/acceptance/s4.md) 自动回归通过，[真实验收](docs/v0.4.1/acceptance/B-items.md) 待完成。
+v0.4.1 稳定性修复进展见[看板](docs/v0.4.1/tasks.md)。[S1](docs/v0.4.1/acceptance/s1.md)、[S2](docs/v0.4.1/acceptance/s2.md)、[S3](docs/v0.4.1/acceptance/s3.md)、[S4](docs/v0.4.1/acceptance/s4.md) 和 [S5 候选](docs/v0.4.1/acceptance/candidate.md) 本地自动回归通过，远端 CI 与[真实验收](docs/v0.4.1/acceptance/B-items.md) 待完成。
 
 不做（v0.4 仍不做）：多模型路由、Agent Teams、Git Worktree 隔离、桌面 GUI / OpenTUI、图片多模态、Skill/Hook 市场与安装器、把 MewAgent 作为 MCP server 供他人接入。
 

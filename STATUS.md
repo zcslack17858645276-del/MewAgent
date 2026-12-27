@@ -10,10 +10,10 @@
 | 已发布 | `mewagent@0.4.0`（npm latest，MIT，含 provenance）；GitHub Release `v0.4.0` 已创建 |
 | 待发布 | `v0.3.0`（远端 tag 在，补跑 Release run `47481788516` 即可） |
 | 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
-| 当前阶段 | v0.4.1 已完成 15/15 项代码及自动回归。下一项 S5 候选验收 |
+| 当前阶段 | v0.4.1 修复 15/15，S5 本地候选 `b6fb39f` 通过。远端 CI 和 B 级待验，发布阻塞 |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | S5 复核 FIX-01 · 881 项，880 通过，0 失败，Windows 跳过 POSIX 0600 |
-| 类型/构建 | Windows Node 22.24.0 与 26.7.0 均退出 0 |
+| 测试基线 | Windows Node 22.24.0 / 26.7.0 各 882 项，881 通过，0 失败，Windows 跳过 POSIX 0600 |
+| 类型/构建 | 两个版本均退出 0，Node 26 打包预览退出 0 |
 | 上版验收 | `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 41 项全绿）、`v0.4.0-final.md`、checklist 42 ✅ / 2 ⏳ |
 
 ## tag
@@ -26,8 +26,8 @@
 
 ## 下一步
 
-1. 从当前本地修复分支继续 [S5 候选验收](docs/v0.4.1/tasks.md)。各项依次基于前一项提交，未推送、未合并。
-2. [B 级实测](docs/v0.4.1/acceptance/B-items.md) 待用户验证，未进行发布或打标签。
+1. [S5 候选记录](docs/v0.4.1/acceptance/candidate.md) 对应本地 `test/v041-candidate`，`main` 保留 `a1f09b0`。本轮未授权远端写入，尚无 Ubuntu Node 22 CI 结果。
+2. [B01–B09](docs/v0.4.1/acceptance/B-items.md) 均待用户实测，B01–B04、B09 含 P0。完成前保持发布阻塞，未打标签、发布或补发。
 
 ## 旧版发布与遗留（不属于本轮修复）
 

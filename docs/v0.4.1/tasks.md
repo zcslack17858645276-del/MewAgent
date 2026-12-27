@@ -43,7 +43,7 @@
 
 ## S5 · 候选验收
 
-按 [测试手册](./testing.md) §4 和 [验收清单](./checklist.md) 检查候选提交。记录 15 项状态、CI、构建、打包、[B 级结果](./acceptance/B-items.md) 和剩余风险。验收与正式发布分开记录。
+[候选 b6fb39f](./acceptance/candidate.md) 已完成 15 项本地 A/C 验证。合并定向 501 项中 500 通过，Windows Node 22.24.0、26.7.0 全量各 882 项中 881 通过，均 0 失败、1 跳过。类型检查、构建、打包预览退出 0。远端 CI 和 [B01–B09](./acceptance/B-items.md) 未验，见 [验收清单](./checklist.md)。
 
 ## 证据
 
@@ -148,6 +148,8 @@
 - S5 复核 FIX-11（基于 9acfa64，Windows Node v26.7.0）沿用上方同编号命令，修复前退出 1。跨页重名仅停用异常服务，前页结构化输出与任务执行限制在汇总后仍由 SDK 校验。复测退出 0，tests 46 / pass 46 / fail 0 / skipped 0。类型检查、全量、构建均退出 0，tests 879 / pass 878 / fail 0 / skipped 1（Windows POSIX 0600）。
 
 - S5 复核 FIX-01（基于 3c776ed）。Windows Node v22.24.0 首次全量 880 项中原有 junction 拒绝断言失败。追加区内外、已有和待建深层路径测试，按 [FIX-01 定向命令](./testing.md#fix-01) 复现 69 项中 2 项失败，退出 1。Windows 改用原生真实路径解析后，Node 22.24.0 和 26.7.0 均 69/69，退出 0。两版类型检查、全量与构建最终均退出 0，881 项，880 通过，0 失败，Windows 跳过 POSIX 0600。Node 22 中途一次全量有 3 个原有 Hook 测试耗时超过默认 5 秒且断言失败，单跑 hooks、hooks-registry 31/31 后原参数复跑通过，未改超时或重试策略。
+
+- S5 跨模块补测。提交 `3c776ed` 串联切换模型、手动摘要、写文件、半段流内报错与恢复。提交 `b6fb39f` 补齐子代理返回后主代理续答失败的用量恢复，并在 POSIX 使用绝对 Bash 路径隔离版本检查环境。运行 `node --import tsx --test tests/cost.test.ts tests/release-workflow.test.ts` 退出 0，33/33 通过。汇总与重跑命令见 [候选记录](./acceptance/candidate.md)。
 
 ## 计划外问题
 
