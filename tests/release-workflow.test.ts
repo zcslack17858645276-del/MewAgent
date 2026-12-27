@@ -9,7 +9,7 @@ const workflow = readFileSync(new URL("../.github/workflows/release.yml", import
   .replaceAll("\r\n", "\n");
 const bash = process.platform === "win32"
   ? path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
-  : "bash";
+  : "/bin/bash"; // 版本检查的 PATH 仅含当前 Node，不能依赖它查找 Bash。
 
 function step(name: string): string {
   const block = workflow.split("\n      - name: ").find((part) => part.startsWith(name + "\n"));

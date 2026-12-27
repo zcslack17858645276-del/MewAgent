@@ -361,3 +361,41 @@ it("手动摘要无用量时标记一轮估算，复用不增加", async (t) => 
   await tui.slash?.("/compact", history);
   assert.match((await tui.slash?.("/cost", []))!.text, /含 1 轮估算.*\n合计 ≈[1-9]/);
 });
+
+it("切换模型并摘要后派发子代理，主代理续答失败仍按请求恢复用量", async (t) => {
+  const history: Message[] = ["old", "recent", "last"].map((content) => ({ role: "user", content }));
+  const frames = [
+    reply("summary", { prompt_tokens: 11, completion_tokens: 9 }),
+    toolReply("subagent", { task: "检查" }, "child", { prompt_tokens: 3, completion_tokens: 1 }),
+    reply("child-done", { prompt_tokens: 5, completion_tokens: 2 }),
+    new Response("fixture", { status: 400 }),
+  ];
+  const requests: string[] = [];
+  const tui = await captureTui(t, async (_url, init) => {
+    requests.push(init.body);
+    const frame = frames.shift();
+    assert.ok(frame);
+    return frame;
+  });
+  await tui.slash?.("/model B", history);
+  await tui.slash?.("/compact", history);
+  let id: string | undefined;
+  await assert.rejects(tui.runTurn([...history, { role: "user", content: "检查" }], {
+    ...turnOptions(),
+    onFailure: (messages) => {
+      id = tui.persistMessages?.(messages.filter((message) => message.role !== "system"))?.id;
+    },
+  }), /400/);
+  assert.ok(id);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every((body) => body.includes('"model":"B"')));
+  assert.match(requests[3]!, /child-done/);
+  const resumed = await captureTui(t, async () => assert.fail("恢复不应自动发起请求"),
+    tui.config.workspace, ["--resume", id]);
+  assert.equal(resumed.initialMessages?.at(-1)?.role, "tool");
+  for (const current of [tui, resumed]) {
+    const cost = (await current.slash?.("/cost", []))!.text;
+    assert.match(cost, /输入 19 .*输出 12 .*\n合计 31 token/);
+    assert.match(cost, /其中子代理：输入 5 .*输出 2 .*合计 7/);
+  }
+});
