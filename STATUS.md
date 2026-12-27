@@ -1,7 +1,7 @@
 # STATUS：MewAgent 当前状态
 
 > 单一状态入口（2026-12-04 起）。`HANDOFF.md` §1 保留历史决策与 hotfix 记录，日常只需看本文件。
-> 更新于 2026-12-27 · 会话 107（v0.4.1 方案确认与修复前基线）
+> 更新于 2026-12-27 · 会话 108（v0.4.1 稳定性修复）
 
 ## 版本与阶段
 
@@ -10,10 +10,10 @@
 | 已发布 | `mewagent@0.4.0`（npm latest，MIT，含 provenance）；GitHub Release `v0.4.0` 已创建 |
 | 待发布 | `v0.3.0`（远端 tag 在，补跑 Release run `47481788516` 即可） |
 | 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
-| 当前阶段 | v0.4.1 稳定性修复，S0 基线已记录。按 [看板](docs/v0.4.1/tasks.md) 进入 S1，首项 FIX-01。v0.5 后续规划 |
+| 当前阶段 | v0.4.1 已完成 1/15 项代码及自动回归。下一项 S1 · FIX-04 |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | [S0](docs/v0.4.1/acceptance/baseline.md) · `npm test` → 797（796 pass + 1 skip + 0 fail），35 suites |
-| 类型/构建 | S0 类型检查通过。上次构建通过记录属于 v0.4.0 |
+| 测试基线 | FIX-01 · 801 项，800 通过，0 失败，1 跳过（Windows POSIX 0600） |
+| 类型/构建 | FIX-01 两项均退出 0 |
 | 上版验收 | `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 41 项全绿）、`v0.4.0-final.md`、checklist 42 ✅ / 2 ⏳ |
 
 ## tag
@@ -26,8 +26,8 @@
 
 ## 下一步
 
-1. 在独立修复分支认领 [FIX-01](docs/v0.4.1/testing.md#fix-01)，复现 `/clear` 后沿用授权的问题，再修复并回归。
-2. 按 [v0.4.1 执行手册](docs/v0.4.1/playbook.md) 逐项记录证据。全版 15 项，发布前需解决 FIX-06，核对 P0 手工结果。
+1. 从当前本地修复分支继续 [S1 · FIX-04](docs/v0.4.1/tasks.md)。各项依次基于前一项提交，未推送、未合并。
+2. [B 级实测](docs/v0.4.1/acceptance/B-items.md) 待用户验证，未进行发布或打标签。
 
 ## 旧版发布与遗留（不属于本轮修复）
 

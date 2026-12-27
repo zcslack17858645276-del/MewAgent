@@ -43,6 +43,7 @@ export interface PermissionGate {
   readonly gate: Gate;
   /** 本会话已用 `a` 放行的工具名（测试/调试用）。 */
   whitelistedTools(): readonly string[];
+  resetSession(): void;
 }
 
 /** 带 path 参数、需要做工作区边界预检的工具。 */
@@ -128,7 +129,7 @@ function checkPathBounds(
 const deny = (reason: string): GateResult => ({ allow: false, reason });
 
 export function createPermissionGate(options: PermissionGateOptions): PermissionGate {
-  const allowed = new Set<string>();
+  let allowed = new Set<string>();
   const workspace = options.workspace;
 
   const gate: Gate = async (call: ToolCall): Promise<GateResult> => {
@@ -182,6 +183,8 @@ export function createPermissionGate(options: PermissionGateOptions): Permission
       );
     }
 
+    // 换会话时替换集合，让旧审批即使迟到也无法放行。
+    const session = allowed;
     let choice: ApprovalChoice;
     try {
       choice = await options.ask({
@@ -195,6 +198,9 @@ export function createPermissionGate(options: PermissionGateOptions): Permission
       );
     }
 
+    if (session !== allowed) {
+      return deny("会话已切换，旧审批已失效。请在当前会话重新请求。");
+    }
     if (choice === "y") {
       return { allow: true };
     }
@@ -208,5 +214,8 @@ export function createPermissionGate(options: PermissionGateOptions): Permission
   return {
     gate,
     whitelistedTools: () => [...allowed],
+    resetSession() {
+      allowed = new Set<string>();
+    },
   };
 }

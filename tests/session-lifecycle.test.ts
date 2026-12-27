@@ -3,7 +3,8 @@
 // 全程用注入的 `startTui` 捕获入口传参，不进入真实 Ink 渲染，也不联网。
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { captureTui, reply, toolReply, turnOptions } from "./tui-fixture.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -272,3 +273,45 @@ test("--resume 无 id：选择器收到损坏标记，选合法会话仍可恢�
     removeTempDir(cwd);
   }
 });
+
+for (const childFirst of [false, true]) {
+  test(`/clear 后${childFirst ? "子" : "主"}代理重新审批，保留 Plan，同会话双向共享 a`, async (t) => {
+    const frames: Response[] = [];
+    const tui = await captureTui(t, async () => {
+      const next = frames.shift();
+      assert.ok(next);
+      return next;
+    });
+    const { approvals, slash } = tui;
+    assert.ok(approvals && slash);
+    const requests: string[] = [];
+    approvals.subscribe(() => {
+      const pending = approvals.current();
+      if (pending) {
+        requests.push(pending.toolName);
+        approvals.respond(requests.length === 1 ? "a" : "n");
+      }
+    });
+    const file = path.join(tui.config.workspace, "result.txt");
+    async function write(child: boolean, content: string) {
+      if (child) frames.push(toolReply("subagent", { task: "写入" }, "child"));
+      frames.push(toolReply("write_file", { path: "result.txt", content }), reply());
+      if (child) frames.push(reply());
+      await tui.runTurn([{ role: "user", content }], turnOptions());
+      assert.equal(frames.length, 0);
+      return readFileSync(file, "utf8");
+    }
+    assert.equal(await write(childFirst, "1"), "1");
+    assert.equal(await write(!childFirst, "2"), "2");
+    assert.deepEqual(requests, ["write_file"]);
+    await slash("/plan on", []);
+    assert.equal((await slash("/clear", []))?.kind, "clear");
+    assert.equal(tui.planMode?.current(), true);
+    assert.equal(await write(childFirst, "plan"), "2");
+    assert.equal(requests.length, 1);
+    await slash("/plan off", []);
+    const after = await write(childFirst, "3");
+    assert.deepEqual(requests, ["write_file", "write_file"]);
+    assert.equal(after, "2");
+  });
+}

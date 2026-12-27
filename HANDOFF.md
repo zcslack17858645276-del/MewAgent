@@ -240,6 +240,8 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 
 ## 6. 任务看板
 
+**v0.4.1 会话 108** · 1/15 项代码及自动回归完成，下一步 S1 · FIX-04。B 级单列，未推送。
+
 **v0.4.1 唯一任务看板为 [docs/v0.4.1/tasks.md](docs/v0.4.1/tasks.md)**。15 项修复按 S1–S4 顺序执行，S0 建立基线，S5 做候选验收。[状态摘要](STATUS.md) 记录下一步和阻塞。[v0.4 看板](docs/v0.4/tasks.md) 的 16 项及 [v0.3 看板](docs/v0.3/tasks.md) 的 18 项均已完成，与更早看板一并保留作历史。
 **S3 进度（2026-11-24）**：S3-1（权限三道闸：`src/safety/danger.ts` 9 例 + `src/safety/permissions.ts` 18 例 + headless 端到端 1 例，全量 **232/232**；B 级 5/6/8 已由用户实测通过）、S3-2（交互审批：`src/ui/approval.ts` + `src/ui/ApprovalPrompt.tsx`，`tests/approval.test.ts` 9 例 + 假 stdin 冒烟 `APPROVAL SMOKE OK`，全量 **241/241**；B 级 4 条已由用户实测通过）与 S3-3（会话持久化：`src/session/store.ts`，`tests/session.test.ts` 14 例 + `tests/config.test.ts` 3 例端到端，全量 **258/258**；B 级 2–5 已由用户实测通过）与 S3-4（上下文压缩：`src/context/tokens.ts` + `compress.ts`，`tests/compress.test.ts` 17 例 + loop 压缩接线 2 例，全量 **277/277**；B 级 2–4 已由用户实测通过）与 S3-5（S3 集成验收：全量回归 277/277、TUI/审批/全工具冒烟全绿、脚本化集成 25 项断言 `INTEGRATION OK`（50 轮压缩 / 会话重启恢复 / 审批拒绝后继续 / 危险命令硬拦），tag `v0.1-s3` 已 push）全部完成——**S3 阶段已完成**；下一任务 S4-1（diff 与错误展示）。
 
@@ -1385,6 +1387,11 @@ S0-5 已落地 `.github/workflows/ci.yml`：`push`（`main` / `task/**` / `fix/*
 - 用户确认 [v0.4.1 稳定性修复方案](docs/v0.4.1/plan.md)，要求先整理文档，再开新会话修复代码。新建六份主文档及基线、B 级手工验收表，更新当前看板入口。历史看板保持不变。
 - `ab31cc2` 上 `npm.cmd run typecheck` 与 `npm.cmd test` 均退出 0，797 项中 796 通过、0 失败、1 项 Windows 跳过。见 [S0 证据](docs/v0.4.1/acceptance/baseline.md)。本次仅整理文档，未修改代码、测试、依赖、工作流或版本号。
 - 下个会话从 [FIX-01](docs/v0.4.1/testing.md#fix-01) 开始。先写跨 `/clear` 的回归测试，再修复主代理与子代理的授权生命周期。按看板一次一项，B 级实测另记，正式发布不属于当前任务。
+
+### 2026-12-27 · 会话 108（v0.4.1 稳定性修复）
+
+从 a1f09b0 依次建立本地 fix 分支，旧版 PR 授权仅限 v2/*。各项定向、类型、全量、构建与待验项见 [看板](docs/v0.4.1/tasks.md)。
+- FIX-01 · 会话权限隔离。主子双向复用 a，清空后 n 拒写且文件仍为 2。Plan 保持开启，迟到审批、越界、危险命令和 headless 写入均被拒。801 项，800 通过，0 失败，1 跳过。
 
 ## 8. 文档索引
 

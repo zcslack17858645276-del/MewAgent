@@ -740,6 +740,7 @@ export async function main(
             baseUrl: config.baseUrl,
             apiKey: config.apiKey,
             model,
+            fetchImpl: deps.fetchImpl,
             retry: { maxRetries: retryMax },
             onRetry: retryStatus.report,
           });
@@ -953,6 +954,7 @@ export async function main(
     // V2-2-4：/clear 清空上下文并开新会话（旧会话文件保留；下一次保存写到新文件）。
     // V3-2-3：新会话是新账本，用量归零（旧会话累计已写在旧文件里）。
     const startNewSession = (): SessionHeaderInfo => {
+      permissions.resetSession();
       sessionId = createSessionId();
       sessionCreatedAt = undefined;
       summaryState = { summary: "", summarizedTurns: 0 };
