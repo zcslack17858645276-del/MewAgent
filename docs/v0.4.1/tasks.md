@@ -20,7 +20,7 @@
 | ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
 |---|---|---|---|---|---|---|
 | [FIX-05](./testing.md#fix-05) | P0 | 流内错误 · `llm/openai.ts`、`errors.ts`、`index.ts` | 有输出后报错不重试，明确未完成，headless 退出非零，正常 usage 有效 | FIX-03 | 0.5–1 天 | done |
-| [FIX-12](./testing.md#fix-12) | P1 | 结束标记 · `llm/sse.ts` | `[DONE]` 在 EOF 前有无换行均被识别，普通末帧不丢 | FIX-05 | 0.25 天 | todo |
+| [FIX-12](./testing.md#fix-12) | P1 | 结束标记 · `llm/sse.ts` | `[DONE]` 在 EOF 前有无换行均被识别，普通末帧不丢 | FIX-05 | 0.25 天 | done |
 | [FIX-07](./testing.md#fix-07) | P1 | 子代理模型同步 · `index.ts`、`tools/subagent.ts` | 切换后主、子请求均使用当前模型，非法切换不改变原值 | — | 0.5 天 | todo |
 | [FIX-08](./testing.md#fix-08) | P1 | 成本统计 · `context/summarize.ts`、`context/compress.ts`、`index.ts` | 四类请求仅累计一次，支持估算、异常和恢复 | FIX-03、FIX-07 | 0.5–1 天 | todo |
 
@@ -78,6 +78,12 @@
 - Windows / Node v26.7.0，基于 ec92a2f。在隔离目录执行 `node --import tsx --test tests/openai.test.ts tests/retry.test.ts tests/usage-parse.test.ts tests/config.test.ts`，修复前退出 1，HTTP 200 错误帧被忽略，partial 错报成功。
 - 修复后同命令退出 0，87 项，87 通过，0 失败，0 跳过。已有文字或工具增量后不重试，退出 1 且错误脱敏，首帧 503 可重试。独立用量末帧和 finish_reason 仍有效。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。822 项，821 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B03 待用户实测。
+
+### FIX-12 · 统一 EOF 与空行的结束标记处理
+
+- Windows / Node v26.7.0，基于 9522a10。在隔离目录执行 `node --import tsx --test tests/sse.test.ts tests/openai.test.ts`，修复前退出 1，末尾没有或仅一个换行时把 [DONE] 当成普通数据。
+- 修复后同命令退出 0，33 项，33 通过，0 失败，0 跳过。零至两个换行、分块、LF 与 CRLF 均不输出结束标记。普通尾帧仅处理一次，损坏 JSON 仍报错。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。828 项，827 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。无专项 B 项。
 
 ## 计划外问题
 

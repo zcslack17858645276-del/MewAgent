@@ -115,6 +115,7 @@ export async function* parseSseStream(
     if (result.payload !== null) yield result.payload;
   }
 
-  const tail = takePayload();
-  if (tail !== null) yield tail;
+  // EOF 视为隐式空行，复用正常帧的结束标记判断。
+  const tail = consumeLine("");
+  if (tail.payload !== null) yield tail.payload;
 }

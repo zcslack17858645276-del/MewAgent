@@ -111,3 +111,11 @@ test("SSE：signal 已中止时以 AbortError 结束", async () => {
     (error: unknown) => error instanceof Error && error.name === "AbortError",
   );
 });
+
+for (const tail of ["", "\n", "\n\n", "\r\n", "\r\n\r\n"]) {
+  test("SSE 分块结束标记 + " + JSON.stringify(tail), async () => {
+    const chunks = ["data: ok\r\n\r\ndata: [D", "ONE]", ...tail];
+    assert.deepEqual(await collect(chunks), ["ok"]);
+    assert.deepEqual(await collect(["data: {\"tail\":1}", ...tail]), ['{"tail":1}']);
+  });
+}
