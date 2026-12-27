@@ -139,6 +139,10 @@
 - 修复后同命令退出 0，45 项，45 通过，0 失败，0 跳过。七类快照的目录、字节、mtime 均一致，损坏文件有标识，正常启动仍迁移，带摘要会话仍可恢复。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。873 项，872 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。无专项 B 项。
 
+### S5 复核补测
+
+- S5 复核 FIX-05（基于 5efa5a0，Windows Node v26.7.0）沿用上方同编号命令，修复前退出 1。修复非用户触发的 AbortError、错误结束原因和非独立用量帧后的断流误报，已有增量不再重试。复测退出 0，tests 98 / pass 98 / fail 0 / skipped 0。类型检查、全量、构建均退出 0，tests 876 / pass 875 / fail 0 / skipped 1（Windows POSIX 0600）。
+
 ## 计划外问题
 
 暂无。发现范围外问题先记录现象、影响和建议归属，不混入当前修复。

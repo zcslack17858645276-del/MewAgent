@@ -166,6 +166,7 @@ export function aggregateToolCallDeltas(deltas: readonly ToolCallDelta[]): ToolC
 }
 
 interface DeltaChunk {
+  usageOnly?: boolean;
   content: string;
   toolCallDeltas: ToolCallDelta[];
   finishReason: string | null;
@@ -236,11 +237,16 @@ function readDeltaChunk(payload: string): DeltaChunk {
   if (usage !== null) chunk.usage = usage;
 
   const choices = parsed.choices;
-  if (!Array.isArray(choices) || choices.length === 0) return chunk;
+  if (!Array.isArray(choices)) return chunk;
+  if (choices.length === 0) {
+    chunk.usageOnly = usage !== null;
+    return chunk;
+  }
   const first = choices[0];
   if (!isRecord(first)) return chunk;
 
   if (typeof first.finish_reason === "string" && first.finish_reason !== "") {
+    if (first.finish_reason === "error") throw new Error("服务返回异常结束标记。");
     chunk.finishReason = first.finish_reason;
   }
 
@@ -375,7 +381,7 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
           for await (const payload of stream) {
             throwIfAborted(signal);
             const chunk = readDeltaChunk(payload);
-            usageTail = chunk.usage !== undefined && chunk.content === "" && chunk.toolCallDeltas.length === 0;
+            usageTail = chunk.usageOnly === true;
             if (chunk.usage !== undefined) usage = chunk.usage;
             if (chunk.content !== "") {
               outputStarted = true;
@@ -392,7 +398,6 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
           if (!done && !usageTail && finishReason === null) throw new Error("响应流提前结束。");
         } catch (error) {
           throwIfAborted(signal);
-          if (error instanceof Error && error.name === "AbortError") throw error;
           const detail = error instanceof Error ? error.message : String(error);
           const safe = config.apiKey ? detail.replaceAll(config.apiKey, "[REDACTED]") : detail;
           const message = `回答未完成，流式响应出错：${truncate(safe)}`;
@@ -413,7 +418,17 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
       };
 
       const retry = config.retry;
-      return withRetry(runAttempt, {
+      return withRetry(async () => {
+        try {
+          return await runAttempt();
+        } catch (error) {
+          // 只有调用方的信号能表示主动取消，服务端中止仍属于请求失败。
+          if (error instanceof Error && error.name === "AbortError" && !signal?.aborted) {
+            throw Object.assign(new Error("回答未完成，服务意外中止了请求。"), { name: "LlmStreamError" });
+          }
+          throw error;
+        }
+      }, {
         policy: {
           ...(retry?.policy ?? {}),
           ...(retry?.maxRetries === undefined ? {} : { maxRetries: retry.maxRetries }),

@@ -493,3 +493,15 @@ test("无结束标记的半段响应报错，明确 finish_reason 可独立结�
   const valid = createHarness([{ chunks: [deltaChunk("ok"), 'data: {"choices":[{"finish_reason":"stop"}]}'] }]);
   assert.equal((await chatOnce(valid)).content, "ok");
 });
+
+for (const [name, response] of [
+  ["非用户取消", { chunks: [deltaChunk("partial")], streamError: Object.assign(new Error("transport"), { name: "AbortError" }) }],
+  ["异常结束原因", { chunks: [deltaChunk("partial"), 'data: {"choices":[{"finish_reason":"error"}]}\n\n', DONE] }],
+  ["非独立 usage 帧", { chunks: [deltaChunk("partial"), 'data: {"choices":[{"delta":{}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\n'] }],
+] as const) {
+  test("异常断流不误判成功或取消：" + name, async () => {
+    const harness = createHarness([response]);
+    await assert.rejects(chatOnce(harness), { name: "LlmStreamError", message: /未完成/ });
+    assert.equal(harness.calls.length, 1);
+  });
+}
