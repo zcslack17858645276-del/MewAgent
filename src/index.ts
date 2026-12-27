@@ -47,7 +47,7 @@ import type { HookDefinition } from "./hooks/config.js";
 import { hookFailureWarnings, runHooks } from "./hooks/runner.js";
 import { loadMcpRuntime } from "./mcp/runtime.js";
 import { createPermissionGate } from "./safety/permissions.js";
-import { EMPTY_SESSION_USAGE, createSessionId, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
+import { EMPTY_SESSION_USAGE, createSessionId, inspectSessions, listSessions, loadLatestSession, loadSessionById, saveSession } from "./session/store.js";
 import type { SessionIndexEntry, SessionLoadResult } from "./session/store.js";
 import type { Gate, LlmClient, Message, ToolResult } from "./types.js";
 import { createDefaultRegistry } from "./tools/index.js";
@@ -518,6 +518,13 @@ export async function main(
       return 0;
     }
 
+    const version = readPackageVersion();
+    if (options.listSessions) {
+      const workspace = resolveWorkspacePath(cwd, options.workspace);
+      write(formatSessionList(version, workspace, inspectSessions(workspace)));
+      return 0;
+    }
+
     // 两种加载器都只填未定义项，因此按优先级从高到低加载。
     const loadEnv = deps.loadDotEnv ?? loadDotEnv;
     for (const envPath of resolveEnvFilePaths(cwd, env)) {
@@ -539,14 +546,6 @@ export async function main(
       );
     }
 
-    const version = readPackageVersion();
-    // V2-2-2：--list 是纯只读命令，不需要模型/API key，也不启动 TUI（非 TTY 也可用）。
-    if (options.listSessions) {
-      const workspace = resolveWorkspacePath(cwd, options.workspace);
-      const listed = listSessions(workspace);
-      write(formatSessionList(version, workspace, listed.sessions));
-      return 0;
-    }
     const interactive = !options.print && stdinIsTTY && stdoutIsTTY;
     if (options.setup && !interactive) {
       throw new CliError(

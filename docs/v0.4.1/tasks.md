@@ -39,7 +39,7 @@
 |---|---|---|---|---|---|---|
 | [FIX-06](./testing.md#fix-06) | P0 | 诊断与发布互斥 · `.github/workflows/release.yml` | 冲突提前失败，默认校验和诊断均不发布，两个发布步骤共用判据 | — | 0.25 天 | done |
 | [FIX-15](./testing.md#fix-15) | P2 | 阶段标签 · `.github/workflows/release.yml` | 阶段标签不比较正式版本且不发布，正式标签版本不一致仍失败 | FIX-06 | 0.25 天 | done |
-| [FIX-14](./testing.md#fix-14) | P2 | 只读列表 · `session/store.ts`、`index.ts` | `--list` 不重建、不迁移、不写入，正常恢复仍支持历史格式 | FIX-02 | 0.5 天 | todo |
+| [FIX-14](./testing.md#fix-14) | P2 | 只读列表 · `session/store.ts`、`index.ts` | `--list` 不重建、不迁移、不写入，正常恢复仍支持历史格式 | FIX-02 | 0.5 天 | done |
 
 ## S5 · 候选验收
 
@@ -132,6 +132,12 @@
 - Windows / Node v26.7.0，基于 e7a5157。在隔离目录执行 `node --import tsx --test tests/release-workflow.test.ts tests/packaging.test.ts`，修复前退出 1，版本检查条件覆盖所有标签。
 - 修复后同命令退出 0，17 项，17 通过，0 失败，0 跳过。模拟 v0.4-s1 跳过版本比对，v0.4.1 配 0.4.0 拒绝，配 0.4.1 通过，允许的模拟发布步骤数依次 0、0、2。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。866 项，865 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B09 待真实非发布运行记录。
+
+### FIX-14 · 仅在内存中查询会话列表
+
+- Windows / Node v26.7.0，基于 cbd35e7。在隔离目录执行 `node --import tsx --test tests/config-resume.test.ts tests/session-store-v2.test.ts tests/session-v3.test.ts`，修复前退出 1，空目录产生索引，损坏索引被重写，旧文件触发迁移或备份。
+- 修复后同命令退出 0，45 项，45 通过，0 失败，0 跳过。七类快照的目录、字节、mtime 均一致，损坏文件有标识，正常启动仍迁移，带摘要会话仍可恢复。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。873 项，872 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。无专项 B 项。
 
 ## 计划外问题
 

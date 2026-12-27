@@ -600,11 +600,10 @@ npm run dev -- --mock --print "用 hello 工具向 Ada 问好"
 
 ## 会话与上下文压缩
 
-- **会话文件**：`.mewcode/session.json`（当前工作区），每轮 `finally` 落盘，只保存 user/assistant/tool 消息；损坏时自动降级为“新会话”并提示。
-- **恢复**：默认启动时读取上次会话并提示“已恢复 N 条消息”；`--new` 忽略历史。
-- **压缩**：发送给模型前，按“用户轮次”分组；system 永远保留，最新一轮无条件保留，从新到旧累加，直到预算（`MEWCODE_CONTEXT_TOKENS × 0.7`，默认 89600）用完，装不下的旧轮**整轮丢弃**；最新一轮自身超预算时，tool 结果截到 2000 字符、assistant 文本截到 4000 字符。
-- **可观察**：`MEWCODE_CONTEXT_TOKENS=300 MEWCODE_DEBUG=1` 时可以立刻看到 `[压缩] 丢弃 N 轮，tokens X → Y`。
-- **说明**：压缩只作用于“发给模型的副本”，UI 历史与磁盘会话始终保留完整内容；v0.2 计划改为 LLM 摘要压缩（见 `docs/v0.2/plan.md`），v0.1 行为保持不变。
+- 会话保存在当前工作区的 `.mewcode/sessions/<id>.json`，包括完整的用户、助手和工具记录。每轮结束写入一次，后续请求失败也会保留已完成步骤。
+- `--list` 仅读取文件。即使索引缺失或损坏也不会写入，旧版 `session.json` 在正常启动时迁移并留备份。`--resume <id>` 恢复指定会话，`--new` 忽略历史。
+- `/compact` 将早期对话汇总，保留最近两轮原文。摘要与覆盖轮数另存，后续请求只带摘要及未覆盖的对话。
+- 自动压缩以 `MEWCODE_CONTEXT_TOKENS × 0.7` 为预算。摘要失败时按整轮裁剪请求，最新一轮本身过长时限制工具结果和助手文本。磁盘历史保持完整。
 
 ## 错误展示
 
@@ -705,7 +704,7 @@ v0.3.0 已完成（2026-12-04，见 [CHANGELOG.md](https://github.com/zcslack178
 
 v0.4.0 已完成并发布（2026-12-08，见 [CHANGELOG.md](https://github.com/zcslack17858645276-del/MewAgent/blob/main/CHANGELOG.md) 与 [docs/v0.4/acceptance/](https://github.com/zcslack17858645276-del/MewAgent/tree/main/docs/v0.4/acceptance)）：补齐个人版计划的 P2 五项扩展点——**自定义命令**（`~/.mewcode/commands/*.md`）、**Skill**（会话级技能包）、**Hook**（工具/会话事件钩子）、**SubAgent**（独立上下文子 loop）、**Plan 模式**（`/plan` 只读规划）；`src/types.ts` 零改动、零新依赖、项目级扩展默认关闭；发布链路升级为 Trusted Publishing（OIDC + provenance）。
 
-v0.4.1 稳定性修复进展见[看板](docs/v0.4.1/tasks.md)。[S1](docs/v0.4.1/acceptance/s1.md)、[S2](docs/v0.4.1/acceptance/s2.md)、[S3](docs/v0.4.1/acceptance/s3.md) 自动回归通过，[真实验收](docs/v0.4.1/acceptance/B-items.md) 待完成。
+v0.4.1 稳定性修复进展见[看板](docs/v0.4.1/tasks.md)。[S1](docs/v0.4.1/acceptance/s1.md)、[S2](docs/v0.4.1/acceptance/s2.md)、[S3](docs/v0.4.1/acceptance/s3.md)、[S4](docs/v0.4.1/acceptance/s4.md) 自动回归通过，[真实验收](docs/v0.4.1/acceptance/B-items.md) 待完成。
 
 不做（v0.4 仍不做）：多模型路由、Agent Teams、Git Worktree 隔离、桌面 GUI / OpenTUI、图片多模态、Skill/Hook 市场与安装器、把 MewAgent 作为 MCP server 供他人接入。
 

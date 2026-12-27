@@ -747,47 +747,55 @@ function archiveLegacyFile(legacyPath: string): void {
   }
 }
 
-/**
- * 旧版单会话文件迁移（v1/v2 均可）。
- *
- * 成功返回新会话 id；损坏时备份 `.bak` 并同时返回原因，但**不删除源文件**。
- */
+/** 单独读取旧文件，查询与迁移共用校验，备份仅由迁移路径执行。 */
+function readLegacySession(legacyPath: string): ParsedSession | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(legacyPath, "utf8"));
+  } catch (error) {
+    return error instanceof SyntaxError
+      ? "旧会话文件不是合法 JSON。"
+      : `无法读取旧会话文件：${describeError(error)}`;
+  }
+  if (!isRecord(parsed)) return "旧会话文件顶层不是对象。";
+  const version = parsed["version"];
+  if (version !== LEGACY_SESSION_VERSION && version !== SESSION_VERSION) {
+    return `不支持的旧会话版本：${String(version)}。`;
+  }
+  return parseSessionPayload(parsed);
+}
+
+/** --list 直接读取正文，不重建索引，不分配尚不能用于恢复的会话 ID。 */
+export function inspectSessions(workspace: string): readonly SessionIndexEntry[] {
+  const cached = new Map(readIndex(workspace)?.sessions.map((entry) => [entry.id, entry]));
+  const entries = readSessionIds(resolveSessionsDir(workspace)).map((id): SessionIndexEntry => {
+    const data = tryReadSessionData(workspace, id);
+    if (data) return toEntry(data);
+    const meta = cached.get(id) ?? { id, title: "无法读取", createdAt: "", updatedAt: "", messageCount: 0 };
+    return { ...meta, corrupt: "会话文件损坏或无法读取。" };
+  });
+  const legacyPath = resolveLegacySessionPath(workspace);
+  if (existsSync(legacyPath)) {
+    const legacy = readLegacySession(legacyPath);
+    const id = "session.json";
+    entries.push(typeof legacy === "string"
+      ? { id, title: "旧会话", corrupt: legacy, createdAt: "", updatedAt: "", messageCount: 0 }
+      : {
+          id, title: `${legacy.title ?? deriveTitle(legacy.messages)}（旧会话，正常启动时迁移）`,
+          createdAt: legacy.createdAt, updatedAt: legacy.updatedAt ?? legacy.createdAt,
+          messageCount: legacy.messages.length,
+        });
+  }
+  return sortEntries(entries);
+}
+
 function ensureLegacyMigrated(workspace: string): {
   readonly migratedId?: string;
   readonly corrupt?: string;
 } {
   const legacyPath = resolveLegacySessionPath(workspace);
-  if (!existsSync(legacyPath)) {
-    return {};
-  }
-
-  let raw: string;
-  try {
-    raw = readFileSync(legacyPath, "utf8");
-  } catch (error) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: `无法读取旧会话文件：${describeError(error)}` };
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: `旧会话文件不是合法 JSON：${describeError(error)}` };
-  }
-  if (!isRecord(parsed)) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: "旧会话文件顶层不是对象。" };
-  }
-
-  const version = parsed["version"];
-  if (version !== LEGACY_SESSION_VERSION && version !== SESSION_VERSION) {
-    backupLegacyFile(legacyPath);
-    return { corrupt: `不支持的旧会话版本：${String(version)}。` };
-  }
-
-  const payload = parseSessionPayload(parsed);
+  if (!existsSync(legacyPath)) return {};
+  const payload = readLegacySession(legacyPath);
   if (typeof payload === "string") {
     backupLegacyFile(legacyPath);
     return { corrupt: payload };
