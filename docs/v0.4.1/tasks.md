@@ -28,7 +28,7 @@
 
 | ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
 |---|---|---|---|---|---|---|
-| [FIX-09](./testing.md#fix-09) | P1 | 分段读取 · `tools/fs.ts` | 按提示续读能重建正文，长单行可前进，完整输出 ≤30,720 字节 | — | 0.5 天 | todo |
+| [FIX-09](./testing.md#fix-09) | P1 | 分段读取 · `tools/fs.ts` | 按提示续读能重建正文，长单行可前进，完整输出 ≤30,720 字节 | — | 0.5 天 | done |
 | [FIX-10](./testing.md#fix-10) | P1 | 子代理输出 · `tools/subagent.ts` | 按 UTF-8 字节限制完整结果，截断不拆字符 | — | 0.25 天 | todo |
 | [FIX-11](./testing.md#fix-11) | P1 | MCP 分页 · `mcp/client.ts`、`mcp/runtime.ts` | 取齐所有页，游标循环、超时和后续页失败可控 | — | 0.5–1 天 | todo |
 | [FIX-13](./testing.md#fix-13) | P1 | 配置优先级 · `config.ts`、`index.ts` | 逐层移除同名项，核对最终生效值和缺省行为 | — | 0.5 天 | todo |
@@ -96,6 +96,12 @@
 - Windows / Node v26.7.0，基于 6a4be9d。在隔离目录执行 `node --import tsx --test tests/cost.test.ts tests/context-summarize.test.ts tests/commands-compact.test.ts tests/session-v3.test.ts`，修复前退出 1，手动与自动摘要 11+9 记为零，子代理异常漏计。
 - 修复后同命令退出 0，71 项，71 通过，0 失败，0 跳过。摘要实测 20，主子合计后 40（含子代理 7），恢复续算 43，清空归零。缺失估算、失败保留和复用不重计均通过。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。833 项，832 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B06 待服务账单对照。
+
+### FIX-09 · 按未读行列续读并限制整页字节
+
+- Windows / Node v26.7.0，基于 711c348。在隔离目录执行 `node --import tsx --test tests/fs.test.ts`，修复前退出 1，原输出超限，column 未生效。
+- 修复后同命令退出 0，27 项，27 通过，0 失败，0 跳过。逐页复原 30700 字符首行、无末尾换行、中文表情和超长单行，标题及提示计入 30720 字节，越界有提示。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。838 项，837 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。无专项 B 项。
 
 ## 计划外问题
 

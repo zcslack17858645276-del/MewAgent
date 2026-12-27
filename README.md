@@ -446,7 +446,7 @@ MewAgent/
 
 | 工具 | 作用 | 只读 | 关键行为 |
 | --- | --- | --- | --- |
-| `read_file` | 读文件 | ✅ | 输出行号；支持 `offset`/`limit`；单次最多 30KB，截断时给出续读提示 |
+| `read_file` | 读文件 | ✅ | 输出行号；支持 `offset`/`limit`。超长行按提示同时传 `offset` 和 `column`（行内 Unicode 码点从 1 起算），含提示最多 30 KiB |
 | `write_file` | 写文件（覆盖/新建） | ❌ 需审批 | 自动建父目录；先写临时文件再原子替换 |
 | `edit_file` | 精确替换文本 | ❌ 需审批 | 默认要求唯一匹配；支持 `replace_all`；保留 CRLF；成功后输出红绿 diff |
 | `glob` | 按模式找文件 | ✅ | 支持 `*`/`?`/`**`/`[abc]`；跳过 `.git`、`node_modules`；最多 200 条 |

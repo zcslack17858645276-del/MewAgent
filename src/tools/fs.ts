@@ -142,51 +142,61 @@ function countOccurrences(haystack: string, needle: string): { count: number; fi
   return { count, firstIndex };
 }
 
-interface NumberedLines {
-  readonly text: string;
-  readonly lastLine: number;
-  readonly truncatedByBytes: boolean;
+/** 续读以码点定位，避免 UTF-16 下标切断表情。 */
+function fromColumn(text: string, column: number): string {
+  if (column === 1) return text;
+  let current = 1;
+  let index = 0;
+  for (const char of text) {
+    if (current === column) return text.slice(index);
+    current++;
+    index += char.length;
+  }
+  throw inputError(`column ${column} 超出行长度。\n下一步：使用上次返回的 offset 和 column 继续读取。`);
 }
 
-/** 把若干行渲染成 `   N│内容`，超过字节上限时截断当前行并停止。 */
-function buildNumberedLines(lines: readonly string[], startLine: number): NumberedLines {
+function readPage(
+  lines: readonly string[], count: number, start: number, column: number, limit: number,
+  rel: string, crlf: boolean,
+): string {
+  const header = (last: number) =>
+    `${rel}（第 ${start}–${last} 行，共 ${count} 行${crlf ? "，CRLF 换行" : ""}）`;
+  const cut = `\n…（输出已截断：单次最多 ${MAX_TOOL_OUTPUT_BYTES} 字节）`;
+  const more = (last: number) => last < count
+    ? `\n…（还有 ${count - last} 行未显示；用 offset=${last + 1} 继续读取）` : "";
+  const resume = (next: number) => `\n…（用 offset=${start}, column=${next} 继续读取）`;
   const parts: string[] = [];
-  let bytes = 0;
-  let lastLine = startLine - 1;
-  let truncatedByBytes = false;
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const lineNo = startLine + index;
-    const prefix = `${String(lineNo).padStart(5, " ")}│`;
-    const prefixBytes = byteLength(prefix);
-    const sepBytes = parts.length === 0 ? 0 : 1;
-    const room = MAX_TOOL_OUTPUT_BYTES - bytes - sepBytes;
-    const line = lines[index] ?? "";
-    const lineBytes = byteLength(line);
-
-    if (prefixBytes + lineBytes <= room) {
-      parts.push(prefix + line);
-      bytes += sepBytes + prefixBytes + lineBytes;
-      lastLine = lineNo;
+  const end = Math.min(count, start + limit - 1);
+  let used = 0;
+  for (let row = start; row <= end; row++) {
+    const prefix = `\n${String(row).padStart(5, " ")}│`;
+    const value = fromColumn(lines[row - 1]!, row === start ? column : 1);
+    const bytes = byteLength(prefix) + byteLength(value);
+    const notes = (row < end ? cut : "") + more(row);
+    if (used + bytes + byteLength(header(row) + notes) <= MAX_TOOL_OUTPUT_BYTES) {
+      parts.push(prefix, value);
+      used += bytes;
       continue;
     }
-
-    // 单行就超出剩余预算：按字符裁剪，保留前缀与省略号。
-    const bodyBudget = Math.max(0, room - prefixBytes - 3);
-    let cut = "";
-    for (const char of line) {
-      if (byteLength(cut + char) > bodyBudget) {
-        break;
-      }
-      cut += char;
+    // 已有完整行时让下一页从本行开头开始，仅首行放不下时才分列。
+    if (row > start) return header(row - 1) + parts.join("") + cut + more(row - 1);
+    const head = header(row) + prefix;
+    // 列提示可能比整行提示更短，仍须给下一页留下至少一个码点。
+    let room = Math.min(
+      byteLength(value) - 1,
+      MAX_TOOL_OUTPUT_BYTES - byteLength(head + cut + resume(column + value.length)),
+    );
+    let next = column;
+    let index = 0;
+    for (const char of value) {
+      room -= byteLength(char);
+      if (room < 0) break;
+      index += char.length;
+      next++;
     }
-    parts.push(`${prefix}${cut}…`);
-    lastLine = lineNo;
-    truncatedByBytes = true;
-    break;
+    return head + value.slice(0, index) + cut + resume(next);
   }
-
-  return { text: parts.join("\n"), lastLine, truncatedByBytes };
+  return header(end) + parts.join("") + more(end);
 }
 
 /** 统计文本行数：末尾换行不产生额外的空行（空内容记 0 行）。 */
@@ -202,12 +212,13 @@ function countTextLines(text: string): number {
 export const readFileTool: ToolDefinition = {
   name: "read_file",
   description:
-    "读取工作区内的文本文件，返回带行号的内容（行号从 1 起）。大文件或长输出会被截断，可用 offset/limit 分段读取；不确定路径时先用 glob 查找。",
+    "读取工作区内的文本文件，返回带行号的内容（行号从 1 起）。大文件或长输出会被截断，可用 offset/limit 分段读取，超长行按提示同时传 offset 和 column；不确定路径时先用 glob 查找。",
   parameters: {
     type: "object",
     properties: {
       path: { type: "string", description: "相对工作区的文件路径，例如 src/index.ts" },
       offset: { type: "integer", description: "起始行号（从 1 起，默认 1）", minimum: 1 },
+      column: { type: "integer", description: "起始行内的 Unicode 码点位置（从 1 起，仅续读长行时传）", minimum: 1 },
       limit: { type: "integer", description: `最多读取的行数（默认 ${DEFAULT_READ_LIMIT}）`, minimum: 1 },
     },
     required: ["path"],
@@ -217,7 +228,9 @@ export const readFileTool: ToolDefinition = {
     safeRun("读取文件", () => {
       const rawPath = nonEmptyStringArg(args, "path", '例如 "src/index.ts"（相对工作区）。');
       const absolute = resolveInside(ctx.workspace, rawPath);
-      const rel = displayPath(ctx.workspace, absolute);
+      const display = displayPath(ctx.workspace, absolute);
+      const rel = display.length > 1024 ? Array.from(display).slice(0, 1024).join("") + "…" : display;
+      const column = integerArg(args, "column", "column 是从 1 起算的行内位置。") ?? 1;
       const offset = integerArg(args, "offset", "offset 是 1 起算的起始行号，例如 120。") ?? 1;
       const limit =
         integerArg(args, "limit", "limit 是本次最多读取的行数，例如 200。") ?? DEFAULT_READ_LIMIT;
@@ -251,24 +264,7 @@ export const readFileTool: ToolDefinition = {
         );
       }
 
-      const start = offset;
-      const end = Math.min(lineCount, offset + limit - 1);
-      const slice = allLines.slice(start - 1, end);
-      const built = buildNumberedLines(slice, start);
-
-      const header =
-        `${rel}（第 ${start}–${built.lastLine} 行，共 ${lineCount} 行${isCrlf ? "，CRLF 换行" : ""}）`;
-      const notes: string[] = [];
-      if (built.truncatedByBytes) {
-        notes.push(`…（输出已截断：单次最多 ${MAX_TOOL_OUTPUT_BYTES} 字节）`);
-      }
-      // 续读位置按"实际渲染到的行"算，而不是按 limit 算：字节截断时二者不同，
-      // 按 limit 给 offset 会跳过中间从未展示过的行。
-      if (built.lastLine < lineCount) {
-        notes.push(`…（还有 ${lineCount - built.lastLine} 行未显示；用 offset=${built.lastLine + 1} 继续读取）`);
-      }
-
-      return { ok: true, output: [header, built.text, ...notes].filter((part) => part !== "").join("\n") };
+      return { ok: true, output: readPage(allLines, lineCount, offset, column, limit, rel, isCrlf) };
     }),
 };
 
