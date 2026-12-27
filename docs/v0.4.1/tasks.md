@@ -37,7 +37,7 @@
 
 | ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
 |---|---|---|---|---|---|---|
-| [FIX-06](./testing.md#fix-06) | P0 | 诊断与发布互斥 · `.github/workflows/release.yml` | 冲突提前失败，默认校验和诊断均不发布，两个发布步骤共用判据 | — | 0.25 天 | todo |
+| [FIX-06](./testing.md#fix-06) | P0 | 诊断与发布互斥 · `.github/workflows/release.yml` | 冲突提前失败，默认校验和诊断均不发布，两个发布步骤共用判据 | — | 0.25 天 | done |
 | [FIX-15](./testing.md#fix-15) | P2 | 阶段标签 · `.github/workflows/release.yml` | 阶段标签不比较正式版本且不发布，正式标签版本不一致仍失败 | FIX-06 | 0.25 天 | todo |
 | [FIX-14](./testing.md#fix-14) | P2 | 只读列表 · `session/store.ts`、`index.ts` | `--list` 不重建、不迁移、不写入，正常恢复仍支持历史格式 | FIX-02 | 0.5 天 | todo |
 
@@ -120,6 +120,12 @@
 - Windows / Node v26.7.0，基于 f623f54。在隔离目录执行 `node --import tsx --test tests/config.test.ts tests/user-config.test.ts`，修复前退出 1，内存加载得到用户层值而非项目层值。
 - 修复后同命令退出 0，53 项，52 通过，0 失败，1 跳过。CLI、系统、项目、用户环境、用户 JSON 和默认逐层移除后值正确，空值回落、非法值、缺模型和路径去重通过。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。854 项，853 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B08 待跨工作区实测。
+
+### FIX-06 · 使诊断与实际发布互斥
+
+- Windows / Node v26.7.0，基于 6adb762。在隔离目录执行 `node --import tsx --test tests/release-workflow.test.ts`，修复前退出 1，正式标签两个开关同时为真时 guard 退出 0 且允许发布。
+- 修复后同命令退出 0，9 项，9 通过，0 失败，0 跳过。冲突在 guard 退出 1，校验和诊断不允许发布。npm 与 GitHub Release 共用 release 输出，脚本仅离线判定。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。863 项，862 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B09 待真实非发布运行记录。
 
 ## 计划外问题
 

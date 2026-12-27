@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.check.outputs.release }}
+      diagnose: ${{ steps.check.outputs.diagnose }}
       reason: ${{ steps.check.outputs.reason }}
     steps:
       - name: Check tag shape
@@ -45,23 +46,37 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           EVENT: ${{ github.event_name }}
           MANUAL_PUBLISH: ${{ inputs.publish }}
+          MANUAL_DIAGNOSE: ${{ inputs.diagnose }}
         run: |
           set -euo pipefail
+          release=false
+          diagnose=false
+          formal=false
           if [[ "$REF_TYPE" == "tag" && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "reason=发布 tag $REF_NAME" >> "$GITHUB_OUTPUT"
-          elif [[ "$EVENT" == "workflow_dispatch" && "$MANUAL_PUBLISH" == "true" ]]; then
-            if [[ "$REF_TYPE" == "tag" && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "release=true" >> "$GITHUB_OUTPUT"
-              echo "reason=手动发布 tag $REF_NAME" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::手动发布要求当前 ref 是 vX.Y.Z tag（当前 $REF_TYPE/$REF_NAME）"
+            formal=true
+          fi
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$MANUAL_PUBLISH" == "true" && "$MANUAL_DIAGNOSE" == "true" ]]; then
+              echo "::error::publish 和 diagnose 互斥，请仅选择一项"
               exit 1
             fi
-          else
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "reason=非发布 tag（$REF_TYPE/$REF_NAME），只校验不发布" >> "$GITHUB_OUTPUT"
+            if [[ "$MANUAL_PUBLISH" == "true" ]]; then
+              if [[ "$formal" != "true" ]]; then
+                echo "::error::手动发布要求当前 ref 是 vX.Y.Z tag"
+                exit 1
+              fi
+              release=true
+            elif [[ "$MANUAL_DIAGNOSE" == "true" ]]; then
+              diagnose=true
+            fi
+          elif [[ "$EVENT" == "push" && "$formal" == "true" ]]; then
+            release=true
           fi
+          {
+            echo "release=$release"
+            echo "diagnose=$diagnose"
+            echo "reason=正式标签 $formal，诊断 $diagnose，发布 $release"
+          } >> "$GITHUB_OUTPUT"
 
   publish:
     name: 校验并发布 npm
@@ -137,7 +152,7 @@ jobs:
           NODE
 
       - name: Diagnose trusted publishing (OIDC exchange)
-        if: inputs.diagnose == true
+        if: needs.guard.outputs.diagnose == 'true'
         run: |
           set -euo pipefail
           node --input-type=module -e '
@@ -164,11 +179,11 @@ jobs:
           '
 
       - name: Publish to npm (provenance)
-        if: inputs.publish == true || (github.event_name == 'push' && needs.guard.outputs.release == 'true')
+        if: needs.guard.outputs.release == 'true'
         run: npm publish --provenance --access public
 
       - name: Create GitHub Release
-        if: inputs.publish == true || (github.event_name == 'push' && needs.guard.outputs.release == 'true')
+        if: needs.guard.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
