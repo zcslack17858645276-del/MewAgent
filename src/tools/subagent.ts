@@ -26,7 +26,7 @@ export const SUBAGENT_TOOL_NAME = "subagent";
 export const SUBAGENT_DEFAULT_MAX_STEPS = 10;
 export const SUBAGENT_MAX_STEPS_LIMIT = 15;
 /** 回填给主代理的结果上限，与工具输出的通用 30KB 约定一致。 */
-export const SUBAGENT_RESULT_MAX_CHARS = 30 * 1024;
+export const SUBAGENT_RESULT_MAX_BYTES = 30 * 1024;
 /** 单次子代理用量超过该值时在结果末尾加提示（ADR-0002 §2.4）。 */
 export const SUBAGENT_USAGE_NOTICE_THRESHOLD = 40_000;
 
@@ -113,7 +113,7 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
         }
         return { ok: true, output: formatSubagentResult(result, maxSteps) };
       } catch (error) {
-        return { ok: false, output: `Error: 子代理执行失败：${describeError(error)}` };
+        return { ok: false, output: truncateSubagentResult(`Error: 子代理执行失败：${describeError(error)}`) };
       } finally {
         options.onProgress?.("end");
       }
@@ -176,11 +176,11 @@ export function formatSubagentResult(result: AgentLoopResult, maxSteps: number):
   const finalText = lastAssistantText(result.messages);
   const usageText = usage === undefined ? "" : `，${formatUsage(usage)}`;
   const body = finalText === "" ? "（子代理没有返回文本）" : finalText;
-  let output = `${header}（${steps} 步${usageText}）：\n${body}`;
-  if (usage !== undefined && usage.totalTokens > SUBAGENT_USAGE_NOTICE_THRESHOLD) {
-    output += `\n\n提示：本次子代理消耗 ${usage.totalTokens} token，已超过单次建议上限；再拆分任务可以避免单步过长。`;
-  }
-  return truncateSubagentResult(output);
+  const output = `${header}（${steps} 步${usageText}）：\n${body}`;
+  const notice = usage !== undefined && usage.totalTokens > SUBAGENT_USAGE_NOTICE_THRESHOLD
+    ? `\n\n提示：本次子代理消耗 ${usage.totalTokens} token，已超过单次建议上限；再拆分任务可以避免单步过长。`
+    : "";
+  return truncateSubagentResult(output, SUBAGENT_RESULT_MAX_BYTES - Buffer.byteLength(notice)) + notice;
 }
 
 function formatHeader(result: AgentLoopResult, maxSteps: number): string {
@@ -212,14 +212,13 @@ function lastAssistantText(messages: readonly Message[]): string {
   return "";
 }
 
-/** 超 30KB 截断，但保留尾部标记（截断后会再拼标记，保证总长不超过上限）。 */
-export function truncateSubagentResult(output: string): string {
-  if (output.length <= SUBAGENT_RESULT_MAX_CHARS) {
-    return output;
-  }
-  const marker = `\n…（子代理结果超过 ${SUBAGENT_RESULT_MAX_CHARS / 1024}KB，已截断）`;
-  const keep = SUBAGENT_RESULT_MAX_CHARS - marker.length;
-  return `${output.slice(0, keep)}${marker}`;
+/** Buffer.write 只写入完整的 UTF-8 字符，尾部预留截断提示。 */
+export function truncateSubagentResult(output: string, budget = SUBAGENT_RESULT_MAX_BYTES): string {
+  if (Buffer.byteLength(output) <= budget) return output;
+  const marker = "\n…（子代理结果超过 30KB，已截断）";
+  const prefix = Buffer.alloc(budget - Buffer.byteLength(marker));
+  const length = prefix.write(output);
+  return prefix.toString("utf8", 0, length) + marker;
 }
 
 function describeError(error: unknown): string {

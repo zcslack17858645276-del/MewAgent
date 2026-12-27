@@ -29,7 +29,7 @@
 | ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
 |---|---|---|---|---|---|---|
 | [FIX-09](./testing.md#fix-09) | P1 | 分段读取 · `tools/fs.ts` | 按提示续读能重建正文，长单行可前进，完整输出 ≤30,720 字节 | — | 0.5 天 | done |
-| [FIX-10](./testing.md#fix-10) | P1 | 子代理输出 · `tools/subagent.ts` | 按 UTF-8 字节限制完整结果，截断不拆字符 | — | 0.25 天 | todo |
+| [FIX-10](./testing.md#fix-10) | P1 | 子代理输出 · `tools/subagent.ts` | 按 UTF-8 字节限制完整结果，截断不拆字符 | — | 0.25 天 | done |
 | [FIX-11](./testing.md#fix-11) | P1 | MCP 分页 · `mcp/client.ts`、`mcp/runtime.ts` | 取齐所有页，游标循环、超时和后续页失败可控 | — | 0.5–1 天 | todo |
 | [FIX-13](./testing.md#fix-13) | P1 | 配置优先级 · `config.ts`、`index.ts` | 逐层移除同名项，核对最终生效值和缺省行为 | — | 0.5 天 | todo |
 
@@ -102,6 +102,12 @@
 - Windows / Node v26.7.0，基于 711c348。在隔离目录执行 `node --import tsx --test tests/fs.test.ts`，修复前退出 1，原输出超限，column 未生效。
 - 修复后同命令退出 0，27 项，27 通过，0 失败，0 跳过。逐页复原 30700 字符首行、无末尾换行、中文表情和超长单行，标题及提示计入 30720 字节，越界有提示。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。838 项，837 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。无专项 B 项。
+
+### FIX-10 · 按 UTF-8 字节限制子代理结果
+
+- Windows / Node v26.7.0，基于 9d9c6e5。在隔离目录执行 `node --import tsx --test tests/subagent.test.ts tests/subagent-status.test.ts`，修复前退出 1，两万汉字结果达到 60000 字节，高用量提示被截掉。
+- 修复后同命令退出 0，29 项，29 通过，0 失败，0 跳过。30720 字节原样，超限正文及错误保留完整码点、截断标记和超过 40k 的提示。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。843 项，842 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。无专项 B 项。
 
 ## 计划外问题
 
