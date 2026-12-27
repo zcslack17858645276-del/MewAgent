@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { writeFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -82,5 +82,41 @@ for (const [ref, publish, diagnose, allowed, expected] of [
       assert.match(result.fields, new RegExp("^release=" + expected + "$", "m"));
       assert.match(result.fields, new RegExp("^diagnose=" + diagnose + "$", "m"));
     } else assert.doesNotMatch(result.fields, /release=true/);
+  });
+}
+
+for (const [ref, version, checkVersion, expectedPublishes] of [
+  ["v0.4-s1", "0.4.1", false, 0],
+  ["v0.4.1", "0.4.1", true, 2],
+  ["v0.4.1", "0.4.0", true, 0],
+] as const) {
+  test("推送 " + ref + " 对照包版本 " + version, (t) => {
+    const result = guard(ref, false, false, "push");
+    assert.equal(result.status, 0, result.log);
+    assert.equal(step("Check version matches tag").match(/^        if: (.*)$/m)?.[1],
+      "needs.guard.outputs.formal == 'true'");
+    assert.ok(workflow.includes("formal: ${{ steps.check.outputs.formal }}"));
+    const formal = /^formal=true$/m.test(result.fields);
+    assert.equal(formal, checkVersion);
+    let valid = true;
+    if (formal) {
+      const cwd = mkdtempSync(path.join(tmpdir(), "mewagent-version-"));
+      t.after(() => rmSync(cwd, { recursive: true, force: true }));
+      writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ version }));
+      const run = spawnSync(bash, ["--noprofile", "--norc", "-c", script("Check version matches tag")], {
+        cwd, encoding: "utf8", windowsHide: true, timeout: 5000,
+        env: { SystemRoot: process.env.SystemRoot, REF_NAME: ref, PATH: path.dirname(process.execPath) },
+      });
+      assert.ifError(run.error);
+      assert.equal(run.status, version === ref.slice(1) ? 0 : 1, run.stdout + run.stderr);
+      valid = run.status === 0;
+    }
+    const publishSteps = ["Publish to npm (provenance)", "Create GitHub Release"];
+    const count = publishSteps.filter((name) => valid && /^release=true$/m.test(result.fields)
+      && step(name).includes("if: needs.guard.outputs.release == 'true'")).length;
+    assert.equal(count, expectedPublishes);
+    for (const name of ["Typecheck", "Test", "Build", "Verify package contents"]) {
+      assert.doesNotMatch(step(name), /^        if:/m);
+    }
   });
 }

@@ -35,6 +35,7 @@ jobs:
     name: 判定是否为发布 tag
     runs-on: ubuntu-latest
     outputs:
+      formal: ${{ steps.check.outputs.formal }}
       release: ${{ steps.check.outputs.release }}
       diagnose: ${{ steps.check.outputs.diagnose }}
       reason: ${{ steps.check.outputs.reason }}
@@ -73,6 +74,7 @@ jobs:
             release=true
           fi
           {
+            echo "formal=$formal"
             echo "release=$release"
             echo "diagnose=$diagnose"
             echo "reason=正式标签 $formal，诊断 $diagnose，发布 $release"
@@ -105,7 +107,7 @@ jobs:
         run: npm ci
 
       - name: Check version matches tag
-        if: github.ref_type == 'tag'
+        if: needs.guard.outputs.formal == 'true'
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |

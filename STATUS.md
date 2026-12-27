@@ -10,10 +10,10 @@
 | 已发布 | `mewagent@0.4.0`（npm latest，MIT，含 provenance）；GitHub Release `v0.4.0` 已创建 |
 | 待发布 | `v0.3.0`（远端 tag 在，补跑 Release run `47481788516` 即可） |
 | 已完成 | v0.4「P2 扩展点」16/16 task（V4-0-1 ~ V4-6-1）；S1–S4 阶段 tag 与 `v0.4.0` 均已推送远端 |
-| 当前阶段 | v0.4.1 已完成 13/15 项代码及自动回归。下一项 S4 · FIX-15 |
+| 当前阶段 | v0.4.1 已完成 14/15 项代码及自动回归。下一项 S4 · FIX-14 |
 | v0.4 范围 | 自定义命令、Skill、Hook、SubAgent、Plan 模式；`src/types.ts` 零改动、零新依赖 |
-| 测试基线 | FIX-06 · 863 项，862 通过，0 失败，1 跳过（Windows POSIX 0600） |
-| 类型/构建 | FIX-06 两项均退出 0 |
+| 测试基线 | FIX-15 · 866 项，865 通过，0 失败，1 跳过（Windows POSIX 0600） |
+| 类型/构建 | FIX-15 两项均退出 0 |
 | 上版验收 | `docs/v0.4/acceptance/v0.4.0-release.md`（A 级 41 项全绿）、`v0.4.0-final.md`、checklist 42 ✅ / 2 ⏳ |
 
 ## tag
@@ -26,7 +26,7 @@
 
 ## 下一步
 
-1. 从当前本地修复分支继续 [S4 · FIX-15](docs/v0.4.1/tasks.md)。各项依次基于前一项提交，未推送、未合并。
+1. 从当前本地修复分支继续 [S4 · FIX-14](docs/v0.4.1/tasks.md)。各项依次基于前一项提交，未推送、未合并。
 2. [B 级实测](docs/v0.4.1/acceptance/B-items.md) 待用户验证，未进行发布或打标签。
 
 ## 旧版发布与遗留（不属于本轮修复）
