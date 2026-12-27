@@ -209,6 +209,28 @@ export function resolveCallTimeoutMs(
   return MCP_CALL_TIMEOUT_MS;
 }
 
+/** 所有页共用原有列表超时，任一页失败都不暴露部分工具。 */
+async function listAllTools(client: Client, name: string, timeoutMs: number): Promise<McpToolInfo[]> {
+  const tools: McpToolInfo[] = [];
+  const seen = new Set<string>();
+  const deadline = Date.now() + timeoutMs;
+  const label = `列出 MCP server "${name}" 工具 `;
+  let cursor: string | undefined;
+  do {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new TimeoutError(`${label}超时（${timeoutMs}ms）`);
+    const page = await withTimeout(
+      client.listTools(cursor === undefined ? undefined : { cursor }), remaining, label,
+    );
+    for (const tool of page.tools) tools.push(toToolInfo(tool));
+    cursor = page.nextCursor;
+    if (cursor === undefined) break;
+    if (seen.has(cursor)) throw new Error(`${label}失败，分页游标重复。请检查服务端分页配置。`);
+    seen.add(cursor);
+  } while (cursor !== undefined);
+  return tools;
+}
+
 async function connectServer(
   name: string,
   config: McpServerConfig,
@@ -228,16 +250,12 @@ async function connectServer(
     );
     try {
       await withTimeout(client.connect(transport), connectTimeoutMs, `连接 MCP server "${name}" `);
-      const listed = await withTimeout(
-        client.listTools(),
-        callTimeoutMs,
-        `列出 MCP server "${name}" 工具 `,
-      );
+      const tools = await listAllTools(client, name, callTimeoutMs);
       return {
         state: {
           name,
           status: "connected",
-          tools: listed.tools.map((tool) => toToolInfo(tool)),
+          tools,
         },
         client,
         transport,

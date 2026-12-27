@@ -61,6 +61,18 @@ async function handle(request) {
     return;
   }
   if (method === "tools/list") {
+    if (MODE.startsWith("pages")) {
+      if (params?.cursor === undefined) {
+        reply(id, { tools: [TOOLS[0]], nextCursor: "cursor-B" });
+      } else if (params.cursor !== "cursor-B" || MODE === "pages-error") {
+        replyError(id, -32602, "invalid second page");
+      } else if (MODE === "pages-loop") {
+        reply(id, { tools: [], nextCursor: "cursor-B" });
+      } else if (MODE !== "pages-timeout") {
+        reply(id, { tools: [TOOLS[3]] });
+      }
+      return;
+    }
     reply(id, { tools: TOOLS });
     return;
   }
