@@ -14,6 +14,7 @@ import {
   writeFileTool,
 } from "../src/tools/fs.js";
 import { ToolRegistry } from "../src/tools/registry.js";
+import { createUnifiedDiff } from "../src/tools/diff.js";
 
 function createWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "mewagent-fs-"));
@@ -268,4 +269,32 @@ test("fs：只读标记与注册表集成", async () => {
     { workspace },
   );
   assert.ok(expectOk(result).includes("integrate.txt（第 1–1 行，共 1 行）"), result.output);
+});
+
+for (const eol of ["\r\n", "\n"]) {
+  for (const [before, old_string, new_string, expected] of [
+    ["a\nb\nc", "\nb", "", "a\nc"],
+    ["a\n中文🙂\nc", "中文🙂\n", "新\r\n行\n", "a\n新\n行\nc"],
+    ["a\nb\nb\nc", "\nb", "🙂", "a🙂🙂\nc"],
+  ] as const) {
+    test("edit_file 字节及预览 " + JSON.stringify([eol, old_string, new_string]), async () => {
+      const file = path.join(workspace, "bytes.txt");
+      writeFileSync(file, Buffer.from(before.replaceAll("\n", eol)));
+      const output = expectOk(await runTool(editFileTool, {
+        path: "bytes.txt", old_string, new_string, replace_all: true,
+      }));
+      assert.deepEqual(readFileSync(file), Buffer.from(expected.replaceAll("\n", eol)));
+      assert.equal(output.slice(output.indexOf("\n") + 1), createUnifiedDiff("bytes.txt", before, expected).text);
+    });
+  }
+}
+
+test("edit_file 换行归一后歧义、零命中或仅匹配 CR 时原字节不变", async () => {
+  const file = path.join(workspace, "mixed.txt");
+  const before = Buffer.from("a\r\nb\na\nb");
+  writeFileSync(file, before);
+  for (const old_string of ["a\nb", "miss", "\r"]) {
+    expectFail(await runTool(editFileTool, { path: "mixed.txt", old_string, new_string: "" }), "下一步");
+    assert.deepEqual(readFileSync(file), before);
+  }
 });

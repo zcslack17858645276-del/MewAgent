@@ -11,7 +11,7 @@
 | ID | 优先级 | 任务与主要文件 | 验收要点 | 依赖 | 估时 | 状态 |
 |---|---|---|---|---|---|---|
 | [FIX-01](./testing.md#fix-01) | P0 | 会话权限隔离 · `safety/permissions.ts`、`index.ts` | 同会话授权复用，`/clear` 后主、子代理重新审批，Plan 和硬拦截有效 | — | 0.5 天 | done |
-| [FIX-04](./testing.md#fix-04) | P0 | 换行符编辑 · `tools/fs.ts`、`tools/diff.ts` | CRLF 跨行删除无孤立回车，预览与实际一致，匹配失败不写入 | — | 0.5 天 | todo |
+| [FIX-04](./testing.md#fix-04) | P0 | 换行符编辑 · `tools/fs.ts`、`tools/diff.ts` | CRLF 跨行删除无孤立回车，预览与实际一致，匹配失败不写入 | — | 0.5 天 | done |
 | [FIX-02](./testing.md#fix-02) | P0 | 手动压缩 · `context/compress.ts`、`index.ts`、`ui/App.tsx`、`session/store.ts` | 完整历史可恢复，最近两轮原文保留，连续摘要不重复，取消无损 | — | 1.5 天 | todo |
 | [FIX-03](./testing.md#fix-03) | P0 | 异常恢复 · `agent/loop.ts`、`ui/App.tsx`、`index.ts` | 后续模型请求失败仍保存已完成调用、结果和用量，恢复不自动重放 | FIX-02 | 1 天 | todo |
 
@@ -54,6 +54,12 @@
 - Windows / Node v26.7.0，基于 a1f09b0。在隔离目录执行 `node --import tsx --test tests/permissions.test.ts tests/session-lifecycle.test.ts tests/plan-mode-gate.test.ts tests/subagent.test.ts`，修复前退出 1，主、子代理在 /clear 后均只审批 1 次，预期 2 次。
 - 修复后同命令退出 0，51 项，51 通过，0 失败，0 跳过。主子双向复用 a，清空后 n 拒写且文件仍为 2。Plan 保持开启，迟到审批、越界、危险命令和 headless 写入均被拒。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。801 项，800 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B01 等待真实终端实测。
+
+### FIX-04 · 统一跨行编辑的换行匹配与预览
+
+- Windows / Node v26.7.0，基于 dd171b5。在隔离目录执行 `node --import tsx --test tests/fs.test.ts tests/diff.test.ts`，修复前退出 1，删除 LF+b 后多出 0d，混合换行歧义也错误写入。
+- 修复后同命令退出 0，31 项，31 通过，0 失败，0 跳过。删除后字节为 61 0d 0a 63，LF、中文表情、首尾跨行、全替换及预览一致，失败不写入。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。808 项，807 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B04 待用户实测。
 
 ## 计划外问题
 

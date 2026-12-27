@@ -362,17 +362,11 @@ export const editFileTool: ToolDefinition = {
       const raw = readFileSync(absolute, "utf8");
       const isCrlf = raw.includes("\r\n");
 
-      // 先按原样找；找不到时把两边统一成 \n 再找（Windows 兼容，方案 §6.5）。
-      let searchText = raw;
-      let searchOld = oldString;
-      let searchNew = newString;
-      let found = countOccurrences(searchText, searchOld);
-      if (found.count === 0) {
-        searchText = normalizeToLf(raw);
-        searchOld = normalizeToLf(oldString);
-        searchNew = normalizeToLf(newString);
-        found = countOccurrences(searchText, searchOld);
-      }
+      // 先统一换行再计数，避免 LF 命中 CRLF 的后半段。
+      const searchText = normalizeToLf(raw);
+      const searchOld = normalizeToLf(oldString);
+      const searchNew = normalizeToLf(newString);
+      const found = countOccurrences(searchText, searchOld);
 
       if (found.count === 0) {
         throw inputError(
@@ -396,16 +390,14 @@ export const editFileTool: ToolDefinition = {
       }
 
       // 写回时保留原文件换行风格：CRLF 文件 → 全部 CRLF；LF 文件 → 全部 LF。
-      const finalContent = isCrlf
-        ? normalizeToLf(replaced).replace(/\n/g, "\r\n")
-        : normalizeToLf(replaced);
+      const finalContent = isCrlf ? replaced.replace(/\n/g, "\r\n") : replaced;
 
       writeFileSync(absolute, finalContent, "utf8");
 
       const header =
         `已替换 ${found.count} 处（${rel}${isCrlf ? "；保留 CRLF 换行" : ""}）：`;
       // S4-1：返回带行号的红绿 diff（UI 会解析并着色，模型也据此确认改动位置）。
-      const diff = createUnifiedDiff(rel, normalizeToLf(searchText), normalizeToLf(replaced));
+      const diff = createUnifiedDiff(rel, raw, finalContent);
       const output = clampBytes(
         `${header}\n${diff.text}`,
         MAX_TOOL_OUTPUT_BYTES,
