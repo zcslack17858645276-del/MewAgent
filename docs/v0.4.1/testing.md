@@ -40,11 +40,12 @@ v0.4.0 发布提交为 `acb3693`，审查起点为 `ab31cc2`。[S0 全量基线]
 
 **S1 · P0 · 会话权限隔离**
 
-`node --import tsx --test tests/permissions.test.ts tests/session-lifecycle.test.ts tests/plan-mode-gate.test.ts tests/subagent.test.ts`
+`node --import tsx --test tests/paths.test.ts tests/permissions.test.ts tests/session-lifecycle.test.ts tests/plan-mode-gate.test.ts tests/subagent.test.ts`
 
 1. 同一会话连续两次申请相同写工具，首次选 `a`。断言只问一次。调用真实 `/clear` 后再申请，审批累计两次。第二次审批选 `n`，确认没有第三次写入。
 2. 分别从主代理、子代理触发新会话首次写入，两者都须重新询问。原有路径检查、危险命令拒绝和 headless 只读规则继续生效。
 3. 开启 Plan 后清空会话，Plan 仍开启。写操作直接被拒，退出 Plan 后同类写操作重新询问。
+4. Windows 上分别用 Node 22 与本机版本核验目录联接。工作区外的已有文件、待创建的深层路径均应拒绝，区内联接仍可读写。
 
 ### FIX-04
 
