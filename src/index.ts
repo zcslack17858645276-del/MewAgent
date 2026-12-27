@@ -518,10 +518,13 @@ export async function main(
       return 0;
     }
 
-    // 加载两处 .env：用户级（默认 ~/.mewcode/.env，供全局安装跨目录使用）在前，
-    // 项目根目录 .env 在后；加载器不覆盖已存在的环境变量，因此项目配置优先。
+    // 两种加载器都只填未定义项，因此按优先级从高到低加载。
     const loadEnv = deps.loadDotEnv ?? loadDotEnv;
     for (const envPath of resolveEnvFilePaths(cwd, env)) {
+      // 与 resolveConfig 的 firstNonEmpty 一致，空值不能挡住下一层。
+      for (const key of ["MEWCODE_MODEL", "MEWCODE_BASE_URL", "MEWCODE_API_KEY"]) {
+        if (env[key]?.trim() === "") delete env[key];
+      }
       loadEnv(envPath);
     }
 

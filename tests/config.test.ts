@@ -431,7 +431,7 @@ test("applyEnvContent：格式非法时报行号与下一步，且不回显值",
   );
 });
 
-test("resolveUserEnvPath / resolveEnvFilePaths：用户级 ~/.mewcode/.env 在前，项目 .env 在后", () => {
+test("resolveUserEnvPath / resolveEnvFilePaths：项目 .env 在前，用户级 ~/.mewcode/.env 在后", () => {
   const home = makeTempDir();
   const cwd = makeTempDir();
   try {
@@ -446,8 +446,8 @@ test("resolveUserEnvPath / resolveEnvFilePaths：用户级 ~/.mewcode/.env 在�
       path.join(path.resolve(home), ".env"),
     );
     assert.deepEqual(resolveEnvFilePaths(cwd, { MEWCODE_HOME: home }), [
-      path.join(path.resolve(home), ".env"),
       path.join(cwd, ".env"),
+      path.join(path.resolve(home), ".env"),
     ]);
     // 项目目录就是用户级目录时去重
     assert.deepEqual(resolveEnvFilePaths(home, { MEWCODE_HOME: home }), [
@@ -459,7 +459,7 @@ test("resolveUserEnvPath / resolveEnvFilePaths：用户级 ~/.mewcode/.env 在�
   }
 });
 
-test("main：依次加载用户级 .env 与项目 .env（用户级在前，项目优先）", async () => {
+test("main：先加载项目 .env 再补用户级缺省值", async () => {
   const cwd = makeTempDir();
   const home = makeTempDir();
   try {
@@ -471,8 +471,8 @@ test("main：依次加载用户级 .env 与项目 .env（用户级在前，项�
     });
     assert.equal(result.code, 0);
     assert.deepEqual(loaded, [
-      path.join(path.resolve(home), ".env"),
       path.join(cwd, ".env"),
+      path.join(path.resolve(home), ".env"),
     ]);
   } finally {
     removeTempDir(cwd);
@@ -1070,5 +1070,57 @@ test("--print 流内报错保留已有文字一次，stderr 脱敏并以非零�
     assert.equal(calls.length, 1);
   } finally {
     removeTempDir(cwd);
+  }
+});
+
+for (const layer of ["cli", "system", "project", "user", "stored", "default"] as const) {
+  test("同名模型和地址逐层回落到 " + layer, async (t) => {
+    const cwd = makeTempDir();
+    const home = makeTempDir();
+    t.after(() => { removeTempDir(cwd); removeTempDir(home); });
+    const url = (name: string) => "https://" + name + ".invalid";
+    const enabled = (name: string) => {
+      const order = ["cli", "system", "project", "user", "stored", "default"];
+      return order.indexOf(name) >= order.indexOf(layer);
+    };
+    const env: NodeJS.ProcessEnv = {
+      MEWCODE_HOME: home,
+      MEWCODE_MODEL: enabled("system") ? "system" : " ",
+      MEWCODE_BASE_URL: enabled("system") ? url("system") : "",
+    };
+    if (enabled("stored")) {
+      writeFileSync(path.join(home, "config.json"), JSON.stringify({ model: "stored", baseUrl: url("stored") }));
+    }
+    const argv = layer === "cli" ? ["--mock", "--model", "cli", "--base-url", url("cli")] : ["--mock"];
+    let effective: string[] = [];
+    const code = await main(argv, {
+      env, cwd, stdinIsTTY: true, stdoutIsTTY: true, writeError: assert.fail,
+      loadDotEnv: (file) => {
+        const name = path.dirname(file) === cwd ? "project" : "user";
+        env.MEWCODE_MODEL ??= enabled(name) ? name : "";
+        env.MEWCODE_BASE_URL ??= enabled(name) ? url(name) : " ";
+      },
+      startTui: async ({ config }) => { effective = [config.model, config.baseUrl]; },
+    });
+    assert.equal(code, 0);
+    assert.deepEqual(effective, layer === "default" ? [DEFAULT_MOCK_MODEL, DEFAULT_BASE_URL] : [layer, url(layer)]);
+  });
+}
+
+test("虚拟项目环境优先且失败提示不带值，测试后恢复环境", () => {
+  const key = "MEWCODE_TEST_LAYER_ONLY";
+  const old = process.env[key];
+  try {
+    delete process.env[key];
+    for (const file of resolveEnvFilePaths("/project", { MEWCODE_HOME: "/user" })) {
+      const name = file.includes("project") ? "project" : "user";
+      applyEnvContent(key + "=" + name, file);
+    }
+    assert.equal(process.env[key], "project");
+    assert.throws(() => applyEnvContent("!bad=fixture-secret", "virtual"),
+      (error: unknown) => error instanceof CliError && !error.message.includes("fixture-secret"));
+  } finally {
+    if (old === undefined) delete process.env[key];
+    else process.env[key] = old;
   }
 });

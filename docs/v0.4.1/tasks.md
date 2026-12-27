@@ -31,7 +31,7 @@
 | [FIX-09](./testing.md#fix-09) | P1 | 分段读取 · `tools/fs.ts` | 按提示续读能重建正文，长单行可前进，完整输出 ≤30,720 字节 | — | 0.5 天 | done |
 | [FIX-10](./testing.md#fix-10) | P1 | 子代理输出 · `tools/subagent.ts` | 按 UTF-8 字节限制完整结果，截断不拆字符 | — | 0.25 天 | done |
 | [FIX-11](./testing.md#fix-11) | P1 | MCP 分页 · `mcp/client.ts`、`mcp/runtime.ts` | 取齐所有页，游标循环、超时和后续页失败可控 | — | 0.5–1 天 | done |
-| [FIX-13](./testing.md#fix-13) | P1 | 配置优先级 · `config.ts`、`index.ts` | 逐层移除同名项，核对最终生效值和缺省行为 | — | 0.5 天 | todo |
+| [FIX-13](./testing.md#fix-13) | P1 | 配置优先级 · `config.ts`、`index.ts` | 逐层移除同名项，核对最终生效值和缺省行为 | — | 0.5 天 | done |
 
 ## S4 · 工程与发布
 
@@ -114,6 +114,12 @@
 - Windows / Node v26.7.0，基于 7b80de3。在隔离目录执行 `node --import tsx --test tests/mcp-client.test.ts tests/mcp-adapter.test.ts tests/commands-mcp.test.ts`，修复前退出 1，两页只取首个 echo，第二页错误被隐藏。
 - 修复后同命令退出 0，44 项，44 通过，0 失败，0 跳过。声明和 /mcp 同时可见 echo 与 big，游标重复、后页异常和超时仅停用该服务。原有 300ms 启动断言曾超时，未改阈值重跑通过。
 - `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。847 项，846 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B07 待远端验证。
+
+### FIX-13 · 优先加载项目配置并跳过空值
+
+- Windows / Node v26.7.0，基于 f623f54。在隔离目录执行 `node --import tsx --test tests/config.test.ts tests/user-config.test.ts`，修复前退出 1，内存加载得到用户层值而非项目层值。
+- 修复后同命令退出 0，53 项，52 通过，0 失败，1 跳过。CLI、系统、项目、用户环境、用户 JSON 和默认逐层移除后值正确，空值回落、非法值、缺模型和路径去重通过。
+- `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 均退出 0。854 项，853 通过，0 失败，1 跳过（Windows 跳过 POSIX 0600）。B08 待跨工作区实测。
 
 ## 计划外问题
 
