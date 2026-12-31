@@ -1,23 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, ftruncateSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import path from "node:path";
 
 import type { ToolDefinition, ToolResult, ToolRunContext } from "../types.js";
 import { createUnifiedDiff } from "./diff.js";
-import { UnsafePathError, resolveInside, toWorkspaceRelative } from "./paths.js";
+import { boundedResult, MAX_TOOL_OUTPUT_BYTES } from "./output.js";
+import {
+  UnsafePathError, materialEntry, readSource, resolveInside, resolveProjectTarget, resolveReadTarget,
+  toWorkspaceRelative, withMaterialFile, withProjectWriter,
+} from "./paths.js";
 
-/**
- * 文件工具（S2-3）：read_file / write_file / edit_file。
- *
- * 设计约束：
- * - 所有路径必须先过 `resolveInside`（唯一入口，见 `tools/paths.ts`），禁止手拼路径；
- * - 输出有硬上限（30KB），超长截断并提示用 offset/limit 继续读，避免一次 cat 把上下文打爆；
- * - 可预期的失败（参数不对、文件不存在、匹配 0/多处）返回 `{ok:false, output:"Error: ..."}` 且带
- *   "下一步"，让模型能自我修正；不可预期错误也收敛成可读失败，不向 loop 抛异常；
- * - `edit_file` 精确保留原文件换行风格（CRLF 文件不会被整文件改成 LF），规则见方案 §6.5。
- */
 
 /** 单次工具输出上限（字节）。 */
-export const MAX_TOOL_OUTPUT_BYTES = 30 * 1024;
+export { MAX_TOOL_OUTPUT_BYTES } from "./output.js";
 
 /** `read_file` 默认最多返回的行数；超过时提示用 offset/limit 继续读。 */
 export const DEFAULT_READ_LIMIT = 500;
@@ -40,7 +35,7 @@ function clampBytes(text: string, limit: number, note: string): string {
   if (byteLength(text) <= limit) return text;
   const lines = text.split("\n");
   const kept: string[] = [];
-  let bytes = 0;
+  let bytes = byteLength(note);
   for (const line of lines) {
     const lineBytes = byteLength(line) + 1;
     if (bytes + lineBytes > limit) break;
@@ -54,18 +49,18 @@ function clampBytes(text: string, limit: number, note: string): string {
 /** 统一收敛所有异常，保证工具永远返回 ToolResult。 */
 async function safeRun(action: string, fn: () => Promise<ToolResult> | ToolResult): Promise<ToolResult> {
   try {
-    return await fn();
+    return boundedResult(await fn());
   } catch (error) {
     if (error instanceof UnsafePathError || error instanceof ToolInputError) {
-      return { ok: false, output: `Error: ${error.message}` };
+      return boundedResult({ ok: false, output: `Error: ${error.message}` });
     }
     const message = error instanceof Error ? error.message : String(error);
-    return {
+    return boundedResult({
       ok: false,
       output:
         `Error: ${action}失败：${message}\n` +
         `下一步：检查路径是否正确、文件/目录是否存在、是否有读写权限；路径一律用相对工作区的写法（如 src/index.ts）。`,
-    };
+    });
   }
 }
 
@@ -227,26 +222,28 @@ export const readFileTool: ToolDefinition = {
   run: async (args: Record<string, unknown>, ctx: ToolRunContext): Promise<ToolResult> =>
     safeRun("读取文件", () => {
       const rawPath = nonEmptyStringArg(args, "path", '例如 "src/index.ts"（相对工作区）。');
-      const absolute = resolveInside(ctx.workspace, rawPath);
-      const display = displayPath(ctx.workspace, absolute);
+      const { absolute, info } = resolveReadTarget(ctx, rawPath);
+      const display = ctx.material ? readSource(ctx, absolute) : displayPath(ctx.workspace, absolute);
       const rel = display.length > 1024 ? Array.from(display).slice(0, 1024).join("") + "…" : display;
       const column = integerArg(args, "column", "column 是从 1 起算的行内位置。") ?? 1;
       const offset = integerArg(args, "offset", "offset 是 1 起算的起始行号，例如 120。") ?? 1;
       const limit =
         integerArg(args, "limit", "limit 是本次最多读取的行数，例如 200。") ?? DEFAULT_READ_LIMIT;
 
-      if (!existsSync(absolute)) {
+      if (!info && !existsSync(absolute)) {
         throw inputError(
           `文件不存在：${rel}。\n下一步：先用 glob 找到正确路径，或确认文件名/大小写是否正确。`,
         );
       }
-      if (statSync(absolute).isDirectory()) {
+      if ((info ?? statSync(absolute)).isDirectory()) {
         throw inputError(
           `${rel} 是目录，read_file 只能读取文件。\n下一步：用 glob 列出该目录下的文件，或换一个文件路径。`,
         );
       }
 
-      const raw = readFileSync(absolute, "utf8");
+      const raw = ctx.material
+        ? withMaterialFile(ctx, absolute, info, fd => readFileSync(fd, "utf8"))
+        : readFileSync(absolute, "utf8");
       if (raw === "") {
         return { ok: true, output: `${rel}（空文件）` };
       }
@@ -267,6 +264,14 @@ export const readFileTool: ToolDefinition = {
       return { ok: true, output: readPage(allLines, lineCount, offset, column, limit, rel, isCrlf) };
     }),
 };
+
+function writeText(ctx: ToolRunContext, absolute: string, text: string, expected?: BigIntStats) {
+  if (!ctx.material) return writeFileSync(absolute, text, "utf8");
+  withProjectWriter(ctx, absolute, expected, fd => {
+    ftruncateSync(fd, 0);
+    writeFileSync(fd, text, "utf8");
+  });
+}
 
 /** write_file：整文件写入（自动创建目录）。 */
 export const writeFileTool: ToolDefinition = {
@@ -290,7 +295,7 @@ export const writeFileTool: ToolDefinition = {
         "content",
         "content 是要写入的完整文本；如果要清空文件，传空字符串。",
       );
-      const absolute = resolveInside(ctx.workspace, rawPath);
+      const absolute = ctx.material ? resolveProjectTarget(ctx, rawPath) : resolveInside(ctx.workspace, rawPath);
       const rel = displayPath(ctx.workspace, absolute);
 
       let createdDirectory: string | undefined;
@@ -299,7 +304,7 @@ export const writeFileTool: ToolDefinition = {
         // 只报告相对工作区的父目录：mkdirSync 的返回值在 Windows 上可能带 \\?\ 前缀，不便展示。
         createdDirectory = path.dirname(absolute);
       }
-      writeFileSync(absolute, content, "utf8");
+      writeText(ctx, absolute, content);
 
       const bytes = byteLength(content);
       const lineCount = countTextLines(content);
@@ -342,7 +347,7 @@ export const editFileTool: ToolDefinition = {
         );
       }
 
-      const absolute = resolveInside(ctx.workspace, rawPath);
+      const absolute = ctx.material ? resolveProjectTarget(ctx, rawPath) : resolveInside(ctx.workspace, rawPath);
       const rel = displayPath(ctx.workspace, absolute);
       if (!existsSync(absolute)) {
         throw inputError(
@@ -355,7 +360,10 @@ export const editFileTool: ToolDefinition = {
         );
       }
 
-      const raw = readFileSync(absolute, "utf8");
+      const expected = ctx.material ? materialEntry(ctx, absolute) : undefined;
+      const raw = ctx.material
+        ? withMaterialFile(ctx, absolute, expected, fd => readFileSync(fd, "utf8"))
+        : readFileSync(absolute, "utf8");
       const isCrlf = raw.includes("\r\n");
 
       // 先统一换行再计数，避免 LF 命中 CRLF 的后半段。
@@ -388,11 +396,10 @@ export const editFileTool: ToolDefinition = {
       // 写回时保留原文件换行风格：CRLF 文件 → 全部 CRLF；LF 文件 → 全部 LF。
       const finalContent = isCrlf ? replaced.replace(/\n/g, "\r\n") : replaced;
 
-      writeFileSync(absolute, finalContent, "utf8");
+      writeText(ctx, absolute, finalContent, expected);
 
       const header =
         `已替换 ${found.count} 处（${rel}${isCrlf ? "；保留 CRLF 换行" : ""}）：`;
-      // S4-1：返回带行号的红绿 diff（UI 会解析并着色，模型也据此确认改动位置）。
       const diff = createUnifiedDiff(rel, raw, finalContent);
       const output = clampBytes(
         `${header}\n${diff.text}`,
@@ -403,5 +410,4 @@ export const editFileTool: ToolDefinition = {
     }),
 };
 
-/** 文件工具集合（S2-5 的 `createDefaultRegistry` 会把它注册进去）。 */
 export const fsTools: readonly ToolDefinition[] = [readFileTool, writeFileTool, editFileTool];

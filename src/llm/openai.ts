@@ -1,15 +1,3 @@
-// S1-2 OpenAI 兼容流式客户端：fetch + SSE + text delta + tool_calls 增量聚合 + abort。
-//
-// 边界（方案 §3.1）：llm 层只负责协议，不执行工具、不读 stdin、不 import Ink。
-// 为了可测，fetch 通过参数注入（`fetchImpl`），测试用假流喂 SSE，不碰网络、
-// 也不打补丁全局 fetch。
-//
-// 关键规则（方案 §6.2）：
-// - `delta.tool_calls` 按 `index` 聚合；`id` / `function.name` 取第一次出现的非空值；
-// - `function.arguments` 字符串累加；
-// - 结束时按 index 排序，过滤掉没有 name 的项；
-// - 有 tool_calls 时 finishReason 以实际数据为准（有些供应商返回 stop）。
-
 import { toApiMessages } from "../agent/messages.js";
 import type {
   LlmChatOptions,
@@ -34,7 +22,6 @@ export interface ToolCallDelta {
   };
 }
 
-/** 只声明客户端实际用到的 fetch 形状，便于测试注入假实现。 */
 export type FetchLike = (
   url: string,
   init: {
@@ -47,7 +34,6 @@ export type FetchLike = (
   ok: boolean;
   status: number;
   statusText: string;
-  /** 真实 fetch 的 `Response.headers`；V3-1 起用来读 `Retry-After`。 */
   headers?: { get(name: string): string | null } | undefined;
   text(): Promise<string>;
   body: ReadableStream<Uint8Array> | null;
@@ -59,19 +45,12 @@ export interface OpenAiClientConfig {
   /** 只在这里使用，绝不写进错误消息或日志。 */
   apiKey: string;
   model: string;
-  /** 测试注入；默认用全局 fetch。 */
   fetchImpl?: FetchLike;
   /**
    * 请求发出前的只读调试钩子（`MEWCODE_DEBUG=1` 用）。
    * 传入的是最终请求体字符串：不含 apiKey，可安全打印。
    */
   onRequest?: (info: { url: string; body: string }) => void;
-  /**
-   * V3-1：重试策略与时钟注入。
-   *
-   * `sleep` / `random` / `now` 只为测试准备：退避用注入时钟推进，避免单测真的等 500ms；
-   * `maxRetries` 来自 `MEWCODE_RETRY_MAX`（0 表示关闭）。
-   */
   retry?: {
     maxRetries?: number;
     sleep?: (delayMs: number) => Promise<void>;
@@ -80,14 +59,13 @@ export interface OpenAiClientConfig {
     /** 退避/预算的高级调优（测试断言预算与抖动用）；其余字段走默认策略。 */
     policy?: Partial<RetryPolicy>;
   };
-  /** V3-1：每次决定重试时回调；UI 状态行与 headless stderr 都挂这里。 */
   onRetry?: (info: RetryAttemptInfo) => void;
+  onRetryEnd?: (info: RetryAttemptInfo) => void;
 }
 
 /** 请求失败（非 2xx）时抛出；UI 据此显示状态码与供应商摘要。 */
 export class LlmHttpError extends Error {
   readonly status: number;
-  /** V3-1：`Retry-After` 换算成的毫秒数（429 常见）；没有时为 undefined。 */
   retryAfterMs: number | undefined = undefined;
 
   constructor(status: number, message: string) {
@@ -120,12 +98,6 @@ function stripTrailingSlashes(value: string): string {
   return value.replace(/\/+$/, "");
 }
 
-/**
- * 把流式 `tool_calls` 分片聚合成完整工具调用（纯函数，便于单测）。
- *
- * 分片规则见方案 §6.2：index 稳定、id/name 只取第一次非空、arguments 累加；
- * 最后按 index 排序并丢弃没有 name 的残缺项。
- */
 export function aggregateToolCallDeltas(deltas: readonly ToolCallDelta[]): ToolCall[] {
   const byIndex = new Map<number, { id?: string; name?: string; arguments: string }>();
 
@@ -170,7 +142,6 @@ interface DeltaChunk {
   content: string;
   toolCallDeltas: ToolCallDelta[];
   finishReason: string | null;
-  /** V3-2-1：末块（或 `stream_options.include_usage` 追加块）里的用量。 */
   usage?: Usage;
 }
 
@@ -180,13 +151,6 @@ function toTokenCount(value: unknown): number | null {
   return Math.trunc(value);
 }
 
-/**
- * V3-2-1：把供应商的 `usage` 对象换算成契约里的 `Usage`。
- *
- * 只做宽松解析——字段缺失、类型不对、负数都返回 null（调用方当作"没有 usage"），
- * 不因为用量字段有问题就中断整轮对话：文本已经产出，不该被统计字段拖垮。
- * `total_tokens` 缺失时用输入 + 输出补上。
- */
 export function toUsage(value: unknown): Usage | null {
   if (!isRecord(value)) return null;
   const promptTokens = toTokenCount(value.prompt_tokens);
@@ -287,10 +251,6 @@ async function toHttpError(response: {
   );
 }
 
-/**
- * V3-1：放弃前给错误补一句"已重试 N 次"，保留状态码/错误类型
- * （`describeFailure` 与 `isNetworkFailure` 依赖 instanceof 判断）。
- */
 function annotateRetryFailure(error: unknown, retries: number): unknown {
   if (retries === 0) return error;
   const note = `（已重试 ${retries} 次后仍失败）`;
@@ -332,8 +292,6 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
         model: config.model,
         messages: toApiMessages(messages),
         stream: true,
-        // V3-2-1：让 OpenAI 兼容服务在流末块补一条 usage（DeepSeek 等支持）；
-        // 不支持的服务会忽略这个字段，此时 usage 缺省、由上层决定是否估算。
         stream_options: { include_usage: true },
       };
       if (tools.length > 0) requestBody.tools = tools;
@@ -410,7 +368,6 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
         return {
           content,
           toolCalls,
-          // 方案 §6.2：以实际数据为准，避免供应商把 tool_calls 报成 stop。
           finishReason: toolCalls.length > 0 ? "tool_calls" : finishReason ?? "stop",
           // 没 usage 时不带这个键：调用方的 deepEqual 断言与 JSON 序列化都不该被 undefined 污染。
           ...(usage === undefined ? {} : { usage }),
@@ -438,6 +395,7 @@ export function createOpenAiLlmClient(config: OpenAiClientConfig): LlmClient {
         ...(retry?.random === undefined ? {} : { random: retry.random }),
         ...(retry?.now === undefined ? {} : { now: retry.now }),
         ...(config.onRetry === undefined ? {} : { onRetry: config.onRetry }),
+        onRetryEnd: config.onRetryEnd,
         isRetryable: (error: unknown) => !outputStarted && isRetryableError(error),
         annotate: annotateRetryFailure,
       });

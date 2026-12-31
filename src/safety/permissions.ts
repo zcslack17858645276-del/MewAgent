@@ -1,47 +1,41 @@
-/**
- * 权限闸门（S3-1）。
- *
- * 判断顺序固定（方案 §6.6）：
- *   解析参数 → 工具存在? → 路径边界? → readOnly? → 危险命令? → 会话白名单? → 询问 y/a/n
- *
- * - `a` 只把**该工具名**加入本会话白名单（不按目录/命令前缀，v0.1 从简）；
- * - 询问中断/超时/异常一律按拒绝处理；
- * - headless（`--print`）只允许只读工具，其余直接拒绝并说明；
- * - 拒绝原因必须具体（例如"危险命令，已硬拦截：递归强制删除（rm -rf）"），
- *   这样模型才能在下一轮换方案，而不是无意义重试。
- *
- * 本文件不 import Ink / 不读 stdin；交互审批通过注入 `ask` 完成（S3-2 接 UI）。
- */
-import { UnsafePathError, resolveInside } from "../tools/paths.js";
+import { randomUUID } from "node:crypto";
+import { UnsafePathError, resolveInside, resolveProjectTarget } from "../tools/paths.js";
 import type { ToolRegistry } from "../tools/registry.js";
-import type { Gate, GateResult, ToolCall } from "../types.js";
+import type {
+  ApprovalDecision, ApprovalHandler, ApprovalRequest, ApprovalResponder, BoundApprovalRequest, Gate, GateResult, ToolRunContext,
+} from "../types.js";
 import { checkDangerousCommand } from "./danger.js";
+import { isToolCurrent, waitForApproval } from "./execution.js";
 
+export type { ApprovalHandler, ApprovalRequest, ApprovalResponder } from "../types.js";
 export type ApprovalChoice = "y" | "a" | "n";
+export type ApprovalPrompt = (request: ApprovalRequest, signal?: AbortSignal) => Promise<ApprovalChoice>;
 
-export interface ApprovalRequest {
-  readonly toolName: string;
-  readonly readOnly: boolean;
-  /** 参数摘要（单行、已截断），供审批界面显示。 */
-  readonly summary: string;
-  /** 额外原因（例如路径边界提示）；正常审批时为空。 */
-  readonly reason?: string;
+interface ApprovalScope {
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly currentTurn: () => Pick<BoundApprovalRequest, "turnId" | "instructionVersion"> | undefined;
+  readonly onRequest?: ApprovalHandler;
+  /** 仅观察已绑定的请求和实际交付结果，不能代替审批处理器。 */
+  readonly observe?: (request: BoundApprovalRequest, decision?: ApprovalOutcome | "failed") => void;
 }
-
-export type ApprovalPrompt = (request: ApprovalRequest) => Promise<ApprovalChoice>;
 
 export interface PermissionGateOptions {
   readonly tools: ToolRegistry;
   readonly workspace: string;
   readonly mode: "interactive" | "headless";
-  /** 交互审批函数；headless 或未接入 UI 时可省略（省略时写操作一律拒绝）。 */
+  /** 旧 CLI 的单项审批桥。 */
   readonly ask?: ApprovalPrompt;
+  /** 一个实例只绑定一个会话。配置后不会回退到 ask。 */
+  readonly approval?: ApprovalScope;
+  /** 项目运行时还要固定真实根、排除保留区，并在等待后再次核对。 */
+  readonly projectBoundary?: ToolRunContext["material"];
 }
 
 export interface PermissionGate {
   /** 传给 `runAgent({ gate })` 的闸门函数。 */
   readonly gate: Gate;
-  /** 本会话已用 `a` 放行的工具名（测试/调试用）。 */
+  /** 本会话已放行的工具名（测试/调试用）。 */
   whitelistedTools(): readonly string[];
   resetSession(): void;
 }
@@ -52,7 +46,9 @@ const PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "glob", "gre
 const SUMMARY_MAX_CHARS = 160;
 
 function truncate(text: string, maxChars = SUMMARY_MAX_CHARS): string {
-  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
+  if (text.length <= maxChars) return text;
+  const last = text.charCodeAt(maxChars - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars) + "…";
 }
 
 type ParsedArguments =
@@ -128,35 +124,107 @@ function checkPathBounds(
 
 const deny = (reason: string): GateResult => ({ allow: false, reason });
 
+/** 操作本身必须明确。不能让空请求先取得同名工具的会话授权。 */
+function validOperation(name: string, args: Record<string, unknown>): boolean {
+  const nonempty = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  switch (name) {
+    case "write_file": return nonempty(args.path) && typeof args.content === "string";
+    case "edit_file": return nonempty(args.path) && typeof args.old_string === "string" && args.old_string !== ""
+      && typeof args.new_string === "string" && (args.replace_all === undefined || typeof args.replace_all === "boolean");
+    case "bash": return nonempty(args.command) && (args.timeout_ms === undefined ||
+      (typeof args.timeout_ms === "number" && Number.isInteger(args.timeout_ms) && args.timeout_ms >= 1000 && args.timeout_ms <= 600_000));
+    default: return true;
+  }
+}
+
+function sameRequest(expected: BoundApprovalRequest, reply: unknown): boolean {
+  if (typeof reply !== "object" || reply === null || Array.isArray(reply)) return false;
+  // 请求是纯数据快照，逐字段比对副本，不执行答复对象的 getter。
+  return Object.entries(expected).every(([key, value]) =>
+    Object.getOwnPropertyDescriptor(reply, key)?.value === value);
+}
+
+type ApprovalOutcome = ApprovalDecision | "expired" | "invalid";
+
+async function requestDecision(
+  request: BoundApprovalRequest, deliver: ApprovalHandler, isCurrent: () => boolean,
+  signal?: AbortSignal,
+): Promise<ApprovalOutcome> {
+  // 每次询问单独等待。错配不消费请求，匹配后立即停止接收，避免重复提交。
+  let finish!: (decision: ApprovalOutcome) => void;
+  const answer = new Promise<ApprovalOutcome>(resolve => { finish = resolve; });
+  let pending = true;
+  const respond: ApprovalResponder = (target, decision) => {
+    if (!pending || signal?.aborted) return "expired";
+    if (!sameRequest(request, target)) return "mismatch";
+    pending = false;
+    if (!isCurrent()) {
+      finish("expired");
+      return "expired";
+    }
+    if (decision !== "once" && decision !== "session" && decision !== "deny") {
+      finish("invalid");
+      return "invalid";
+    }
+    finish(decision);
+    return "accepted";
+  };
+  try {
+    // 即使先同步答复，处理器交付失败也不能产生授权。
+    const delivered = Promise.resolve(deliver(request, respond)).then(
+      (result: unknown) => result === undefined ? answer : "invalid" as const,
+    );
+    return await waitForApproval(delivered, signal) ?? "expired";
+  } finally {
+    pending = false;
+  }
+}
+
+function validId(id: unknown): id is string {
+  return typeof id === "string" && id.trim() !== "";
+}
+
 export function createPermissionGate(options: PermissionGateOptions): PermissionGate {
   let allowed = new Set<string>();
-  const workspace = options.workspace;
+  const { workspace, ask, mode, tools, projectBoundary } = options;
+  const approval = options.approval === undefined ? undefined : { ...options.approval };
 
-  const gate: Gate = async (call: ToolCall): Promise<GateResult> => {
+  const gate: Gate = async (call, control) => {
+    const expired = () => deny("无法确认仍是原会话、轮次、指令和工具调用，旧审批已失效。请重新请求。");
+    if (!isToolCurrent(control)) return expired();
     const parsed = parseArguments(call.arguments);
     if (!parsed.ok) {
       return deny(`参数不是合法的 JSON 对象（${parsed.error}）`);
     }
     const args = parsed.args;
 
-    const tool = options.tools.get(call.name);
+    const tool = tools.get(call.name);
     if (tool === undefined) {
-      const names = options.tools.names().join("、");
+      const names = tools.names().join("、");
       return deny(
         `未知工具：${call.name}。可用工具：${names === "" ? "（无）" : names}`,
       );
     }
 
-    const boundsReason = checkPathBounds(call.name, args, workspace);
+    if (projectBoundary && !validOperation(call.name, args)) {
+      return deny(`${call.name} 操作参数不完整或无效，请按工具声明补齐后重新申请。`);
+    }
+    const projectPath = PATH_TOOLS.has(call.name) && typeof args.path === "string" ? args.path : ".";
+    function inProject(): boolean {
+      try {
+        if (projectBoundary) resolveProjectTarget({ workspace, material: projectBoundary }, projectPath);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (!inProject()) return deny("项目路径越界、已改变或位于私有区。请改用项目内的普通文件。");
+    const boundsReason = projectBoundary ? undefined : checkPathBounds(call.name, args, workspace);
     if (boundsReason !== undefined) {
       return deny(boundsReason);
     }
 
-    if (tool.readOnly) {
-      return { allow: true };
-    }
-
-    if (call.name === "bash") {
+    if (!tool.readOnly && call.name === "bash") {
       const command = args["command"];
       if (typeof command === "string" && command.trim() !== "") {
         const danger = checkDangerousCommand(command);
@@ -166,49 +234,88 @@ export function createPermissionGate(options: PermissionGateOptions): Permission
       }
     }
 
-    if (options.mode === "headless") {
+    if (!tool.readOnly && mode === "headless") {
       return deny(
         `headless（--print）模式只允许只读工具；${call.name} 会修改文件或执行命令，已拒绝`,
       );
     }
 
-    if (allowed.has(call.name)) {
-      return { allow: true };
-    }
-
-    const summary = summarizeToolCall(call.name, args);
-    if (options.ask === undefined) {
-      return deny(
-        `需要人工审批，但当前会话没有可用的审批界面（S3-2 提供）；${call.name}（${summary}）已拒绝`,
-      );
-    }
-
-    // 换会话时替换集合，让旧审批即使迟到也无法放行。
+    const { id, name, arguments: raw } = call;
     const session = allowed;
-    let choice: ApprovalChoice;
+    // 摘要可能被截断，审批后还要对照原参数。
+    let sameTurn = () => true;
+    const isCurrent = () => sameTurn() && isToolCurrent(control) && session === allowed &&
+      call.id === id && call.name === name && call.arguments === raw && inProject();
+    const permit = (remember = false): GateResult => {
+      if (!isCurrent()) return expired();
+      // 单参闸门没有后续派发通知。循环传入控制上下文时延迟到真正调用前才记账。
+      if (!control) {
+        if (remember) session.add(name);
+        return { allow: true };
+      }
+      if (!remember) return { allow: true, isCurrent };
+      return {
+        allow: true, isCurrent,
+        grant() {
+          if (!isCurrent()) return false;
+          session.add(name);
+          return true;
+        },
+      };
+    };
+    const summary = summarizeToolCall(name, args);
+    let decision: ApprovalOutcome = "invalid";
     try {
-      choice = await options.ask({
-        toolName: call.name,
-        readOnly: tool.readOnly,
-        summary,
-      });
-    } catch (error) {
-      return deny(
-        `审批过程失败：${error instanceof Error ? error.message : String(error)}，已按拒绝处理`,
-      );
+      if (approval) {
+        const { workspaceId, sessionId, currentTurn, onRequest } = approval;
+        const turn = currentTurn();
+        if (!turn || !validId(workspaceId) || !validId(sessionId) || !validId(turn.turnId) ||
+            !validId(id) || !Number.isSafeInteger(turn.instructionVersion) || turn.instructionVersion < 0) {
+          return deny("审批归属或指令版本无效，请在有效轮次内重新请求。");
+        }
+        const { turnId, instructionVersion } = turn;
+        sameTurn = () => {
+          // 延后答复可能已离开交付时的调用栈。不能确认归属时也须结束等待。
+          try {
+            const current = currentTurn();
+            return current?.turnId === turnId && current.instructionVersion === instructionVersion;
+          } catch {
+            return false;
+          }
+        };
+        if (tool.readOnly || session.has(name)) return permit();
+        if (!onRequest) return deny(`没有可用的审批处理器，已拒绝 ${name}。`);
+        if (!isCurrent()) return expired();
+        const request = Object.freeze({
+          requestId: randomUUID(), workspaceId, sessionId, turnId, instructionVersion,
+          toolCallId: id, toolName: name, readOnly: tool.readOnly, summary,
+        });
+        approval.observe?.(request);
+        try {
+          decision = isCurrent() ? await requestDecision(request, onRequest, isCurrent, control?.signal) : "expired";
+        } catch (error) {
+          approval.observe?.(request, "failed");
+          throw error;
+        }
+        approval.observe?.(request, isCurrent() ? decision : "expired");
+        if (decision === "expired" || !isCurrent()) return expired();
+      } else {
+        if (tool.readOnly || session.has(name)) return permit();
+        if (!ask) return deny(`没有可用的审批界面，已拒绝 ${name}（${summary}）。`);
+        const signal = control?.signal;
+        const choice = await waitForApproval(ask({ toolName: name, readOnly: tool.readOnly, summary }, signal), signal);
+        if (!isCurrent()) return expired();
+        if (choice === "y") decision = "once";
+        if (choice === "a") decision = "session";
+        if (choice === "n") decision = "deny";
+      }
+    } catch {
+      return deny("审批过程失败，已拒绝操作。请检查审批处理器。");
     }
 
-    if (session !== allowed) {
-      return deny("会话已切换，旧审批已失效。请在当前会话重新请求。");
-    }
-    if (choice === "y") {
-      return { allow: true };
-    }
-    if (choice === "a") {
-      allowed.add(call.name);
-      return { allow: true };
-    }
-    return deny(`用户拒绝了 ${call.name}（${summary}）`);
+    if (decision === "invalid") return deny("审批决定非法，已拒绝操作。请检查审批处理器。");
+    if (decision === "deny") return deny(`用户拒绝了 ${name}（${summary}）`);
+    return permit(decision === "session");
   };
 
   return {

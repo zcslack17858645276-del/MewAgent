@@ -1,14 +1,3 @@
-// 审批桥：把 `safety/permissions.ts` 的 `ask` 回调与 Ink UI 连接起来。
-//
-// 为什么不直接在 App 里创建 permission gate：
-// - gate 在 index.ts 创建（需要 tools/workspace/模式），而 Ink 的状态要等
-//   render 之后才有；二者创建时机不同。
-// - 这个 controller 把「循环等待用户按键」拆成两半：`ask` 返回一个挂起的
-//   Promise（供 gate 等待），`current()` / `subscribe()` 暴露 pending 状态
-//   供 React 渲染 ApprovalPrompt，`respond()` 由按键调用解决 Promise。
-//
-// 不 import Ink / 不读 stdin：这边是纯逻辑，方便单测。
-
 import type {
   ApprovalChoice,
   ApprovalPrompt,
@@ -41,15 +30,27 @@ export function createApprovalController(): ApprovalController {
     }
   };
 
-  const ask: ApprovalPrompt = (request) =>
+  const ask: ApprovalPrompt = (request, signal) =>
     new Promise<ApprovalChoice>((resolve) => {
+      if (signal?.aborted) return resolve("n");
       // Agent Loop 串行执行工具，正常不会重叠；真重叠说明有 bug，显式报错比
       // 静默覆盖前一个审批更安全（gate 会把它当作审批失败按拒绝处理）。
       if (pending !== null) {
         throw new Error("已有审批在进行中，不能重复请求。");
       }
 
-      pending = { request, resolve };
+      const finish = (choice: ApprovalChoice) => {
+        signal?.removeEventListener("abort", cancel);
+        resolve(choice);
+      };
+      const cancel = () => {
+        if (pending?.resolve !== finish) return;
+        pending = null;
+        finish("n");
+        notify();
+      };
+      pending = { request, resolve: finish };
+      signal?.addEventListener("abort", cancel, { once: true });
       notify();
     });
 
@@ -74,6 +75,36 @@ export function createApprovalController(): ApprovalController {
       notify();
       resolve(choice);
       return true;
+    },
+  };
+}
+
+import type { ApprovalHandler, ApprovalResponder, BoundApprovalRequest } from "../types.js";
+
+/** Ink 只转交屏幕上那一项的答复。挂起、撤销和授权均由权限闸处理。 */
+export function terminalApprovals() {
+  let pending: { request: BoundApprovalRequest; answer: ApprovalResponder } | undefined;
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  const receive: ApprovalHandler = (request, answer) => {
+    pending = { request, answer };
+    notify();
+  };
+  return {
+    receive,
+    current: () => pending?.request ?? null,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    resolved(id: string) {
+      if (pending?.request.requestId !== id) return;
+      pending = undefined;
+      notify();
+    },
+    respond(choice: ApprovalChoice, shown: BoundApprovalRequest) {
+      if (!pending || shown !== pending.request) return false;
+      return pending.answer(shown, choice === "y" ? "once" : choice === "a" ? "session" : "deny") === "accepted";
     },
   };
 }

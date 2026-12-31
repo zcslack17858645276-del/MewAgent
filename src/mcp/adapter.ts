@@ -1,15 +1,3 @@
-/**
- * MCP 工具适配器（V2-4-3）：把已连接 server 的 MCP 工具映射成 MewAgent 的 `ToolDefinition`。
- *
- * 边界（plan §3.4 / D8 / D9）：
- * - 命名固定 `mcp__<server>__<tool>`：只允许 `[A-Za-z0-9_-]`，非法字符替换为 `_`；
- *   总长按 OpenAI function name 上限 64 截断并追加 4 位哈希，规范化后重名再追加哈希去重；
- * - `readOnlyHint` 只做展示与「可信只读」开关：默认 `readOnly: false`（仍过 Gate 审批），
- *   只有调用方显式传入 `trustReadOnly(serverName) === true` 时才把该 server 的只读工具标为只读；
- * - 结果统一成 `{ ok, output }`：text 拼接、image/其它块给占位；`isError` → `ok:false` 且带「下一步」；
- *   单次输出按 30KB 截断并加标记（与本地工具一致）；
- * - 本文件不 import Ink / 不读 stdin / 不 console；失败的 server 由 client 层剔除，这里不注册其工具。
- */
 import { truncateUtf8 } from "../tools/bash.js";
 import type { ToolDefinition, ToolResult } from "../types.js";
 import type {
@@ -28,13 +16,9 @@ export const MCP_TOOL_OUTPUT_MAX_BYTES = 30 * 1024;
 /** 截断标记。 */
 export const MCP_OUTPUT_TRUNCATED_NOTE = `…（输出已截断：单次最多 ${MCP_TOOL_OUTPUT_MAX_BYTES} 字节）`;
 
-/**
- * 适配器只需要「server 状态 + 调用能力」；`McpClientManager` 结构上直接满足，
- * 测试可用假 source 驱动而不启动子进程。
- */
 export interface McpToolSource {
   readonly servers: readonly McpServerState[];
-  callTool(server: string, tool: string, args?: Record<string, unknown>): Promise<McpToolCallResult>;
+  callTool(server: string, tool: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<McpToolCallResult>;
 }
 
 export interface McpAdapterOptions {
@@ -163,11 +147,15 @@ async function runMcpTool(
   rawToolName: string,
   adaptedName: string,
   args: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<ToolResult> {
   let result: McpToolCallResult;
   try {
-    result = await source.callTool(serverName, rawToolName, args);
+    result = await source.callTool(serverName, rawToolName, args, signal);
   } catch (error) {
+    if (signal?.aborted) {
+      return { ok: false, output: `Error: 已取消 MCP 请求 ${adaptedName}，服务端结果未知。请向服务核实实际改动。` };
+    }
     return {
       ok: false,
       output:
@@ -217,7 +205,7 @@ export function adaptMcpTools(source: McpToolSource, options: McpAdapterOptions 
         description: buildDescription(server.name, tool),
         parameters: cloneParameters(tool.inputSchema),
         readOnly,
-        run: (args) => runMcpTool(source, server.name, rawToolName, name, args),
+        run: (args, ctx) => runMcpTool(source, server.name, rawToolName, name, args, ctx.signal),
       });
     }
   }

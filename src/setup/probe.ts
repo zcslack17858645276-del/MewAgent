@@ -1,9 +1,3 @@
-// 首次配置向导的「连接测试」：用一次最小的非流式请求确认 base-url / 模型 / API key 可用。
-//
-// 边界（AGENTS §3/§4）：
-// - 纯网络层，不 import Ink、不读 stdin；错误信息统一带「下一步」，且**绝不回显 API key**。
-// - 只复用 `src/errors.ts` 的错误描述，不依赖 LLM 客户端内部实现。
-
 import { describeHttpStatus } from "../errors.js";
 import type { FetchLike } from "../llm/openai.js";
 
@@ -13,7 +7,6 @@ export interface ProbeConnectionResult {
   reason: string;
 }
 
-/** 连接测试参数；`fetchImpl` 仅测试注入。 */
 export interface ProbeConnectionOptions {
   baseUrl: string;
   apiKey: string;

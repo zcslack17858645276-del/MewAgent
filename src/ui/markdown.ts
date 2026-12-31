@@ -1,14 +1,3 @@
-// V3-2-7：行级 Markdown 渲染（不引入依赖、不做完整语法）。
-//
-// 为什么只做"行级"：
-// - 终端里可用的结构就是行：标题、列表、引用、代码块、行内 code 已覆盖模型回复的
-//   绝大多数排版；表格/脚注/嵌套列表/链接跳转在终端里没有稳定渲染，做了反而更乱；
-// - 纯函数返回段落数组，不直接产出 React 节点：既能在测试里断言结构，也能让
-//   HistoryItem 决定怎么包 <Text>（颜色、dim 都来自 Theme，plain 下无 ANSI）。
-//
-// 输出约定：每个 MarkdownLine 的分段顺序 = 终端里的顺序；缩进/边框用文本前缀表达，
-// 不依赖 Ink 的布局，这样 40 列窄终端换行时也不会叠字。
-
 import type { Theme } from "./theme.js";
 
 /** 一段带样式的文本；字段缺省表示继承父级 <Text> 的样式。 */
@@ -129,10 +118,6 @@ function readWord(line: string, index: number): { readonly word: string; readonl
   return { word: line.slice(index, end), next: end };
 }
 
-/**
- * 单行代码高亮：只区分关键字 / 字符串 / 注释三类（方案 §3.6 明确的范围）。
- * 不认识的语言也返回整行段落（调用方负责加边框前缀），只是不着色。
- */
 export function highlightCodeLine(
   line: string,
   language: string | undefined,

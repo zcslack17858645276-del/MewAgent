@@ -1,8 +1,3 @@
-// 会话选择器的纯逻辑层：不 import Ink，便于单测（testing.md V2-2-3 约定 `tests/session-picker.test.ts`）。
-//
-// 设计（plan D4/D5）：`listSessions` 已按 updatedAt 倒序；选择器最多显示最近 10 条，
-// ↑↓ 在可见范围内移动（到边界即停，不循环），Enter 进入、Esc 取消（按新会话启动）。
-
 import type { SessionIndexEntry } from "../session/store.js";
 
 /** 选择器最多显示多少条会话（plan：最近 10 条）。 */

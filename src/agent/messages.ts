@@ -1,9 +1,4 @@
-// S1-3 消息转换：内部 `Message[]` 与 OpenAI chat/completions 线上格式之间的纯数据转换。
-//
-// 边界（方案 §3.1）：agent 层不 import Ink、不读 stdin、不 console.log；
-// 本文件只做数据形状转换，便于单测与 S2 的 Agent Loop 复用。
-
-import type { LlmChatResult, Message } from "../types.js";
+import type { DisplayTurn, LlmChatResult, Message } from "../types.js";
 
 /** 线上协议里的 message 形状（只覆盖本项目会发的字段）。 */
 export type ApiMessage =
@@ -47,11 +42,23 @@ export function toApiMessages(messages: readonly Message[]): ApiMessage[] {
   });
 }
 
-/**
- * 反向转换：把一次 `LlmClient.chat` 的结果转成内部 assistant 消息。
- *
- * 流式增量由 llm 层负责聚合，这里只做「结果 → 历史」这一跳；S2 的 loop 会用它追加历史。
- */
 export function toAssistantMessage(result: LlmChatResult): Message {
   return { role: "assistant", content: result.content, toolCalls: result.toolCalls };
+}
+
+/** 以完整的工具批次定位展示区间，不复制回答或将界面状态发送给模型。 */
+export function displayTurn(
+  messages: readonly Message[], start: number, turnId: string, status: DisplayTurn["status"], fragment: string,
+): DisplayTurn {
+  const supplements: number[] = [];
+  const steps: DisplayTurn["steps"][number][] = [];
+  let call = -1;
+  for (let i = start + 1; i < messages.length; i++) {
+    const message = messages[i]!;
+    if (message.role === "user") supplements.push(i);
+    if (message.role === "assistant") call = i;
+    if (message.role === "tool") steps.push({ call, result: i, toolCallId: message.toolCallId });
+  }
+  return { turnId, start, end: messages.length, supplements, steps, status,
+    ...(status !== "completed" && fragment ? { fragment } : {}) };
 }

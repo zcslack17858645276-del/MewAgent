@@ -2,11 +2,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveUserConfigDir } from "../config.js";
 
-/**
- * 自定义命令加载：用户级 `~/.mewcode/commands/*.md` 默认启用，
- * 项目级 `<workspace>/.mewcode/commands/*.md` 需显式开启（ADR-0003 的信任边界）。
- * 这里只做"读文件 + 解析 + 汇总跳过原因"，不解析 slash、不展开模板。
- */
 
 export const COMMAND_DIR_NAME = "commands";
 export const COMMAND_FILE_EXTENSION = ".md";
@@ -40,11 +35,9 @@ export interface CustomCommandLoadResult {
 export interface LoadCustomCommandsOptions {
   readonly workspace: string;
   readonly env: NodeJS.ProcessEnv;
-  /** 测试注入用；缺省 `resolveUserConfigDir(env)`。 */
-  readonly userConfigDir?: string;
-  /** 测试注入读文件失败用；缺省同步读文件。 */
+  /** 缺省取官方用户目录。独立应用显式传 null，连用户目录也不定位。 */
+  readonly userConfigDir?: string | null;
   readonly readFile?: (filePath: string) => string;
-  /** 测试注入目录列举失败用；缺省 `readdirSync`。 */
   readonly listDir?: (dirPath: string) => readonly string[];
 }
 
@@ -67,11 +60,10 @@ export function loadCustomCommands(options: LoadCustomCommandsOptions): CustomCo
 
   const readFile = options.readFile ?? ((filePath: string) => readFileSync(filePath, "utf8"));
   const listDir = options.listDir ?? ((dirPath: string) => readdirSync(dirPath));
-  const userDir = options.userConfigDir ?? resolveUserConfigDir(env);
 
   const problems: string[] = [];
-  const userCommands = readCommandDir({
-    dir: path.join(userDir, COMMAND_DIR_NAME),
+  const userCommands = options.userConfigDir === null ? new Map<string, CustomCommand>() : readCommandDir({
+    dir: path.join(options.userConfigDir ?? resolveUserConfigDir(env), COMMAND_DIR_NAME),
     source: "user",
     readFile,
     listDir,
@@ -216,13 +208,6 @@ function unquote(value: string): string {  if (value.length >= 2 && value.starts
   return value;
 }
 
-/**
- * 展开命令模板（V4-1-2）：`$ARGUMENTS` 为整行参数，`$1..$9` 为按空白切分后的第 n 个；
- * 模板里没有任何占位符且有参数时，参数以空行追加到正文后。
- *
- * 只做一次替换，替换进来的文本不会再次被当作占位符解析（用 split/join 而非正则替换，
- * 避免参数里的 `$&`/`$1` 被 String.replace 当特殊替换模式）。
- */
 export function expandCommandTemplate(body: string, args: readonly string[]): string {
   const joined = args.join(" ");
   const hasPlaceholder = body.includes("$ARGUMENTS") || /\$[1-9]/.test(body);

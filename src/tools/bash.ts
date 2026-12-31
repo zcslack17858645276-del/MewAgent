@@ -3,20 +3,9 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import type { ToolDefinition, ToolResult, ToolRunContext } from "../types.js";
-import { MAX_TOOL_OUTPUT_BYTES } from "./fs.js";
+import { observeExit, type ProcessExit } from "./process.js";
+import { boundedOutput, boundedResult } from "./output.js";
 
-/**
- * bash 工具（S2-5）：在工作区里执行一条前台命令。
- *
- * 设计约束：
- * - cwd 固定为 `ctx.workspace`，不接受任意 cwd 参数，避免绕过路径边界；
- * - 有强制超时（默认 120s，上限 600s），超时 kill；Windows 上 `child.kill` 只杀直接子进程，
- *   孙进程可能残留（方案 §6.10 已接受，输出里会提示）；
- * - 输出先按 UTF-8 解码，出现替换字符（U+FFFD）再回退 GBK —— 覆盖 cmd 里 GBK 输出的中文；
- * - 合并输出硬上限 30KB（与其它工具一致），截断处有提示，建议重定向到文件后用 read_file 读；
- * - 退出码非 0 也算"工具执行成功但命令失败"，返回 `{ok:false}` + `Error:` + "下一步"，
- *   把 stdout/stderr 一并带回，让模型能自己归因。
- */
 
 /** 默认超时（毫秒）。 */
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -27,7 +16,6 @@ export const MAX_TIMEOUT_MS = 600_000;
 /** 每个流最多缓冲的字节数（防止命令无限输出吃内存）；只用于截断前的采集。 */
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 
-/** Git for Windows 的默认安装路径（方案 §6.10 优先用它）。 */
 export const GIT_BASH_PATH = "C:\\Program Files\\Git\\bin\\bash.exe";
 
 /** 计划用哪个 shell、怎么把命令文本拼进 argv。 */
@@ -72,10 +60,6 @@ function planForShell(shellPath: string, windows: boolean): ShellPlan {
   return { command: shellPath, args: ["-c"], label: "shell", prependChcp: false, verbatim: false };
 }
 
-/**
- * 选择 shell（方案 §6.10）：`MEWCODE_SHELL` 覆盖 > Windows Git Bash > cmd。
- * `exists` 参数只为测试注入，生产用 `existsSync`。
- */
 export function resolveShell(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
@@ -116,101 +100,37 @@ export function decodeOutput(buffer: Buffer): string {
   }
 }
 
-/** 按 UTF-8 字节数截断字符串，且不切断代理对/多字节字符。 */
-export function truncateUtf8(text: string, maxBytes: number): { readonly text: string; readonly truncated: boolean } {
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) {
-    return { text, truncated: false };
-  }
-  const pieces: string[] = [];
-  let used = 0;
-  for (const char of text) {
-    const size = Buffer.byteLength(char, "utf8");
-    if (used + size > maxBytes) {
-      return { text: pieces.join(""), truncated: true };
-    }
-    pieces.push(char);
-    used += size;
-  }
-  return { text: pieces.join(""), truncated: false };
-}
+export { truncateUtf8 } from "./output.js";
 
-interface ProcessOutcome {
-  readonly exitCode: number | null;
-  readonly signal: NodeJS.Signals | null;
+interface ProcessOutcome extends ProcessExit {
   readonly stdout: Buffer;
   readonly stderr: Buffer;
-  readonly timedOut: boolean;
-  readonly spawnError: Error | undefined;
 }
 
-/** 执行进程并收集输出（有超时与缓冲上限）。 */
-function runProcess(plan: ShellPlan, command: string, cwd: string, timeoutMs: number): Promise<ProcessOutcome> {
-  return new Promise<ProcessOutcome>((resolve) => {
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let timedOut = false;
-    let settled = false;
-
-    const finish = (outcome: ProcessOutcome): void => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      resolve(outcome);
-    };
-
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(plan.command, [...plan.args, command], {
-        cwd,
-        windowsHide: true,
-        env: process.env,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsVerbatimArguments: plan.verbatim,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      resolve({ exitCode: null, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false, spawnError: new Error(message) });
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-      // Windows 上 kill 只杀直接子进程，孙进程可能仍持有 stdout/stderr 管道导致 'close' 迟迟不来；
-      // 超时场景给一个兜底，保证工具在有限时间内返回（残留孙进程的问题已在输出里提示）。
-      setTimeout(() => {
-        finish({ exitCode: null, signal: "SIGTERM", stdout: Buffer.concat(stdoutChunks), stderr: Buffer.concat(stderrChunks), timedOut, spawnError: undefined });
-      }, 500).unref?.();
-    }, timeoutMs);
-    timer.unref?.();
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdoutBytes < MAX_CAPTURE_BYTES) {
-        stdoutChunks.push(chunk);
-        stdoutBytes += chunk.length;
-      }
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrBytes < MAX_CAPTURE_BYTES) {
-        stderrChunks.push(chunk);
-        stderrBytes += chunk.length;
-      }
-    });
-    child.on("error", (error: Error) => {
-      finish({ exitCode: null, signal: null, stdout: Buffer.concat(stdoutChunks), stderr: Buffer.concat(stderrChunks), timedOut, spawnError: error });
-    });
-    child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
-      finish({ exitCode: code, signal, stdout: Buffer.concat(stdoutChunks), stderr: Buffer.concat(stderrChunks), timedOut, spawnError: undefined });
-    });
+async function runProcess(
+  plan: ShellPlan, command: string, cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, signal?: AbortSignal,
+): Promise<ProcessOutcome> {
+  const child = spawn(plan.command, [...plan.args, command], {
+    cwd, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"],
+    windowsVerbatimArguments: plan.verbatim, detached: process.platform !== "win32",
   });
+  function capture(stream: NodeJS.ReadableStream) {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    stream.on("data", (chunk: Buffer) => {
+      if (bytes >= MAX_CAPTURE_BYTES) return;
+      chunks.push(chunk);
+      bytes += chunk.length;
+    });
+    return () => Buffer.concat(chunks);
+  }
+  const stdout = capture(child.stdout), stderr = capture(child.stderr);
+  const outcome = await observeExit(child, timeoutMs, signal, signal === undefined);
+  return { ...outcome, stdout: stdout(), stderr: stderr() };
 }
 
 /** 拼接命令输出：头部（命令/cwd/退出码）+ stdout + stderr，超 30KB 截断。 */
-function formatOutcome(command: string, cwd: string, outcome: ProcessOutcome, timeoutMs: number): { readonly text: string; readonly note: string } {
+function formatOutcome(command: string, cwd: string, outcome: ProcessOutcome) {
   const stdout = decodeOutput(outcome.stdout).trimEnd();
   const stderr = decodeOutput(outcome.stderr).trimEnd();
   const lines: string[] = [
@@ -224,16 +144,8 @@ function formatOutcome(command: string, cwd: string, outcome: ProcessOutcome, ti
     "stderr:",
     stderr === "" ? "(无输出)" : stderr,
   ];
-  const body = lines.join("\n");
-  const truncated = truncateUtf8(body, MAX_TOOL_OUTPUT_BYTES);
-  const noteParts: string[] = [];
-  if (truncated.truncated) {
-    noteParts.push("（输出已截断：单次最多 30720 字节；完整输出请把命令重定向到文件，再用 read_file 读取）");
-  }
-  if (outcome.timedOut) {
-    noteParts.push(`（命令超时：超过 ${timeoutMs} 毫秒仍未结束，已终止。下一步：缩小命令范围或显式调大 timeout_ms；Windows 上 kill 只终止直接子进程，孙进程可能残留）`);
-  }
-  return { text: truncated.text, note: noteParts.join("\n") };
+  return (prefix = "", next = "") => boundedOutput(prefix + lines.join("\n"), next,
+    "\n（输出已截断：单次最多 30720 字节；完整输出请把命令重定向到文件，再用 read_file 读取）");
 }
 
 /** 单次执行 + 失败信息组装。 */
@@ -256,9 +168,10 @@ async function runBash(args: Record<string, unknown>, ctx: ToolRunContext): Prom
     timeoutMs = timeoutValue;
   }
 
-  const plan = resolveShell(process.platform, process.env);
+  const env = ctx.env ?? process.env;
+  const plan = resolveShell(process.platform, env);
   const shellCommand = plan.prependChcp ? `chcp 65001 >nul && ${command}` : command;
-  const outcome = await runProcess(plan, shellCommand, ctx.workspace, timeoutMs);
+  const outcome = await runProcess(plan, shellCommand, ctx.workspace, timeoutMs, env, ctx.signal);
 
   if (outcome.spawnError !== undefined) {
     return {
@@ -269,22 +182,29 @@ async function runBash(args: Record<string, unknown>, ctx: ToolRunContext): Prom
     };
   }
 
-  const formatted = formatOutcome(command, ctx.workspace, outcome, timeoutMs);
-  const section = formatted.note === "" ? formatted.text : `${formatted.text}\n${formatted.note}`;
+  const formatted = formatOutcome(command, ctx.workspace, outcome);
 
-  if (outcome.timedOut) {
+  if (outcome.stopped) {
+    const reason = outcome.stopped === "cancel" ? "命令中断" : `命令超时（${timeoutMs} 毫秒）`;
+    const status = outcome.verified
+      ? `已被终止，已核实进程退出（PID ${outcome.verified.join(",")}）。`
+      : outcome.shellExited
+        ? "直接启动的 shell 已被终止并收到退出通知，子进程状态及操作结果未知。"
+        : "无法确认所有进程退出，结果未知。";
     return {
       ok: false,
-      output: `Error: 命令超时（${timeoutMs} 毫秒），已被终止。\n\n${section}\n下一步：换更快的命令、缩小范围，或显式调大 timeout_ms（最大 ${MAX_TIMEOUT_MS}）。`,
+      output: formatted(`Error: ${reason}，${status}\n\n`,
+        "\n下一步：请核对文件和进程状态，避免重复执行。"),
     };
   }
   if (outcome.exitCode !== 0) {
     return {
       ok: false,
-      output: `Error: 命令退出码 ${outcome.exitCode ?? "未知"}。\n\n${section}\n下一步：看上面的 stdout/stderr 定位失败原因；修好后重试，不要重复执行同一条失败命令。`,
+      output: formatted(`Error: 命令退出码 ${outcome.exitCode ?? "未知"}。\n\n`,
+        "\n下一步：看上面的 stdout/stderr 定位失败原因；修好后重试，不要重复执行同一条失败命令。"),
     };
   }
-  return { ok: true, output: section };
+  return { ok: true, output: formatted() };
 }
 
 /** `bash` 工具定义。 */
@@ -311,21 +231,20 @@ export const bashTool: ToolDefinition = {
   readOnly: false,
   async run(args: Record<string, unknown>, ctx: ToolRunContext): Promise<ToolResult> {
     try {
-      return await runBash(args, ctx);
+      return boundedResult(await runBash(args, ctx));
     } catch (error) {
       if (error instanceof ToolInputError) {
         return { ok: false, output: `Error: ${error.message}` };
       }
       const message = error instanceof Error ? error.message : String(error);
-      return {
+      return boundedResult({
         ok: false,
         output:
           `Error: 执行命令失败：${message}\n` +
           `下一步：检查命令本身与工作区是否可访问；如果 shell 配置有问题，可先运行 "node --version" 这类简单命令验证。`,
-      };
+      });
     }
   },
 };
 
-/** 搜索/注册用：bash 工具数组（S2-5 起 6 工具齐全）。 */
 export const bashTools: readonly ToolDefinition[] = [bashTool];

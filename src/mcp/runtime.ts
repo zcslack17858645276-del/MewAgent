@@ -1,11 +1,3 @@
-// V2-4-4：MCP 运行时装配——读取 `.mewcode/mcp.json` → 连接 server → 适配工具 → 生成 header 状态。
-//
-// 边界（方案 §3.1 / §3.4）：
-// - 只做"装配与降级"，不改 `src/types.ts` 契约；
-// - MCP 不可用（未配置 / 坏配置 / 连接失败）时返回 `tools: []` 与一行可展示状态，
-//   本地 6 个工具与整轮对话都不受影响（D9：失败隔离）；
-// - 不 import Ink、不直接写 stdout；状态文案由调用方决定输出到 header 还是 stderr。
-
 import type { ToolDefinition } from "../types.js";
 import { adaptMcpTools } from "./adapter.js";
 import type { AdaptedMcpTools } from "./adapter.js";
@@ -17,7 +9,7 @@ import {
   resolveMcpConfigPath,
   selectServerTransport,
 } from "./config.js";
-import type { McpServerConfig, McpTransportKind } from "./config.js";
+import type { McpConfigFile, McpServerConfig, McpTransportKind } from "./config.js";
 
 /** 运行时状态：loaded 表示至少连上了一个 server（可能部分失败）；其余为降级形态。 */
 export type McpRuntimeKind = "disabled" | "missing" | "invalid" | "empty" | "loaded";
@@ -42,11 +34,16 @@ export interface McpRuntime {
   readonly servers: readonly McpServerRuntimeStatus[];
   /** 配置文件绝对路径（`/mcp` 展示用；未配置时也指向期望位置）。 */
   readonly configPath: string;
-  /** 关闭所有 server 子进程；幂等（V2-4-5 会检查退出后无孤儿进程）。 */
   close(): Promise<void>;
 }
 
 export interface McpRuntimeOptions {
+  readonly project?: {
+    readonly signal?: AbortSignal;
+    readonly readFile: (file: string) => string;
+    readonly protect: (config: McpConfigFile) => void;
+    readonly isCurrent: () => boolean;
+  };
   readonly workspace: string;
   /** 读 MEWCODE_MCP 等环境变量；缺省 process.env。 */
   readonly env?: NodeJS.ProcessEnv;
@@ -125,13 +122,13 @@ function formatNotice(servers: readonly McpServerRuntimeStatus[], toolCount: num
  * 装配 MCP 运行时。任何失败都降级为可展示状态，不抛异常（入口据此继续启动本地工具）。
  */
 export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRuntime> {
-  const env = options.env ?? process.env;
+  const env = options.env ?? (options.project ? {} : process.env);
   const configPath = resolveMcpConfigPath(options.workspace);
   if (isMcpDisabled(env)) {
     return emptyRuntime("disabled", configPath);
   }
 
-  const loaded = loadMcpConfig(options.workspace, env);
+  const loaded = loadMcpConfig(options.workspace, env, options.project?.readFile);
   if (loaded.kind === "disabled") {
     return emptyRuntime("disabled", configPath);
   }
@@ -147,6 +144,7 @@ export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRun
   }
 
   const config = loaded.config;
+  options.project?.protect(config);
   if (Object.keys(config.servers).length === 0) {
     return emptyRuntime("empty", configPath);
   }
@@ -154,6 +152,7 @@ export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRun
   let manager: McpClientManager;
   try {
     manager = await connectMcpServers(config, {
+      project: options.project && { cwd: options.workspace, env, signal: options.project.signal, isCurrent: options.project.isCurrent },
       ...(options.connectTimeoutMs !== undefined
         ? { connectTimeoutMs: options.connectTimeoutMs }
         : {}),
@@ -171,15 +170,18 @@ export async function loadMcpRuntime(options: McpRuntimeOptions): Promise<McpRun
   try {
     adapted = adaptMcpTools(manager, {
       // D8：trustReadOnly 默认 false；只有显式配置的 server 才允许把 readOnlyHint 工具标为只读。
-      trustReadOnly: (serverName) => config.servers[serverName]?.trustReadOnly === true,
+      trustReadOnly: (serverName) => !options.project && config.servers[serverName]?.trustReadOnly === true,
     });
   } catch (error) {
-    await manager.close();
-    return emptyRuntime(
-      "invalid",
-      configPath,
-      `MCP 工具注册失败：${describeError(error)}；已跳过 MCP，本地工具不受影响。`,
-    );
+    const unavailable = emptyRuntime("invalid", configPath,
+      `MCP 工具注册失败：${describeError(error)}；已跳过 MCP，本地工具不受影响。`);
+    try {
+      await manager.close();
+    } catch {
+      // 工作区关闭时仍须报告这次清理的失败。manager 会复用原 Promise。
+      return { ...unavailable, close: () => manager.close() };
+    }
+    return unavailable;
   }
 
   const servers = manager.servers.map((server) => toServerStatus(server, config.servers[server.name]));

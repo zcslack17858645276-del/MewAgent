@@ -1,12 +1,3 @@
-// S4-1：把 `edit_file` 的 unified diff 文本解析成可着色渲染的行。
-//
-// 约定格式由 `src/tools/diff.ts` 生成：
-//   --- a/<path>
-//   +++ b/<path>
-//   @@ -旧起,旧数 +新起,新数 @@
-//   <标记><4 位行号>│ <内容>     // 标记：空格 / "-" / "+"
-// 解析失败（不是 diff 文本）返回 null，调用方回退到普通信息行，绝不让 UI 崩。
-
 /** 解析后的行种类：文件头 / hunk 头 / 原样 / 删除 / 新增。 */
 export type ParsedDiffLineKind = "header" | "hunk" | "context" | "removed" | "added";
 

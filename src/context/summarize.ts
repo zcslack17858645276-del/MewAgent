@@ -1,15 +1,4 @@
-// V2-1-1 滚动摘要器（plan §3.1 / D1–D3）
-//
-// 目的：把"即将被丢弃的旧轮"和"上一版摘要"交给同一个 LlmClient，生成一份
-// 结构化摘要（目标/约束/决策/文件/待办）。摘要本身不进入消息历史，由 loop
-// 以 system 消息注入请求（见 plan §5.2）。
-//
-// 边界（§3.1）：纯逻辑模块，不做 I/O 决策、不打印、不碰会话存储；失败只分类
-// 返回，不抛给主流程——摘要失败必须回退到 v0.1 丢弃策略（D3）。
-//
-// 为什么在代码里再补一次五小节：模型不保证每次都吐全标题；缺节时补「（暂无）」
-// 能让下游 prompt 结构稳定，也便于测试固定验收（testing.md V2-1-1 P1 A）。
-
+import { waitForResponse } from "../llm/abort.js";
 import type { LlmClient, Message } from "../types.js";
 
 /** 摘要正文上限（plan D2：2,000 字符）。 */
@@ -18,13 +7,8 @@ export const SUMMARY_MAX_CHARS = 2_000;
 /** 摘要调用默认超时（plan D3：15s），超时回退丢弃策略。 */
 export const SUMMARY_TIMEOUT_MS = 15_000;
 
-/**
- * `MEWCODE_SUMMARY_TIMEOUT_MS` 的可配下限（V3-2-4 / D7）。
- * 再小会把正常但稍慢的摘要调用误判为超时，反而让压缩失效。
- */
 export const SUMMARY_TIMEOUT_MIN_MS = 500;
 
-/** `MEWCODE_SUMMARY_TIMEOUT_MS` 的可配上限（V3-2-4 / D7）：超过 2 分钟用户会以为卡死。 */
 export const SUMMARY_TIMEOUT_MAX_MS = 120_000;
 
 /** `MEWCODE_SUMMARY_TIMEOUT_MS` 的解析结果。 */
@@ -35,12 +19,6 @@ export interface SummaryTimeoutResolution {
   readonly notice?: string;
 }
 
-/**
- * 解析 `MEWCODE_SUMMARY_TIMEOUT_MS`（V3-2-4 / D7）：缺省 15s，夹取 500–120000ms。
- *
- * 非法值回落默认、越界值夹取到边界，并附带一次性提示——静默改值会让用户
- * 以为"配了但没生效"，下一次排障又要重新猜一遍。
- */
 export function resolveSummaryTimeoutEnv(raw: string | undefined): SummaryTimeoutResolution {
   if (raw === undefined || raw.trim() === "") {
     return { timeoutMs: SUMMARY_TIMEOUT_MS };
@@ -98,9 +76,7 @@ export type SummarizeResult =
 export interface SummarizeOptions {
   /** 上一版摘要；首次摘要为空。 */
   readonly previousSummary?: string;
-  /** 正文上限覆盖（测试用）；缺省 {@link SUMMARY_MAX_CHARS}。 */
   readonly maxChars?: number;
-  /** 超时覆盖（测试用）；缺省 {@link SUMMARY_TIMEOUT_MS}。 */
   readonly timeoutMs?: number;
   /** 外部中断（Esc / 轮次取消），必须透传给 LLM 调用。 */
   readonly signal?: AbortSignal;
@@ -121,8 +97,6 @@ const SUMMARY_SYSTEM_PROMPT = [
   "3. 每节用简洁条目列出；确实没有内容的节写「（暂无）」。",
   "4. 保留可执行细节：目标、否决过的方案及原因、权限/流程顺序、文件名与路径、未完成项；文件名优先写完整相对路径。",
   "5. 不要编造对话中没有的信息；不确定的细节宁可省略。",
-  // 模型实测会压着上限写、再被 normalizeSummary 截掉尾部小节；留 10% 余量并把「五节齐全」提到
-  // 长度约束之前，保证「文件」「待办」不被截断（V2-1-5 验收发现）。
   `6. 全文（含五个小节标题）不超过 ${Math.floor(SUMMARY_MAX_CHARS * 0.9)} 字符；每节最多 6 条、每条一行；宁可压缩措辞，也不得省略或合并小节。`,
 ].join("\n");
 
@@ -287,13 +261,6 @@ export function buildSummarizeMessages(
   ];
 }
 
-/** 超时错误（只用于 Promise.race 的拒绝原因）。 */
-function timeoutError(): Error {
-  const error = new Error("摘要超时");
-  error.name = "TimeoutError";
-  return error;
-}
-
 /** 读中断状态：包成函数避免 TS 把早先的 `aborted === true` 检查当成不变式。 */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
@@ -358,22 +325,16 @@ export async function summarizeTurns(
   options.signal?.addEventListener("abort", onExternalAbort, { once: true });
   const timeoutMs = resolveTimeoutMs(options.timeoutMs);
   let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-      reject(timeoutError());
-    }, timeoutMs);
-  });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
-    const result = await Promise.race([
-      client.chat(buildSummarizeMessages(previousSummary, turns), [], {
-        signal: controller.signal,
-      }),
-      timeout,
-    ]);
+    const result = await waitForResponse(
+      client.chat(buildSummarizeMessages(previousSummary, turns), [], { signal: controller.signal }),
+      controller.signal,
+    );
     const content = result.content.trim();
     if (content.length === 0) {
       return { ok: false, failure: "empty", error: "摘要模型返回了空内容。" };
@@ -393,9 +354,7 @@ export async function summarizeTurns(
     }
     return { ok: false, failure: "error", error: errorMessage(error) };
   } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    clearTimeout(timer);
     options.signal?.removeEventListener("abort", onExternalAbort);
   }
 }

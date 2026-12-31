@@ -4,8 +4,6 @@ import path from "node:path";
 
 import { resolveUserConfigDir, stripBom } from "../config.js";
 
-// Hook 是"直接执行用户脚本"的扩展面，配置必须显式、可解释：任何解析问题都降级成
-// 一条 notice，绝不阻止 CLI 启动（ADR-0003 §2.4）。
 
 export const HOOKS_FILE_NAME = "hooks.json";
 export const HOOKS_PER_FILE_LIMIT = 64;

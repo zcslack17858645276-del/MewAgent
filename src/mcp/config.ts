@@ -18,11 +18,6 @@ export interface McpStdioServerConfig {
 /** 显式指定远程传输；缺省时由 URL 推断（`/sse` 结尾 → SSE，其余 Streamable HTTP）。 */
 export type McpRemoteTransport = "sse" | "http";
 
-/**
- * V3-3-1：远程 MCP server（HTTP / SSE），无需本地子进程。
- * headers 里的 `${ENV}` 在加载时展开（V3-3-3）；`headerMasks` 是给 `/mcp` 展示用的脱敏串，
- * 永远只含「头名 + `${变量}` 或 `***`」，不含真实值。
- */
 export interface McpRemoteServerConfig {
   readonly kind: "remote";
   readonly url: string;
@@ -140,6 +135,7 @@ export function parseMcpConfigFile(value: unknown): ParseMcpConfigResult {
 export function loadMcpConfig(
   workspace: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  readFile: (file: string) => string = file => readFileSync(file, "utf8"),
 ): McpConfigLoadResult {
   if (isMcpDisabled(env)) {
     return { kind: "disabled" };
@@ -148,7 +144,7 @@ export function loadMcpConfig(
   const filePath = resolveMcpConfigPath(workspace);
   let text: string;
   try {
-    text = readFileSync(filePath, "utf8");
+    text = readFile(filePath);
   } catch (error) {
     if (isEnoent(error)) {
       return { kind: "missing", path: filePath };
@@ -168,7 +164,6 @@ export function loadMcpConfig(
     return { kind: "invalid", path: filePath, error: result.error };
   }
 
-  // V3-3-3：加载时展开 `${ENV}`，并把脱敏摘要附在配置上供 `/mcp` 展示。
   const expanded = expandServerPlaceholders(result.config, env);
   if (!expanded.ok) {
     return { kind: "invalid", path: filePath, error: expanded.error };

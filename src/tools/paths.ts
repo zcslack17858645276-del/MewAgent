@@ -1,15 +1,8 @@
-import { realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import path from "node:path";
+import type { ToolRunContext } from "../types.js";
 
-/**
- * 工作区边界校验（S2-1）。
- *
- * 所有工具接到用户/模型给的路径后都必须先经过这里：既做词法解析（`..`、绝对路径、
- * 盘符相对路径、`%VAR%`、`~`），也做真实路径校验（symlink / junction 指向工作区外时拒绝）。
- * 输出统一正斜杠、保留用户原始大小写，便于日志、UI 和历史里稳定显示。
- *
- * 边界原则：**宁可拒绝，不可越界**。拒绝时抛 `UnsafePathError`，消息里带"下一步"。
- */
 
 export type PathRejectionReason =
   | "输入为空"
@@ -168,4 +161,142 @@ export function toWorkspaceRelative(workspace: string, target: string): string {
     return ".";
   }
   return toPosixPath(relative);
+}
+
+const invalidMaterial = "资料不可用。请重新指定可访问且不在私有区的普通文件或目录绝对路径。";
+
+export function sameMaterial(a: Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
+}
+
+/** 路径分量只接受实际名称，避免 Windows 设备、数据流和短名别名。 */
+function validName(absolute: string): boolean {
+  const name = path.basename(absolute);
+  return !isWindows() || !(/:|[. ]$/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name));
+}
+
+function materialNode(absolute: string, isPrivate: (file: string) => boolean): BigIntStats | undefined {
+  if (isPrivate(absolute) || !validName(absolute)) return;
+  const info = lstatSync(absolute, { bigint: true, throwIfNoEntry: false });
+  if (!info || !(info.isDirectory() || (info.isFile() && info.nlink === 1n))) return;
+  const real = realpathSync.native(absolute);
+  if (path.relative(absolute, real) || isPrivate(real)) return;
+  return info;
+}
+
+/** 仅宿主显式指定时调用。单文件自身就是边界，不把父目录交给工具。 */
+export function materialRoot(input: string, isPrivate: (file: string) => boolean): Required<Pick<ToolRunContext, "workspace" | "material">> {
+  if (typeof input !== "string" || !path.isAbsolute(input) || /[\0\r\n]/.test(input)
+      || (isWindows() && !/^[a-z]:[\\/]/i.test(input))) throw new Error(invalidMaterial);
+  const absolute = path.resolve(input);
+  let current = path.parse(absolute).root;
+  if (absolute === current || isPrivate(absolute)) throw new Error(invalidMaterial);
+  try {
+    // 指定的路径本身也可能经过联接。先核对祖先，再探测末级，整个过程不枚举父目录。
+    for (const part of path.dirname(absolute).slice(current.length).split(path.sep)) {
+      if (!part) continue;
+      current = path.join(current, part);
+      if (!materialNode(current, isPrivate)?.isDirectory()) throw new Error(invalidMaterial);
+    }
+    const info = materialNode(absolute, isPrivate);
+    if (!info) throw new Error(invalidMaterial);
+    const workspace = realpathSync.native(absolute);
+    const { dev, ino, birthtimeNs } = info;
+    const material = { label: path.basename(workspace), directory: info.isDirectory(), dev, ino, birthtimeNs, isPrivate };
+    const ctx = { workspace, material };
+    if (path.relative(absolute, workspace) || !materialEntry(ctx, workspace)) throw new Error(invalidMaterial);
+    return ctx;
+  } catch {
+    // 文件系统异常可能带出未授权的路径，统一返回可纠正的错误。
+    throw new Error(invalidMaterial);
+  }
+}
+
+/** 先做词法和私有区筛选，再逐级核实，绝不透过联接探测后面的名称。 */
+export function materialEntry(ctx: ToolRunContext, target: string): BigIntStats | undefined {
+  const { workspace, material } = ctx;
+  if (!material || !isWithin(workspace, target) || material.isPrivate(target)) return;
+  const relative = path.relative(workspace, target);
+  if (relative && !material.directory) return;
+  let current = workspace;
+  let info = materialNode(current, material.isPrivate);
+  if (!info || !sameMaterial(material, info) || info.isDirectory() !== material.directory) return;
+  if (!relative) return info;
+  for (const part of relative.split(path.sep)) {
+    if (!info.isDirectory()) return;
+    current = path.join(current, part);
+    info = materialNode(current, material.isPrivate);
+    if (!info) return;
+  }
+  return info;
+}
+
+/** 项目可创建新文件。逐级区分缺失和不可信的现有条目，不能把悬空链接当成可新建。 */
+export function resolveProjectTarget(ctx: ToolRunContext, input: string): string {
+  const { workspace, material } = ctx;
+  const target = path.resolve(workspace, input);
+  if (!material || material.label || !isWithin(workspace, target) || material.isPrivate(target)
+      || !materialEntry(ctx, workspace)?.isDirectory()) throw new Error("项目根已改变或路径越界。");
+  let current = workspace;
+  const parts = path.relative(workspace, target).split(path.sep).filter(Boolean);
+  for (const [i, part] of parts.entries()) {
+    current = path.join(current, part);
+    if (!validName(current) || material.isPrivate(current)) throw new Error("路径不可用。");
+    const info = materialNode(current, material.isPrivate);
+    if (!info) {
+      if (lstatSync(current, { throwIfNoEntry: false })) throw new Error("路径经过链接或受保护的条目。");
+    } else if (i < parts.length - 1 && !info.isDirectory()) {
+      throw new Error("父路径不是目录。");
+    }
+  }
+  return resolveInside(workspace, input);
+}
+
+export function resolveReadTarget(ctx: ToolRunContext, input: string) {
+  const info = ctx.material ? materialEntry(ctx, path.resolve(ctx.workspace, input)) : undefined;
+  if (ctx.material && !info) throw new Error(invalidMaterial);
+  return { absolute: resolveInside(ctx.workspace, input), info };
+}
+
+export function readSource(ctx: ToolRunContext, absolute: string): string {
+  const relative = toWorkspaceRelative(ctx.workspace, absolute);
+  if (!ctx.material?.label) return relative;
+  return relative === "." ? ctx.material.label : ctx.material.label + "/" + relative;
+}
+
+/** 探测与读取都在同一描述符上完成。核对枚举时、打开前、打开后和路径当前身份。 */
+export function withMaterialFile<T>(
+  ctx: ToolRunContext, absolute: string, expected: BigIntStats | undefined, read: (fd: number) => T,
+): T {
+  const before = materialEntry(ctx, absolute);
+  if (!before?.isFile() || (expected && !sameMaterial(expected, before))) throw new Error(invalidMaterial);
+  return withCheckedFile(ctx, absolute, before, constants.O_RDONLY, read);
+}
+
+/** 已有目标不带 O_TRUNC 打开。新文件必须独占创建，不能跟随晚到的同名链接。 */
+export function withProjectWriter(
+  ctx: ToolRunContext, absolute: string, expected: BigIntStats | undefined, write: (fd: number) => void,
+): void {
+  resolveProjectTarget(ctx, absolute);
+  const before = materialEntry(ctx, absolute);
+  if ((before && !before.isFile()) || (expected && (!before || !sameMaterial(expected, before)))) {
+    throw new Error("写入目标已改变。请重新核对文件。");
+  }
+  const flags = constants.O_WRONLY | (before ? 0 : constants.O_CREAT | constants.O_EXCL);
+  withCheckedFile(ctx, absolute, before, flags, write);
+}
+
+function withCheckedFile<T>(
+  ctx: ToolRunContext, absolute: string, before: BigIntStats | undefined, flags: number, action: (fd: number) => T,
+): T {
+  const fd = openSync(absolute, flags | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const current = materialEntry(ctx, absolute);
+    if (!current || !opened.isFile() || opened.nlink !== 1n
+        || (before && !sameMaterial(before, opened)) || !sameMaterial(opened, current)) throw new Error(invalidMaterial);
+    return action(fd);
+  } finally {
+    closeSync(fd);
+  }
 }

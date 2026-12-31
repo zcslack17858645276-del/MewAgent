@@ -1,12 +1,3 @@
-// MewAgent 配置层（S0-3）：`.env` 加载、CLI 参数解析、默认值与校验。
-//
-// 边界（方案 §3.1）：
-// - 本文件不打印任何内容、不读 stdin、不 import Ink；发现的用户错误统一抛 `CliError`。
-// - 优先级：CLI 参数 > 环境变量（`.env` 或 shell）> 用户级 config.json > 默认值。
-// - 不新增依赖：`.env` 优先用 Node 内置 `process.loadEnvFile`（Node >= 22），
-//   老版本 Node（< 20.12）缺少该 API 时退回本文件内的最小解析器（行为对齐，仍不新增依赖）。
-// - key 只从环境变量/`.env` 读取，绝不通过 CLI 参数传入，也不出现在任何输出里。
-
 import {
   chmodSync,
   mkdirSync,
@@ -17,6 +8,7 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { parseEnv } from "node:util";
 
 /**
  * 去掉 UTF-8 BOM：PowerShell 5.1 的 `Set-Content -Encoding UTF8` 默认写 BOM，
@@ -53,19 +45,14 @@ export interface CliOptions {
   print: boolean;
   /** 离线 mock 模型：不联网、不需要 API key。 */
   mock: boolean;
-  /** 开始新会话（S3 会话层使用，S0-3 只解析和透传）。 */
   newSession: boolean;
-  /**
-   * `--resume` 的目标会话：未设置=不恢复指定会话（默认最近会话）；
-   * 空串=带了 `--resume` 但没带 id（V2-2-3 起进入选择器，本 task 先退回最近会话并提示）；
-   * 非空=直接进入指定 id。
-   */
   resumeSessionId?: string;
   /** `--list`：非交互列出当前工作区会话后退出。 */
   listSessions: boolean;
   /** 强制运行首次配置向导（TUI 之外的独立小向导；非交互终端会报错）。 */
   setup: boolean;
   workspace?: string;
+  defaultWorkspace?: boolean;
   model?: string;
   baseUrl?: string;
   /** 位置参数拼成的 prompt 文本；没有位置参数时为空串。 */
@@ -98,20 +85,20 @@ const VALUE_FLAGS: Readonly<Record<string, ValueKey>> = {
 
 function unknownFlagError(token: string): CliError {
   return new CliError(
-    `未知参数：${token}\n下一步：运行 npm run dev -- --help 查看可用参数。`,
+    `未知参数：${token}\n下一步：运行 npm start -- --help 查看可用参数。`,
   );
 }
 
 function missingValueError(flag: string): CliError {
   return new CliError(
-    `参数 ${flag} 缺少值。\n下一步：例如 npm run dev -- ${flag} <值>；或运行 npm run dev -- --help 查看用法。`,
+    `参数 ${flag} 缺少值。\n下一步：例如 npm start -- ${flag} <值>；或运行 npm start -- --help 查看用法。`,
   );
 }
 
 /** 参数组合互斥时的统一报错：明确指出冲突双方并给出下一步。 */
 function conflictingFlagError(flag: string, others: readonly string[]): CliError {
   return new CliError(
-    `参数冲突：${flag} 不能与 ${others.join("、")} 同时使用。\n下一步：只保留其中一个参数；运行 npm run dev -- --help 查看用法。`,
+    `参数冲突：${flag} 不能与 ${others.join("、")} 同时使用。\n下一步：只保留其中一个参数；运行 npm start -- --help 查看用法。`,
   );
 }
 
@@ -171,6 +158,10 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       } else {
         options.resumeSessionId = "";
       }
+      continue;
+    }
+    if (token === "--default-workspace") {
+      options.defaultWorkspace = true;
       continue;
     }
     if (token === "--mock") {
@@ -235,6 +226,9 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   if (options.resumeSessionId !== undefined && options.print) {
     throw conflictingFlagError("--resume", ["--print"]);
   }
+  if (options.defaultWorkspace && options.workspace !== undefined) {
+    throw new CliError("--default-workspace 与 --workspace 不能同时使用，请只保留其中一个。");
+  }
   if (options.listSessions) {
     if (options.resumeSessionId !== undefined) {
       throw conflictingFlagError("--list", ["--resume"]);
@@ -257,11 +251,6 @@ export function parseArgs(argv: readonly string[]): CliOptions {
 /** `.env` 加载器：默认优先 Node 内置实现，老版本 Node 退回内置兜底解析器。 */
 export type EnvFileLoader = (envPath: string) => void;
 
-/**
- * 加载 `.env`（已存在的环境变量优先，不会被文件覆盖）。
- * 文件不存在时静默跳过；文件存在但格式非法时转成可操作的 `CliError`。
- * `loader` 仅用于测试注入；正常运行由 `resolveEnvFileLoader()` 选择实现。
- */
 export function loadDotEnv(
   envPath: string,
   loader: EnvFileLoader = resolveEnvFileLoader(),
@@ -365,20 +354,49 @@ export function resolveUserEnvPath(
 }
 
 /**
- * 按优先级返回要加载的 `.env` 路径：先项目根目录（cwd）、后用户级。
+ * 按优先级返回要加载的 `.env` 路径：先目标项目、后用户级。默认区没有项目来源。
  * 加载器「已存在的环境变量优先」，因此最终优先级是：
  * shell 环境变量 > 项目 `.env` > 用户级 `.env` > 内置默认值。
  */
 export function resolveEnvFilePaths(
-  cwd: string,
+  project: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   const userEnv = resolveUserEnvPath(env);
-  const localEnv = path.join(cwd, ".env");
+  if (project === undefined) return [userEnv];
+  const localEnv = path.join(project, ".env");
   if (path.relative(userEnv, localEnv) === "") {
     return [localEnv];
   }
   return [localEnv, userEnv];
+}
+
+/** 调用方只提供一层的值。读取路径在合并之前固定，项目不能重定向官方用户目录。 */
+export type EnvLayerLoader = (file: string, layer: NodeJS.ProcessEnv) => void;
+
+function readEnvLayer(file: string, layer: NodeJS.ProcessEnv): void {
+  loadDotEnv(file, (source) => {
+    Object.assign(layer, parseEnv(stripBom(readFileSync(source, "utf8"))));
+  });
+}
+
+export function readCliEnvironment(
+  project: string | undefined,
+  system: NodeJS.ProcessEnv,
+  read: EnvLayerLoader = readEnvLayer,
+): NodeJS.ProcessEnv {
+  const env = { ...system };
+  for (const file of resolveEnvFilePaths(project, system)) {
+    const layer: NodeJS.ProcessEnv = Object.create(null);
+    read(file, layer);
+    for (const [key, value] of Object.entries(layer)) {
+      if (key.toUpperCase() === "MEWCODE_HOME" || value === undefined) continue;
+      const current = env[key];
+      const modelField = ["MEWCODE_MODEL", "MEWCODE_BASE_URL", "MEWCODE_API_KEY"].includes(key);
+      if (current === undefined || (modelField && !current.trim())) env[key] = value;
+    }
+  }
+  return env;
 }
 
 /** 用户级结构化配置（首次启动向导写入 `<用户配置目录>/config.json`）。 */
@@ -572,6 +590,9 @@ function assertWorkspace(workspace: string): void {
  * `--list` 等不需要模型配置的路径也复用它，保证工作区错误在任何模式都一致。
  */
 export function resolveWorkspacePath(cwd: string, workspace?: string): string {
+  if (workspace !== undefined && !workspace.trim()) {
+    throw new CliError("工作区路径为空。请用 --workspace 指定有效的项目目录。");
+  }
   const resolved = path.resolve(cwd, workspace ?? ".");
   assertWorkspace(resolved);
   return resolved;
@@ -588,7 +609,7 @@ export function resolveConfig(
   cwd: string,
   stored: UserConfig = {},
 ): AppConfig {
-  const workspace = resolveWorkspacePath(cwd, options.workspace);
+  const workspace = options.defaultWorkspace ? "default" : resolveWorkspacePath(cwd, options.workspace);
 
   const model = firstNonEmpty(options.model, env.MEWCODE_MODEL, stored.model);
   const baseUrl = normalizeBaseUrl(
@@ -666,16 +687,17 @@ export function usage(version: string): string {
     "",
     "用法：",
     "  mewagent [选项] [prompt...]",
-    "  npm run dev -- [选项] [prompt...]",
+    "  npm start -- [选项] [prompt...]",
     "",
     "选项：",
     "  -h, --help             显示本帮助并退出",
     "  -v, --version          显示版本号并退出",
     "      --model <name>     模型名（覆盖环境变量 MEWCODE_MODEL）",
     "      --base-url <url>   OpenAI 兼容 API 根地址（覆盖 MEWCODE_BASE_URL）",
+    "      --default-workspace  默认工作区，使用 /attach 指定只读资料，与 --workspace 互斥",
     "      --workspace <dir>  工作区目录（默认当前目录，相对路径按当前目录解析）",
     "      --new              开始新会话（忽略历史会话）",
-    "      --resume [id]      恢复会话：不带 id 进入选择器（V2-2-3），带 id 直接进入指定会话",
+    "      --resume [id]      恢复会话：不带 id 进入选择器，带 id 直接进入指定会话",
     "      --list             列出当前工作区的会话（非交互表格，列出后退出）",
     "      --setup            运行首次配置向导（base-url / 模型 / API key，保存到用户级 config.json）",
     "      --mock             使用离线 mock 模型：不联网、不需要 API key",
@@ -697,14 +719,14 @@ export function usage(version: string): string {
     "  MEWCODE_SHELL          覆盖 Windows 下的 shell 选择（默认 Git Bash，其次 cmd.exe）",
     "",
     "示例：",
-    "  npm run dev -- --help",
-    '  npm run dev -- --mock --print "你好"',
-    '  npm run dev -- --print "你好"          # 真实 API：无 TTY 也能跑一轮',
-    "  npm run dev -- --workspace D:\\work\\my-project",
-    "  npm run dev -- --list                  # 非交互列出本工作区会话",
-    "  npm run dev -- --resume <id>           # 直接进入指定会话",
+    "  npm start -- --help",
+    '  npm start -- --mock --print "你好"',
+    '  npm start -- --print "你好"          # 真实 API：无 TTY 也能跑一轮',
+    "  npm start -- --workspace D:\\work\\my-project",
+    "  npm start -- --list                  # 非交互列出本工作区会话",
+    "  npm start -- --resume <id>           # 直接进入指定会话",
     '  mewagent --setup                        # 重新运行首次配置向导',
-    '  mewagent --print "你好"                 # npm link 全局安装后任意目录可用',
+    '  mewagent --print "你好"                 # 全局安装后任意目录可用',
     "",
   ].join("\n");
 }

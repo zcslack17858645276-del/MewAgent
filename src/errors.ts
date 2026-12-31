@@ -1,10 +1,3 @@
-// S4-1：统一错误描述（"发生了什么 + 下一步怎么做"）。
-//
-// 约束：
-// - 纯函数、无依赖，TUI（App.tsx）与 headless（index.ts）共用同一套措辞，避免两条链路各写一份；
-// - 不 import LLM 模块（AGENTS §4：UI 不直接依赖 LLM 实现）——LLM 的错误用结构化鸭子类型识别；
-// - 不拼接 ANSI/颜色：显示层自己决定颜色。
-
 /** 把错误翻译成"发生了什么"与"下一步"；两段都不含前缀，由调用方拼接。 */
 export interface FailureDescription {
   /** 发生了什么（一句话，可包含 HTTP 状态等细节）。 */
@@ -13,7 +6,6 @@ export interface FailureDescription {
   readonly next: string;
 }
 
-/** HTTP 状态码 → 下一步建议（与 S1-5 的措辞保持一致）。 */
 export function describeHttpStatus(status: number): string {
   if (status === 401 || status === 403) {
     return "检查 .env 里的 MEWCODE_API_KEY 是否有效、是否还有余额。";

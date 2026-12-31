@@ -1,21 +1,9 @@
-// 子代理工具（V4-4-1）：把一个独立的 Agent Loop 包成一个工具，主代理只拿到一条结论。
-//
-// 契约见 `docs/adr/0002-subagent-contract.md`：
-// - 不扩 `AgentEvent`：嵌套 loop 的 emit 丢弃，主 UI 只看到外层 tool_start/tool_end；
-// - 进度用 `onProgress`、成本用 `onUsage` 回调（不把 usage 塞进 ToolResult 字符串）；
-// - 嵌套 registry 由 `baseTools` 过滤掉 subagent 自身，结构上防递归；
-// - 工具 `readOnly: true`（派发本身不写文件），子代理内部写操作逐次过父级 gate；
-// - 不传 `compress`：子代理只做同步规则压缩，不触发第二次摘要 LLM 调用。
-//
-// 边界：本文件不读 stdin、不写 UI、不 import Ink；唯一的 IO 是注入的 `LlmClient`。
-
 import { runAgent } from "../agent/loop.js";
 import type { AgentLoopResult, UsageSummary } from "../agent/loop.js";
 import type {
-  GateResult,
+  Gate,
   LlmClient,
   Message,
-  ToolCall,
   ToolDefinition,
   ToolResult,
 } from "../types.js";
@@ -27,7 +15,6 @@ export const SUBAGENT_DEFAULT_MAX_STEPS = 10;
 export const SUBAGENT_MAX_STEPS_LIMIT = 15;
 /** 回填给主代理的结果上限，与工具输出的通用 30KB 约定一致。 */
 export const SUBAGENT_RESULT_MAX_BYTES = 30 * 1024;
-/** 单次子代理用量超过该值时在结果末尾加提示（ADR-0002 §2.4）。 */
 export const SUBAGENT_USAGE_NOTICE_THRESHOLD = 40_000;
 
 const SUBAGENT_SYSTEM_PROMPT_SECTION = [
@@ -43,11 +30,13 @@ export interface SubagentToolOptions {
   readonly baseTools: ToolRegistry;
   /** 主 system prompt（字符串或惰性求值），子代理会在其末尾追加「## 子代理」段。 */
   readonly systemPrompt?: string | (() => string);
-  /** 父级权限闸：子代理内部每次工具调用都用它（ADR-0002 §2.3）。 */
-  readonly gate?: (call: ToolCall) => Promise<GateResult>;
+  readonly gate?: Gate;
+  readonly redactToolOutput?: (output: string) => string;
+  /** 共享运行时不把工具前的中间文本作为子任务结论。旧 CLI 保持原展示。 */
+  readonly finalAnswerOnly?: boolean;
   /** 上下文预算；透传给嵌套 loop，但不传压缩函数。 */
   readonly contextTokens?: number;
-  /** 固定 signal；`getSignal` 优先（入口在每轮更新当前 turn 的 signal）。 */
+  /** 旧调用未提供父轮信号时，依次回退到 getSignal 和固定 signal。 */
   readonly signal?: AbortSignal;
   readonly getSignal?: () => AbortSignal | undefined;
   /** 子代理结束后的用量回调（入口累加进 `/cost`）。 */
@@ -90,7 +79,7 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
       }
 
       const maxSteps = resolveMaxSteps(args["maxSteps"], options.defaultMaxSteps);
-      const signal = options.getSignal?.() ?? options.signal;
+      const signal = ctx.signal ?? options.getSignal?.() ?? options.signal;
       // 惰性取值：主提示词每轮可能变（memory/skill），只有真正派发时才生成。
       const mainPrompt =
         typeof options.systemPrompt === "function" ? options.systemPrompt() : options.systemPrompt;
@@ -100,7 +89,9 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
           llm: options.llm,
           onFailure: (_messages, usage) => options.onUsage?.(usage),
           tools: nestedTools,
+          redactToolOutput: options.redactToolOutput,
           workspace: ctx.workspace,
+          isCurrent: ctx.isCurrent, instructionSignal: ctx.instructionSignal,
           systemPrompt: buildSubagentSystemPrompt(mainPrompt),
           messages: [{ role: "user", content: task }],
           ...(options.gate === undefined ? {} : { gate: options.gate }),
@@ -111,7 +102,14 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
         if (result.usage !== undefined) {
           options.onUsage?.(result.usage);
         }
-        return { ok: true, output: formatSubagentResult(result, maxSteps) };
+        if (options.finalAnswerOnly && result.stopReason === "aborted") {
+          return { ok: false, output: "Error: 子代理已中止。请核对已执行的操作。" };
+        }
+        const last = result.messages.at(-1);
+        const report = options.finalAnswerOnly
+          ? { ...result, messages: result.stopReason === "stop" && last?.role === "assistant" ? [last] : [] }
+          : result;
+        return { ok: true, output: formatSubagentResult(report, maxSteps) };
       } catch (error) {
         return { ok: false, output: truncateSubagentResult(`Error: 子代理执行失败：${describeError(error)}`) };
       } finally {

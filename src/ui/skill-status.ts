@@ -1,8 +1,3 @@
-// V4-2-2：技能激活状态桥（index 持有激活状态 → TUI 状态行）。
-//
-// 与 retry-status 同样的"控制器 + 订阅"模式：index.ts 创建并接线，App 订阅后渲染；
-// 这里不 import Ink，纯逻辑可单测。
-
 export interface SkillStatusController {
   /** 激活技能（`null` 表示关闭）；同名重复设置不触发通知。 */
   set(name: string | null): void;

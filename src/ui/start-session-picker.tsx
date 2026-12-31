@@ -1,6 +1,3 @@
-// V2-2-3：会话选择器的启动入口。与 `start-setup.tsx` 同思路：
-// 把 Ink 渲染细节关在 UI 层，`index.ts` 只依赖注入函数（测试可替换）。
-
 import React from "react";
 import { render } from "ink";
 

@@ -1,10 +1,3 @@
-// 首次配置向导（Ink 组件）：base-url → 模型 → API key → 确认（可测连接）→ 保存。
-//
-// 边界（AGENTS §3/§4）：
-// - 只消费 `setup-state.ts` 的纯逻辑与注入的 `probe`/`onSubmit`，不直接读环境变量或写文件；
-// - 不 import LLM 客户端；所有失败信息都带「下一步」；
-// - 已有 API key 时，key 步骤允许留空回车表示"保留旧值"。
-
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";

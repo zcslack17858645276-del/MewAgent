@@ -1,16 +1,9 @@
-// 流式文本节流器（方案 §6.9：50ms 节流 setState，避免每个 token 重渲染）。
-//
-// 职责：把高频的 delta 累积成"最新全文"，最多每 delayMs 向上抛一次；
-// 流结束时调用 flush() 把最后一段补上，保证不丢字。
-// 时钟可注入，便于用假时钟做确定性测试。
-
 export interface ThrottleClock {
   now: () => number;
   setTimeout: (callback: () => void, delayMs: number) => unknown;
   clearTimeout: (handle: unknown) => void;
 }
 
-/** 默认时钟：直接使用全局定时器（测试可替换）。 */
 export const systemClock: ThrottleClock = {
   now: () => Date.now(),
   setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
@@ -22,7 +15,6 @@ export const systemClock: ThrottleClock = {
 export interface ThrottledEmitterOptions {
   /** 每次触发时拿到"目前累积的完整文本"。 */
   emit: (text: string) => void;
-  /** 节流间隔，默认 50ms（方案 §6.9）。 */
   delayMs?: number;
   /** 可注入时钟，默认系统时钟。 */
   clock?: ThrottleClock;
