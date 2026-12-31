@@ -1,8 +1,3 @@
-// V3-1-1：重试状态桥（`llm/retry` 的 onRetry 回调 → TUI 状态行）。
-//
-// 与审批桥同样是"控制器 + 订阅"模式：index.ts 创建并接线，App 订阅后渲染；
-// 这里不 import Ink，纯逻辑可单测（tests/retry-status.test.ts）。
-
 import type { RetryAttemptInfo } from "../llm/retry.js";
 
 export interface RetryStatusController {

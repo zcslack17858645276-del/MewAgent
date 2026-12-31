@@ -1,18 +1,3 @@
-/**
- * MewAgent 核心契约（S0-2）
- *
- * 来源：`MewCode-TS实施方案.md` §3.3（合同；实现阶段不得顺手改）。
- * 边界（§3.1）：types.ts 只放类型，不放实现、不做 I/O、不 import 任何运行时模块；
- * UI 只消费 AgentEvent；Loop 不 import Ink；工具只依赖 ToolRunContext。
- *
- * 约束：
- * - 字段形状与 §3.3 完全一致；§3.3 里内联的对象类型在此提取为具名别名
- *   （ToolRunContext / LlmChatOptions / LlmChatResult），不新增/删除字段。
- * - 禁止类型逃逸：校验过的数据用精确结构，不确定的外部数据用 `unknown`，
- *   不允许用宽泛的顶层类型蒙混过关。
- * - 错误统一走 ToolResult.output（以 "Error:" 开头），保证模型能看到失败原因。
- */
-
 /** 一次会话中的消息；持久化、发给模型、回填工具结果都用同一份结构。 */
 export type Message =
   | { role: "system"; content: string }
@@ -37,9 +22,27 @@ export interface ToolResult {
   output: string;
 }
 
-/** 工具执行上下文：只提供工作区根目录，工具不得读取其它全局状态。 */
-export interface ToolRunContext {
+/** 每轮独立的停止信号。有效性检查还可限定父调用、会话和指令版本。 */
+export interface ToolControl {
+  /** 指令变更只结束审批等待，不向已开始的工具发送整轮中止。 */
+  readonly instructionSignal?: AbortSignal;
+  readonly signal?: AbortSignal;
+  readonly isCurrent?: () => boolean;
+}
+
+/** 旧工具只需工作区。默认区每次仅传一个已匹配的资料根及其只读边界。 */
+export interface ToolRunContext extends ToolControl {
   workspace: string;
+  /** 独立运行时只传命令需要的环境项，旧 CLI 缺省沿用原环境。 */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly material?: {
+    readonly label: string;
+    readonly directory: boolean;
+    readonly dev: bigint;
+    readonly ino: bigint;
+    readonly birthtimeNs: bigint;
+    readonly isPrivate: (absolute: string) => boolean;
+  };
 }
 
 /** 工具定义：模型看 name/description/parameters，运行时执行 run。 */
@@ -73,12 +76,6 @@ export interface LlmChatOptions {
   onText?: (delta: string) => void;
 }
 
-/**
- * 一次 LLM 调用的 token 用量（V3-2-1）。
- *
- * 供应商在流末块返回 `usage` 时原样换算；没返回时字段缺省为 undefined，
- * 由上层决定是否按字符数估算（`estimated` 留给估算结果标记）。
- */
 export interface Usage {
   promptTokens: number;
   completionTokens: number;
@@ -95,7 +92,6 @@ export interface LlmChatResult {
   toolCalls: ToolCall[];
   /** 供应商返回的 finish_reason，如 "stop" / "tool_calls" / "length"。 */
   finishReason: string;
-  /** V3-2-1：供应商返回的 token 用量；没返回时整个字段缺省（不是 0）。 */
   usage?: Usage;
 }
 
@@ -108,19 +104,272 @@ export interface LlmClient {
   ): Promise<LlmChatResult>;
 }
 
+/** 旧 CLI 审批桥所需的展示字段。 */
+export interface ApprovalRequest {
+  readonly toolName: string;
+  readonly readOnly: boolean;
+  readonly summary: string;
+  readonly reason?: string;
+}
+
+/** 每项审批独立编号，不能用模型的调用 ID 或当前界面焦点代替。 */
+export interface BoundApprovalRequest extends ApprovalRequest {
+  readonly requestId: string;
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly instructionVersion: number;
+  readonly toolCallId: string;
+}
+
+export type ApprovalDecision = "once" | "session" | "deny";
+
+export type ApprovalResponder = (
+  request: BoundApprovalRequest, decision: ApprovalDecision,
+) => "accepted" | "mismatch" | "expired" | "invalid";
+
+/** 返回空值只说明交付成功。实际答复可同步或稍后通过本次 respond 送达。 */
+export type ApprovalHandler = (
+  request: BoundApprovalRequest, respond: ApprovalResponder,
+) => void | Promise<void>;
+
 /** 权限闸的结果：allow=false 必须带可读原因，会原样回填给模型。 */
-export type GateResult = { allow: true } | { allow: false; reason: string };
+export type GateResult =
+  | { allow: false; reason: string }
+  | {
+      allow: true;
+      /** 从审批返回到实际执行之间，原会话、指令和调用仍须有效。 */
+      readonly isCurrent?: () => boolean;
+      /** 仅新会话授权需要。注册表在派发前同步提交，失败则不执行。 */
+      readonly grant?: () => boolean;
+    };
 
-/**
- * 权限闸：只做判断，不弹 UI（§3.1）。
- * 需要参数时自行解析 `call.arguments`；解析失败按拒绝处理。
- */
-export type Gate = (call: ToolCall) => Promise<GateResult>;
+export type Gate = (call: ToolCall, control?: ToolControl) => Promise<GateResult>;
 
-/** Agent Loop 发出的单向事件流；UI 只消费这些事件（§3.1、§6.9）。 */
 export type AgentEvent =
   | { type: "assistant_text"; delta: string }
   /** args 为 null 表示模型给的 arguments JSON 无法解析。 */
   | { type: "tool_start"; call: ToolCall; args: Record<string, unknown> | null }
   | { type: "tool_end"; call: ToolCall; result: ToolResult; durationMs: number }
   | { type: "turn_end"; reason: string };
+
+/** v0.5 运行时由调用方显式配置。空实例不要求模型凭据。 */
+export interface AgentOptions {
+  readonly dataRoot: string;
+  readonly model?: {
+    readonly name: string;
+    readonly baseUrl?: string;
+    readonly apiKey?: string;
+  };
+  readonly createClient?: (model: string) => LlmClient;
+}
+
+export type WorkspaceOptions =
+  | { readonly kind: "default"; readonly root?: never; readonly extensions?: never }
+  | {
+      readonly kind: "project";
+      readonly root: string;
+      /** 项目信任只在本次打开期间有效。由接入方显示启用来源和告警。 */
+      readonly extensions?: {
+        readonly commands?: boolean;
+        readonly skills?: boolean;
+        readonly hooks?: boolean;
+        readonly mcp?: boolean;
+        readonly onNotice: (text: string) => void;
+      };
+    };
+
+/** 仅报告未完成清理的归属，不转发可能含凭据的底层异常。 */
+export interface CloseResult {
+  readonly unsaved?: readonly (UnsavedState & { readonly workspaceId: string; readonly sessionId: string })[];
+  readonly failures: readonly {
+    readonly scope: "agent" | "workspace" | "session";
+    readonly id: string;
+    readonly reason: string;
+  }[];
+}
+
+export interface Agent {
+  openWorkspace(options: WorkspaceOptions): Promise<Workspace>;
+  close(): Promise<CloseResult>;
+}
+
+export interface Workspace {
+  readonly id: string;
+  readonly kind: WorkspaceOptions["kind"];
+  listSessions(): Promise<readonly SessionInfo[]>;
+  inspectSession(id: string): Promise<SessionInspection | undefined>;
+  newSession(options?: SessionOptions): Promise<Session>;
+  resumeSession(id: string, options?: SessionOptions): Promise<Session>;
+  close(): Promise<CloseResult>;
+}
+
+export interface SessionOptions {
+  readonly contextTokens?: number;
+  /** 只覆盖本次选择，不改应用的默认服务和凭据。 */
+  readonly model?: string;
+  /** 仅项目会话按请求审批。未提供处理器时拒绝需要审批的操作。 */
+  readonly onApproval?: ApprovalHandler;
+  /** 同步观察循环事件。turn_end 不代表正文已保存。 */
+  readonly onEvent?: (event: AgentEvent, turn: Pick<BoundApprovalRequest, "workspaceId" | "sessionId" | "turnId">) => void;
+}
+
+/** 应用自己的存档元数据。未知模型不能用当前默认模型代填。 */
+export interface SessionInfo {
+  readonly id: string;
+  readonly title: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly messageCount: number;
+  readonly storedModel?: string;
+  readonly corrupt?: string;
+}
+
+type StoredMessage = Readonly<Exclude<Message, { role: "assistant" }>>
+  | Readonly<Omit<Extract<Message, { role: "assistant" }>, "toolCalls"> & {
+      toolCalls: readonly Readonly<ToolCall>[];
+    }>;
+
+/** 只引用去掉 system 后的原消息，左闭右开。中断文本不进入消息。 */
+export interface DisplayTurn {
+  readonly turnId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly supplements: readonly number[];
+  readonly steps: readonly Readonly<{ call: number; result: number; toolCallId: string }>[];
+  readonly status: Conclusion;
+  readonly fragment?: string;
+}
+
+export interface SessionInspection extends SessionInfo {
+  readonly displayTurns?: readonly DisplayTurn[];
+  readonly messages: readonly StoredMessage[];
+}
+
+type ObservedUsage = Readonly<Pick<Usage, "promptTokens" | "completionTokens" | "totalTokens"> & {
+  estimatedTurns: number;
+}>;
+type Conclusion = "completed" | "limit" | "cancelled" | "failed";
+type SaveStatus = SaveState["kind"] | "saving" | "not_attempted";
+type ObservedEvent<T = AgentEvent> = T extends object ? { readonly [K in keyof T]: ObservedEvent<T[K]> } : T;
+
+/** 一条输入对应一轮。step 从 1 开始，初始化期间为 0。工具 ID 只在本步内有意义。 */
+export type SessionNotification = Readonly<{
+  workspaceId: string;
+  sessionId: string;
+  turnId: string;
+  messageId: string;
+  sequence: number;
+  step: number;
+  toolCallId?: string;
+} & (
+  | { kind: "queue"; phase: "pending" | "started" | "discarded" | "queued" | "withdrawn" | "paused" | "resumed" | "registered" | "accepted" | "missed" }
+  | { kind: "loop"; event: ObservedEvent }
+  | { kind: "approval"; requestId: string; phase: "requested" }
+  | { kind: "approval"; requestId: string; phase: "resolved"; decision: ApprovalDecision | "invalid" | "expired" | "failed" }
+  | { kind: "retry"; phase: "start" | "end"; attempt: number; maxAttempts: number; delayMs: number; status?: number }
+  | { kind: "compression"; phase: "start" }
+  | { kind: "compression"; phase: "end"; strategy?: "summary" | "drop"; keptTurns?: number; truncated?: boolean }
+  | { kind: "hook"; level: "info" | "warning" | "blocked"; text: string }
+  | { kind: "subagent"; phase: "start" | "end" }
+  | { kind: "usage"; source: "main" | "subagent" | "manual_summary" | "auto_summary"; delta: ObservedUsage }
+  | { kind: "stopping" }
+  | { kind: "conclusion"; status: Conclusion }
+  | { kind: "save"; status: SaveStatus; reason?: string }
+  | { kind: "idle" }
+)>;
+
+export interface SessionSnapshot {
+  readonly summary?: string;
+  readonly summarizedTurns?: number;
+  readonly messages: readonly StoredMessage[];
+  readonly displayTurns: readonly DisplayTurn[];
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly currentModel: string | undefined;
+  readonly storedModel: string | undefined;
+  readonly indexWarning: string | undefined;
+  readonly activeTurnId: string | undefined;
+  /** 已受理停止，仍在等待在途操作的真实结果或必要收尾。 */
+  readonly stopping: boolean;
+  readonly planMode: boolean;
+  /** 句柄内连续编号。progress 只保留当前或最近一轮。 */
+  readonly sequence: number;
+  readonly progress: readonly SessionNotification[];
+  readonly queue: readonly string[];
+  readonly pending: readonly Readonly<{ messageId: string; text: string }>[];
+  readonly queuePaused: boolean;
+  readonly pendingApprovalId?: string;
+  readonly retrying: boolean;
+  readonly compressing: boolean;
+  readonly subagentRunning: boolean;
+  readonly usage: ObservedUsage & { readonly subagent?: ObservedUsage };
+  readonly conclusion?: Conclusion;
+  readonly saveStatus?: SaveStatus;
+  readonly subscriptionError?: Readonly<Pick<SessionNotification, "turnId" | "sequence" | "kind"> & {
+    subscriptionId: number;
+  }>;
+}
+
+/** 正文与索引分别判定。未存消息不包含运行时提示或客户端配置。 */
+export type SaveState =
+  | { readonly kind: "saved" }
+  | { readonly kind: "index_pending"; readonly reason: string }
+  | UnsavedState;
+
+export interface UnsavedState {
+  readonly kind: "failed" | "conflict";
+  readonly reason: string;
+  readonly unsaved: {
+    readonly model: string;
+    readonly messages: readonly StoredMessage[];
+    readonly displayTurns: readonly DisplayTurn[];
+    readonly usage: SessionSnapshot["usage"];
+    readonly summary?: string;
+    readonly summarizedTurns?: number;
+  };
+}
+
+export interface SendResult {
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly model: string;
+  readonly content: string;
+  readonly save: SaveState;
+  readonly eventWarning?: string;
+}
+
+/** 受理仅表示开始停止本轮。退出及工具实际结果仍由收尾报告。 */
+export type CancelResult = "accepted" | "expired" | "ended";
+
+export interface Submission {
+  readonly messageId: string;
+  readonly state: "started" | "queued";
+  readonly done: Promise<SendResult>;
+}
+
+export interface Session {
+  snapshot(): SessionSnapshot;
+  /** 按会话顺序交付之后的通知，返回带订阅编号的退订函数。 */
+  subscribe(listener: (notification: SessionNotification) => void): (() => void) & { readonly id: number };
+  /** 仅空闲默认会话可指定本地只读资料。返回本会话使用的资料名，关闭即失效。 */
+  attach(absolutePath: string): Promise<string>;
+  /** 空闲时切换，只对当前会话生效。 */
+  setPlanMode(enabled: boolean): Promise<void>;
+  setModel(model: string): Promise<void>;
+  compact(): Promise<SaveState | undefined>;
+  /** 普通消息在会话忙碌时等待，完成结果随实际处理的轮次交付。 */
+  submit(text: string): Submission;
+  steer(messageId: string, turnId: string): "registered" | "pending" | "expired";
+  withdraw(messageId: string): boolean;
+  resumeQueue(): void;
+  /** 兼容独占发送。已在运行或有待发消息时拒绝。 */
+  send(text: string): Promise<SendResult>;
+  cancel(turnId: string): CancelResult;
+  clear(): Promise<Session>;
+  unsaved(): UnsavedState | undefined;
+  retrySave(): Promise<SaveState>;
+  repairIndex(): Promise<Extract<SaveState, { kind: "saved" | "index_pending" }>>;
+  close(): Promise<CloseResult>;
+}

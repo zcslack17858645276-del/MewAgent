@@ -1,9 +1,3 @@
-// V3-2-4：压缩状态桥（`agent/loop` 的 `onCompressPhase` 回调 → TUI 状态行）。
-//
-// 与审批桥/重试桥同样用"控制器 + 订阅"模式：index.ts 创建并接线，App 订阅后渲染。
-// 这里不 import Ink，纯逻辑可单测（tests/compress-state.test.ts）；状态行文案与
-// "压缩结束系统消息"也放在这里，保证测试与 UI 用同一份口径。
-
 import type { CompressResult } from "../context/compress.js";
 
 /** 压缩状态：null 表示空闲；running 表示正在压缩；结束时应带结果（中断路径无结果）。 */

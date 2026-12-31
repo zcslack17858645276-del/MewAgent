@@ -1,12 +1,6 @@
-// Slash 命令解析与帮助文本（纯函数，不依赖 Ink / React）。
-//
-// 规划见 docs/v0.2/plan.md §3.3 与 D6：TUI 在提交前调用 parseSlash；
-// 命中则本地执行、不进入 runTurn；生成中由 App 层直接拒绝。
-// 本模块不做执行、不读配置，保证可单测、可被将来 Web/GUI 复用。
-
 import type { InitMemoryResult, MemorySnapshot } from "../context/memory.js";
 import type { SkillCatalog } from "../context/skills.js";
-import type { LlmClient, Message } from "../types.js";
+import type { LlmClient, Message, Session } from "../types.js";
 
 /** 内置命令名（顺序即 /help 展示顺序）。 */
 export const SLASH_COMMAND_NAMES = [
@@ -121,11 +115,9 @@ export function parseSlash(input: string): SlashCommand | undefined {
   }
 }
 
-/** V2-3-3：生成中执行 slash 的统一拒绝文案（App 在提交前拦截）。 */
 export const BUSY_SLASH_MESSAGE =
   "生成中不能执行命令：请先按 Esc 中断当前回答，再输入 /help、/compact、/init 或 /memory 等命令。";
 
-/** V2-3-3：App 提交前的路由结果（纯函数，便于单测；不依赖 Ink）。 */
 export type SubmitRoute =
   | { readonly kind: "ignore" }
   | { readonly kind: "run"; readonly prompt: string }
@@ -161,10 +153,6 @@ export type SlashSwitchModelResult =
   | { readonly ok: true; readonly model: string }
   | { readonly ok: false; readonly reason: string };
 
-/**
- * 执行层上下文：全部由 index.ts 注入。
- * commands.ts 只调这些函数，不碰 IO / 配置 / Ink，因此可被单测与将来 Web/GUI 复用。
- */
 export interface SlashContext {
   /** 当前生效的模型名（切换成功后应立即变化）。 */
   readonly currentModel: string;
@@ -172,31 +160,22 @@ export interface SlashContext {
   readonly switchModel: (model: string) => SlashSwitchModelResult;
   /** 清空当前上下文并开启新会话，返回新会话信息。 */
   readonly clearSession: () => SlashSessionSummary;
-  /** 本会话累计用量的快照（V3-2-2；V3-2-3 起会话级累计；`/cost` 只读，不清零）。 */
   readonly cost: () => CostSnapshot;
-  /** `/memory`：当前记忆快照（V3-2-6）；未接线时命令给出明确提示而不是崩。 */
   readonly memory?: (() => MemorySnapshot) | undefined;
-  /** `/init`：生成项目级 memory.md（V3-2-6）；未接线时给出提示。 */
   readonly initMemory?: (() => InitMemoryResult) | undefined;
-  /** `/compact`：强制压缩一次早期对话（V3-2-6）；signal 供 Esc 取消（V4-1-3 修复）。 */
   readonly compact?:
     | ((messages: readonly Message[], signal?: AbortSignal) => Promise<CompactRunResult | undefined>)
     | undefined;
-  /** `/mcp`：当前 MCP 运行时状态（V3-3-3）；未接线时命令给出提示而不是崩。 */
   readonly mcp?: (() => McpSnapshot) | undefined;
-  /** `/skill`：当前技能清单（V4-2-2）；未接线时命令给出提示。 */
   readonly skills?: (() => SkillCatalog) | undefined;
   /** `/skill`：当前激活的技能名；`null` 表示未激活。 */
   readonly activeSkill?: (() => string | null) | undefined;
   /** `/skill <name>` / `/skill off`：校验并切换激活状态（index.ts 负责状态与状态行）。 */
   readonly activateSkill?: ((name: string | null) => SkillActivateResult) | undefined;
-  /** V4-1-2：把自定义命令展开成 prompt；未命中返回 undefined（走未知命令提示）。 */
   readonly expandCommand?: ((name: string, args: readonly string[]) => string | undefined) | undefined;
-  /** `/plan`：当前是否处于计划模式（V4-5-1）；未接线时命令给出提示。 */
   readonly planMode?: (() => boolean) | undefined;
   /** `/plan`：切换计划模式；index.ts 同时负责 prompt 与权限闸。 */
   readonly setPlanMode?: ((enabled: boolean) => void) | undefined;
-  /** V4-1-2：自定义命令清单（`/help` 与补全候选使用），按名字升序。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
 }
 
@@ -221,13 +200,6 @@ export interface CompactRunResult {
   readonly messages: readonly Message[];
 }
 
-/**
- * 执行结果：由 App 决定怎么消费。
- * - `message`：直接写进历史区（help / 当前模型 / 切换结果 / 用法提示 / 未知命令）。
- * - `clear`：清空上下文并把 header 切到新会话（session 用于更新 header 与提示）。
- * - `compact`：保存全量历史和摘要（V3-2-6，手动压缩）。
- * - `prompt`：自定义命令展开结果（V4-1-2），按普通用户消息入队，**不再按命令解析**。
- */
 export type SlashOutcome =
   | { readonly kind: "message"; readonly text: string }
   | { readonly kind: "clear"; readonly text: string; readonly session: SlashSessionSummary }
@@ -247,11 +219,6 @@ function formatCustomHelp(commands: readonly CustomCommandInfo[] | undefined): s
   return `\n\n自定义命令（~/.mewcode/commands/）：\n${lines.join("\n")}`;
 }
 
-/**
- * `/cost` 的数据快照（V3-2-2，纯数据，由 index.ts 从 loop 的 `UsageSummary` 注入）。
- *
- * 这里不依赖 `AgentLoopResult`，沿用 commands.ts「只吃数据、不碰 IO」的约定。
- */
 export interface CostSnapshot {
   readonly promptTokens: number;
   readonly completionTokens: number;
@@ -261,7 +228,6 @@ export interface CostSnapshot {
   /** 美元/百万 token；缺任一即不显示金额（D5：不内置供应商价格）。 */
   readonly priceInputPerMillion?: number | undefined;
   readonly priceOutputPerMillion?: number | undefined;
-  /** V4-4-2：其中子代理的用量（为 0 时不显示该行）。 */
   readonly subagent?: SubagentCost | undefined;
 }
 
@@ -277,11 +243,6 @@ function formatUsd(amount: number): string {
   return amount >= 0.01 ? amount.toFixed(2) : amount.toFixed(6);
 }
 
-/**
- * 渲染 `/cost` 文本（V3-2-2 验收：零值时必须精确显示「输入 0 / 输出 0 token（含 0 轮估算）」）。
- *
- * 金额只由用户配置的价格决定（D5）；估算轮次用「≈」标出，并明确「非账单」。
- */
 export function formatCostReport(snapshot: CostSnapshot): string {
   const approx = snapshot.estimatedTurns > 0 ? "≈" : "";
   const lines = [
@@ -290,7 +251,6 @@ export function formatCostReport(snapshot: CostSnapshot): string {
     `合计 ${approx}${snapshot.totalTokens} token`,
   ];
 
-  // V4-4-2：子代理用量默认并进合计；单独一行让用户知道"其中有多少是子代理花的"。
   const subagent = snapshot.subagent;
   if (subagent !== undefined && subagent.totalTokens > 0) {
     const subApprox = subagent.estimatedTurns > 0 ? "≈" : "";
@@ -326,7 +286,6 @@ export function formatCostReport(snapshot: CostSnapshot): string {
   return lines.join("\n");
 }
 
-/** `/compact` 的结果文案（V3-2-6）：说清压缩前后效果与保留策略。 */
 export function formatCompactText(result: CompactRunResult): string {
   const saved = Math.max(0, result.beforeTokens - result.afterTokens);
   return [
@@ -336,7 +295,6 @@ export function formatCompactText(result: CompactRunResult): string {
   ].join("\n");
 }
 
-/** `/memory` 的状态文案（V3-2-6）：开关、来源路径、字符数与截断。 */
 export function formatMemoryReport(snapshot: MemorySnapshot): string {
   if (!snapshot.enabled) {
     return [
@@ -365,7 +323,6 @@ export function formatMemoryReport(snapshot: MemorySnapshot): string {
   return lines.join("\n");
 }
 
-/** `/init` 的结果文案（V3-2-6）：三种结果都给出下一步。 */
 export function formatInitReport(result: InitMemoryResult): string {
   switch (result.kind) {
     case "created":
@@ -387,10 +344,6 @@ export function formatInitReport(result: InitMemoryResult): string {
   }
 }
 
-/**
- * `/skill` 的激活结果（V4-2-2，由 index.ts 实现并校验）。
- * 失败时 `reason` 面向用户，必须包含「下一步」（可用技能名或检查路径）。
- */
 export type SkillActivateResult =
   | { readonly ok: true; readonly name: string | null; readonly description: string }
   | { readonly ok: false; readonly reason: string };
@@ -424,12 +377,6 @@ export function formatSkillReport(catalog: SkillCatalog, active: string | null):
   return lines.join("\n");
 }
 
-/**
- * `/mcp` 的状态快照（V3-3-3，由 index.ts 从 `McpRuntime` 组装）。
- *
- * 这里只收展示所需字段：headers 永远只带脱敏摘要（变量名或 `***`），
- * 真实值不进入 UI 层，避免任何途径把它们写进历史区或日志。
- */
 export interface McpServerSummary {
   readonly name: string;
   readonly transport: "stdio" | "sse" | "http";
@@ -676,7 +623,6 @@ export function executeSlash(
     }
 
     case "unknown": {
-      // V4-1-2：内置没命中时查自定义命令；命中即展开成 prompt（只展开一次）。
       const expand = context.expandCommand;
       if (expand !== undefined && command.name !== "") {
         const text = expand(command.name, command.args);
@@ -797,11 +743,6 @@ export function createSlashContext(
   };
 }
 
-// ---------------------------------------------------------------------------
-// 计划外任务 V2-3-3b：输入框 slash 候选补全（纯逻辑，不依赖 Ink / React）。
-// 交互（↑↓ 选择、Tab/Enter 补全、Esc 关闭）在 InputBox.tsx；
-// 这里只放"输入 -> 候选列表"和"补全后文本"的确定性规则，便于单测。
-// ---------------------------------------------------------------------------
 
 /** 输入框候选的一条命令：name 用于匹配，usage/description 用于展示。 */
 export interface SlashSuggestion {
@@ -881,4 +822,59 @@ export function isExactSlashSuggestion(input: string, suggestion: SlashSuggestio
     return false;
   }
   return input.slice(1).trim().toLowerCase() === suggestion.name;
+}
+
+/** 交互端把操作交给当前会话。旧同步上下文保留给已有命令调用方。 */
+export function sessionCommand(command: SlashCommand, session: Session, context: SlashContext,
+  afterClear: () => Promise<void>, signal?: AbortSignal): SlashOutcome | Promise<SlashOutcome> {
+  const before = session.snapshot();
+  if (before.activeTurnId) return MESSAGE(BUSY_SLASH_MESSAGE);
+  if (command.kind === "model") {
+    if (!command.args.length) {
+      return MESSAGE("当前模型：" + before.currentModel + "\n上次保存的模型：" + (before.storedModel ?? "未知") +
+        "\n使用 /model <名称> 切换，保存对话时记录新选择。");
+    }
+    if (command.args.length === 1) {
+      const model = command.args[0]!;
+      if (model.length > DEFAULT_MAX_MODEL_NAME_LENGTH) return MESSAGE("模型名过长（最多 100 个字符）。");
+      return session.setModel(model).then(() => executeSlash(command, context),
+        (error: Error) => MESSAGE("模型切换失败：" + error.message));
+    }
+  }
+  if (command.kind === "clear") {
+    return session.clear().then(async () => {
+      await afterClear();
+      return executeSlash(command, context);
+    });
+  }
+  if (command.kind === "compact" && !command.args.length) {
+    signal?.throwIfAborted();
+    const pending = session.compact();
+    const turn = session.snapshot().activeTurnId;
+    const stop = () => { if (turn) session.cancel(turn); };
+    signal?.addEventListener("abort", stop, {once: true});
+    return pending.then((state): SlashOutcome => {
+      if (!state) return MESSAGE("没有新增的早期对话可压缩，历史未改变。");
+      const messages = before.messages.map((m): Message => m.role === "assistant" ? {...m, toolCalls: [...m.toolCalls]} : m);
+      return {kind: "compact", messages, text: "已手动压缩上下文，保留最近两轮和完整原文。" };
+    }, (error: Error) => MESSAGE(error.message)).finally(() => signal?.removeEventListener("abort", stop));
+  }
+  return executeSlash(command, context);
+}
+
+/** 只对终端原始输入调用。此处不查文件，先让待发消息保持可撤回。 */
+function singlePath(value: string): string | undefined {
+  const raw = value.trim();
+  const file = /^"([^"\r\n]+)"$/.exec(raw)?.[1] ?? raw;
+  if (/["\r\n\0]/.test(file)) return;
+  return /^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(file) ? file : undefined;
+}
+
+export function attachmentPath(line: string) {
+  return singlePath(line.replace(/^\/attach(?:\s+|$)/i, ""));
+}
+
+export function inputFile(text: string) {
+  const request = /^(?:请)?(?:帮我)?(?:分析|读取|查看|检查|阅读)\s*"([^"\r\n]+)"(?:\s*(?:里|中)(?:的)?(?:报错|错误|内容|日志))?[。！]?$/.exec(text);
+  return singlePath(request?.[1] ?? text);
 }

@@ -1,14 +1,3 @@
-/**
- * 危险命令识别（S3-1）。
- *
- * 只做字符串层面的模式匹配，不执行任何命令；供 `permissions.ts` 在询问用户前
- * 硬拦截明显破坏性的操作（`rm -rf` / `format` / `shutdown` / 写入系统目录 等）。
- * 规则故意保守：宁可漏判（交给人工审批）也不误杀正常命令。
- *
- * 为什么用"按分隔符切段 + 取首 token 当命令名"：`git commit -m "rm -rf fix"`
- * 这类把危险字样当参数的正常命令不能被误拦，所以只检查每段的命令名与标志位。
- */
-
 export interface DangerCheck {
   /** 是否命中任一危险规则。 */
   readonly dangerous: boolean;

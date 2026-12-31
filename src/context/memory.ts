@@ -1,9 +1,3 @@
-// 跨会话记忆：项目级 + 用户级 `memory.md` 的读取、拼接与截断（v0.3 V3-2-5）。
-//
-// 为什么在 prompt 层注入：memory 是用户维护的约定，不属于对话历史。写进 Message 会污染
-// 上下文（`/clear` 后仍残留），也会被当成模型发言持久化（见 plan D12）。
-// 纯函数 + 同步读文件：两份文件各 4KB 上限，每轮读取成本可忽略。
-
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import path from "node:path";
@@ -116,11 +110,10 @@ export function loadMemory(
     if (file.content === undefined) {
       continue;
     }
-    const normalized = normalizeMemoryText(file.content);
-    if (normalized.length === 0) {
+    const limited = prepareMemoryText(file.content);
+    if (limited.text.length === 0) {
       continue;
     }
-    const limited = limitMemoryText(normalized);
     parts.push(limited.text);
     chars += countChars(limited.text);
     truncated = truncated || limited.truncated;
@@ -180,7 +173,8 @@ function normalizeMemoryText(raw: string): string {
   return raw.replace(/^\uFEFF/u, "").replace(/\r\n?/gu, "\n").trim();
 }
 
-function limitMemoryText(text: string): { text: string; truncated: boolean } {
+export function prepareMemoryText(raw: string): { text: string; truncated: boolean } {
+  const text = normalizeMemoryText(raw);
   const chars = Array.from(text);
   if (chars.length <= MEMORY_MAX_CHARS) {
     return { text, truncated: false };
@@ -195,12 +189,6 @@ function countChars(text: string): number {
   return Array.from(text).length;
 }
 
-// ---------------------------------------------------------------------------
-// `/init`：生成项目级 memory.md 模板（V3-2-6）。
-//
-// 为什么放在 context 层而不是 UI 层：模板内容属于"喂给模型的上下文"，UI 只负责显示结果；
-// 生成逻辑保持纯函数 + 一次同步写，方便在 tests 里用临时目录验证「不覆盖」。
-// ---------------------------------------------------------------------------
 
 /** `/init` 的结果；`error` 也带路径，方便提示里直接可复制。 */
 export type InitMemoryResult =
@@ -234,7 +222,6 @@ const SECTION_HINTS: Record<MemoryTemplateSection, readonly string[]> = {
   禁区: ["不要提交 .env / 密钥 / node_modules；不要改哪些生成产物或契约文件。"],
 };
 
-/** 从 `package.json` 文本草拟技术栈与命令建议（纯函数，便于单测）。 */
 function suggestionsFromPackageJson(text: string): MemorySuggestion[] {
   let parsed: unknown;
   try {

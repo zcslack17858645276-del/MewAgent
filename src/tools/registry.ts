@@ -1,3 +1,5 @@
+import { isToolCurrent, notExecuted } from "../safety/execution.js";
+import { boundedResult } from "./output.js";
 import type {
   ToolCall,
   ToolDefinition,
@@ -6,25 +8,15 @@ import type {
   ToolSpec,
 } from "../types.js";
 
-/**
- * 工具注册表（S2-2）。
- *
- * 边界（§3.1 / §6.4）：
- * - 只做「名字 → 工具定义 → 解析 arguments → 执行 → 统一 ToolResult」；
- * - 不做权限判断（S3 的 Gate 在 loop 里）、不写 UI、不 import Ink、不 console；
- * - 任何模型输入（未知工具 / 坏 JSON / 非对象参数 / 工具抛异常）都必须**收敛成
- *   `{ ok:false, output:"Error: ..." }`**，绝不向 loop 抛异常，否则一次乱调用就能
- *   让整个 Agent Loop 崩掉；
- * - 错误文案带「可用工具 / 原因 / 下一步」，模型才能自我纠正。
- *
- * v0.1 不做 JSON Schema 的 required/type 深度校验：参数原样交给工具自己校验，
- * 避免在注册表层重复实现一份 schema（S2-3 起各工具会给出可操作错误）。
- */
 
 /** 解析 arguments 的结果（内部用）。 */
 type ParsedArguments =
   | { readonly ok: true; readonly args: Record<string, unknown> }
   | { readonly ok: false; readonly error: string };
+
+function uncertainResult(name: string): ToolResult {
+  return { ok: false, output: `Error: 工具 ${name} 已派发，停止后结果未知。请核实实际改动，避免重复执行。` };
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -120,7 +112,6 @@ export class ToolRegistry {
     return this.#tools.size;
   }
 
-  /** 发给模型的 OpenAI `tools` 声明（§6.4）。 */
   specs(): ToolSpec[] {
     return [...this.#tools.values()].map((tool) => ({
       type: "function",
@@ -135,7 +126,11 @@ export class ToolRegistry {
   /**
    * 执行一次模型工具调用。永不抛异常：所有失败都转成 `{ ok:false, output:"Error: ..." }`。
    */
-  async run(call: ToolCall, ctx: ToolRunContext): Promise<ToolResult> {
+  async run(call: ToolCall, ctx: ToolRunContext, grant?: () => boolean): Promise<ToolResult> {
+    return boundedResult(await this.#execute(call, ctx, grant));
+  }
+
+  async #execute(call: ToolCall, ctx: ToolRunContext, grant?: () => boolean): Promise<ToolResult> {
     const rawName: unknown = call?.name;
     const name = typeof rawName === "string" ? rawName.trim() : "";
     const tool = this.#tools.get(name);
@@ -159,8 +154,12 @@ export class ToolRegistry {
 
     let result: unknown;
     try {
-      result = await tool.run(parsed.args, ctx);
+      const run = tool.run;
+      // 复核、提交会话授权、调用工具之间不能有异步间隙。工具本身拿不到授权回调。
+      if (!isToolCurrent(ctx) || (grant && !grant()) || ctx.signal?.aborted) return notExecuted(ctx);
+      result = await run.call(tool, parsed.args, ctx);
     } catch (error) {
+      if (ctx.signal?.aborted) return uncertainResult(name);
       return {
         ok: false,
         output: `Error: 工具 ${name} 执行失败：${describeError(error)}\n下一步：根据错误原因修正参数或路径后重试，不要重复相同调用。`,
@@ -168,6 +167,7 @@ export class ToolRegistry {
     }
 
     if (!isPlainObject(result) || typeof result["ok"] !== "boolean" || typeof result["output"] !== "string") {
+      if (ctx.signal?.aborted) return uncertainResult(name);
       return {
         ok: false,
         output: `Error: 工具 ${name} 返回了非法结果（缺少 ok/output）。\n下一步：这是工具实现的问题，请勿重复调用。`,

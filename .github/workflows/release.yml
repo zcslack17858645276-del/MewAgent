@@ -5,8 +5,6 @@ name: Release
 # - 阶段 tag（v0.3-s1 等）也匹配 `v*`，但 guard 任务会把它们判为非发布 tag 并跳过，
 #   不会出现「推了阶段 tag 就误发版」的情况。
 # - 发布走 npm Trusted Publishing（OIDC + provenance），不需要在仓库里放 NPM_TOKEN；
-#   前置：npmjs.com 上为 mewagent 配置 Trusted Publisher（见 README「维护者发布」）。
-# - 手工应急发布（无 OIDC 时）仍可用 `npm publish --access public` + OTP，见 playbook §3.3。
 
 on:
   push:
@@ -123,11 +121,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
-
       - name: Build
         run: npm run build
+
+      - name: Check CLI and core entry points
+        run: npm test
 
       - name: Verify package contents
         run: |
@@ -139,7 +137,7 @@ jobs:
           // npm 10 输出数组，npm 11+ 输出以包名为键的对象，两种都兼容
           const pack = Array.isArray(raw) ? raw[0] : raw[Object.keys(raw)[0]];
           const files = pack.files.map((f) => f.path);
-          const required = ["dist/index.js", "README.md", "mcp.example.json", ".env.example"];
+          const required = ["dist/index.js", "dist/core.js", "dist/core.d.ts", "dist/types.d.ts", "dist/runtime/index.d.ts", "LICENSE", "mcp.example.json", ".env.example"];
           const missing = required.filter((p) => !files.includes(p));
           const forbidden = files.filter((p) => p.startsWith("src/") || p.startsWith("tests/"));
           if (missing.length > 0) {

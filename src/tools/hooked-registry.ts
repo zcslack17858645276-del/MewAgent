@@ -1,19 +1,10 @@
 import type { HookDefinition, HookEvent } from "../hooks/config.js";
 import { hookFailureWarnings, runHooks } from "../hooks/runner.js";
-import type { HookRunResult } from "../hooks/runner.js";
+import type { HookRunResult, RunHookOptions } from "../hooks/runner.js";
+import { isToolCurrent, notExecuted } from "../safety/execution.js";
 import type { ToolCall, ToolDefinition, ToolResult, ToolRunContext } from "../types.js";
 import { ToolRegistry } from "./registry.js";
 
-/**
- * 带 Hook 的工具注册表（V4-3-2）。
- *
- * 边界：
- * - 只在**已注册工具**上前置/后置执行 hook；未知工具、坏 JSON 仍由底层注册表兜底；
- * - `before_tool` 退出码 2 相当于一次"工具级拒绝"：返回 `{ ok:false }`，原因回填给模型；
- * - 其它 hook 失败只产生告警，不影响工具执行；
- * - 子代理必须用 `withoutHooks()` 拿到底层注册表（ADR-0002 §4：子代理内部工具不触发钩子），
- *   这样递归调用不会把用户配置的副作用放大。
- */
 
 /** 提示条目的种类；warning/blocked 会被 UI 当错误色，info 是普通系统消息。 */
 export interface HookNotice {
@@ -27,6 +18,8 @@ export const HOOK_NOTICE_MAX_CHARS = 200;
 export const HOOK_PAYLOAD_OUTPUT_MAX_CHARS = 4_000;
 
 export interface HookedToolRegistryOptions {
+  readonly cwd?: string;
+  readonly redact?: (text: string) => string;
   readonly onNotice?: (notice: HookNotice) => void;
   readonly env?: NodeJS.ProcessEnv;
 }
@@ -68,7 +61,8 @@ export class HookedToolRegistry extends ToolRegistry {
   readonly #base: ToolRegistry;
   readonly #hooks: readonly HookDefinition[];
   readonly #onNotice: ((notice: HookNotice) => void) | undefined;
-  readonly #env: NodeJS.ProcessEnv | undefined;
+  readonly #options: RunHookOptions;
+  readonly #redact?: (text: string) => string;
 
   constructor(base: ToolRegistry, hooks: readonly HookDefinition[], options: HookedToolRegistryOptions = {}) {
     super(
@@ -83,7 +77,8 @@ export class HookedToolRegistry extends ToolRegistry {
     this.#base = base;
     this.#hooks = hooks;
     this.#onNotice = options.onNotice;
-    this.#env = options.env;
+    this.#options = { env: options.env, cwd: options.cwd };
+    this.#redact = options.redact;
   }
 
   /** 子代理入口：拿回不触发钩子的底层注册表。 */
@@ -95,15 +90,11 @@ export class HookedToolRegistry extends ToolRegistry {
     this.#onNotice?.(notice);
   }
 
-  #options(): { env?: NodeJS.ProcessEnv } {
-    return this.#env === undefined ? {} : { env: this.#env };
-  }
-
-  async #runEvent(event: HookEvent, tool: { name: string; arguments: unknown }, result?: { ok: boolean; output: string }): Promise<HookRunResult> {
+  async #runEvent(ctx: ToolRunContext, event: HookEvent, tool: { name: string; arguments: unknown }, result?: { ok: boolean; output: string }): Promise<HookRunResult> {
     const outcome = await runHooks(
       this.#hooks,
       { event, tool, ...(result === undefined ? {} : { result }) },
-      this.#options(),
+      { ...this.#options, signal: ctx.signal, isCurrent: () => isToolCurrent(ctx) },
     );
     for (const warning of hookFailureWarnings(outcome)) {
       this.#report({ kind: "warning", text: warning });
@@ -120,16 +111,18 @@ export class HookedToolRegistry extends ToolRegistry {
     }
   }
 
-  override async run(call: ToolCall, ctx: ToolRunContext): Promise<ToolResult> {
+  override async run(call: ToolCall, ctx: ToolRunContext, grant?: () => boolean): Promise<ToolResult> {
+    if (!isToolCurrent(ctx)) return notExecuted(ctx);
     const rawName: unknown = call?.name;
     const name = typeof rawName === "string" ? rawName.trim() : "";
     // 未知工具/空名不跑 hook：没有可信的工具名可以 match，交给底层注册表给标准错误。
     if (name === "" || this.get(name) === undefined) {
-      return this.#base.run(call, ctx);
+      return this.#base.run(call, ctx, grant);
     }
 
     const tool = { name, arguments: parseHookArguments(call.arguments) };
-    const before = await this.#runEvent("before_tool", tool);
+    const before = await this.#runEvent(ctx, "before_tool", tool);
+    if (!isToolCurrent(ctx)) return notExecuted(ctx);
     if (before.blocked) {
       const reason = before.reason ?? "未给出原因";
       this.#report({ kind: "blocked", text: `Hook 阻止了工具 ${name}：${reason}` });
@@ -142,11 +135,14 @@ export class HookedToolRegistry extends ToolRegistry {
     }
     this.#reportStdout("before_tool", before.outcomes);
 
-    const result = await this.#base.run(call, ctx);
+    // Hook 的通知回调也可能同步触发停止。
+    if (!isToolCurrent(ctx)) return notExecuted(ctx);
+    const result = await this.#base.run(call, ctx, grant);
+    if (!isToolCurrent(ctx)) return result;
 
-    const after = await this.#runEvent("after_tool", tool, {
+    const after = await this.#runEvent(ctx, "after_tool", tool, {
       ok: result.ok,
-      output: limitPayloadOutput(result.output),
+      output: limitPayloadOutput(this.#redact ? this.#redact(result.output) : result.output),
     });
     this.#reportStdout("after_tool", after.outcomes);
     return result;

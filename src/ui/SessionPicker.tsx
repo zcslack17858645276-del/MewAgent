@@ -1,8 +1,3 @@
-// V2-2-3：`--resume` 无 id 时的会话选择器（Ink 组件）。
-//
-// 边界（AGENTS §3）：只消费 `SessionIndexEntry` 与两个回调，不读环境变量、不写文件、
-// 不 import LLM/工具；可见条数与光标移动都复用 `session-picker-state.ts`，便于单测。
-
 import React, { useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 
@@ -38,7 +33,6 @@ export function SessionPicker(props: SessionPickerProps): React.ReactElement {
     }
     if (key.return) {
       const chosen = visible[cursor];
-      // V2-2-4：损坏条目不可进入，避免选完才在加载阶段报错。
       if (chosen !== undefined && chosen.corrupt === undefined) {
         onSelect(chosen.id);
         exit();

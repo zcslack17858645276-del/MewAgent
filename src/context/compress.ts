@@ -1,15 +1,3 @@
-// S3-4 上下文压缩（§6.7 / §4 S3）
-//
-// 算法（§6.7）：
-// 1. 按"轮"分组：每条 user 开始一轮，直到下一条 user 之前的所有 assistant/tool 属于该轮；
-// 2. system 常驻，不计入可丢部分；
-// 3. 从最新一轮往前累加，直到超过 budget = contextTokens × budgetRatio；
-// 4. 被丢弃的轮次**整体移除**（不留半轮，保证 assistant.toolCalls 与 tool 结果配对）；
-// 5. 最新一轮本身就超预算时：保留该轮，但把 tool 内容截到 2000 字符、assistant 内容截到 4000 字符；
-// 6. 结果不能以 tool 消息开头（悬空结果会被 API 拒绝）。
-//
-// 边界（§3.1）：纯函数，不做 I/O、不 console、不 import Ink；loop 在请求前调用。
-
 import type { LlmClient, Message } from "../types.js";
 import {
   computeBudgetTokens,
@@ -18,10 +6,8 @@ import {
 } from "./tokens.js";
 import { SUMMARY_MAX_CHARS, summarizeTurns } from "./summarize.js";
 
-/** 最新一轮超预算时，tool 消息内容的保留上限（§6.7 第 4 条）。 */
 export const MAX_TOOL_CONTENT_CHARS = 2_000;
 
-/** 最新一轮超预算时，assistant 内容（含总结）的保留上限（§6.7 第 4 条）。 */
 export const MAX_ASSISTANT_CONTENT_CHARS = 4_000;
 
 /** 截断标记：让模型/用户知道这里被裁剪过。 */
@@ -29,11 +15,12 @@ export const TRUNCATED_SUFFIX = "…（已截断）";
 
 /** `compressMessages` 的可选项。 */
 export interface CompressOptions {
+  /** 去掉 system 后，用户消息位于当前逻辑轮的补充位置。 */
+  readonly isSupplement?: (position: number) => boolean;
   /** 上下文窗口 token 数；缺省 {@link DEFAULT_CONTEXT_TOKENS}。 */
   readonly contextTokens?: number;
   /** 预算比例；缺省 0.7。 */
   readonly budgetRatio?: number;
-  /** 截断上限覆盖（测试用）。 */
   readonly maxToolContentChars?: number;
   readonly maxAssistantContentChars?: number;
 }
@@ -71,7 +58,6 @@ export interface CompressResult {
   readonly summaryChars: number;
 }
 
-/** 可注入 loop 的异步压缩函数（§5.2）；缺省仍走 v0.1 的同步规则压缩。 */
 export type CompressFn = (
   messages: readonly Message[],
   contextTokens: number,
@@ -80,6 +66,7 @@ export type CompressFn = (
 
 /** `createCompressor` 的可选项。 */
 export interface CompressorOptions {
+  readonly isSupplement?: CompressOptions["isSupplement"];
   /** 预算比例；缺省 0.7。 */
   readonly budgetRatio?: number;
   /** 保留最近多少轮原文；缺省 {@link DEFAULT_KEEP_RECENT_TURNS}。 */
@@ -88,15 +75,12 @@ export interface CompressorOptions {
   readonly maxSummaryChars?: number;
   /** 单次摘要超时；缺省 15s。 */
   readonly summarizeTimeoutMs?: number;
-  /** 上一版摘要（V2-1-4 从会话文件恢复时用）。 */
   readonly previousSummary?: string;
-  /** 恢复时摘要已覆盖的旧轮数（V2-1-4）；仅当 previousSummary 非空时生效。 */
   readonly initialCoveredTurns?: number;
   /** 手动摘要只强制汇总旧轮，不用缩小预算触发截断。 */
   readonly manual?: boolean;
   /** 在预算内也用已确认的摘要替代其覆盖的原文。 */
   readonly injectSummaryWhenUnderBudget?: boolean;
-  /** 每次摘要滚动后回传最新状态，供调用方落盘（V2-1-4）。 */
   readonly onSummaryChange?: (state: {
     readonly summary: string;
     readonly summarizedTurns: number;
@@ -111,19 +95,21 @@ export interface CompressorOptions {
  * 第一条 user 之前的 assistant/tool 是历史遗留的孤立消息，归入第一轮（如果没有任何
  * user，则整段非 system 消息算一轮），这样压缩不会凭空造出新的悬空消息。
  */
-export function groupIntoTurns(messages: readonly Message[]): {
+export function groupIntoTurns(messages: readonly Message[], isSupplement?: CompressOptions["isSupplement"]): {
   readonly system: Message[];
   readonly turns: readonly (readonly Message[])[];
 } {
   const system: Message[] = [];
   const turns: Message[][] = [];
   let current: Message[] | null = null;
+  let position = -1;
   for (const message of messages) {
     if (message.role === "system") {
       system.push(message);
       continue;
     }
-    if (message.role === "user" || current === null) {
+    position++;
+    if (current === null || (message.role === "user" && !isSupplement?.(position))) {
       current = [message];
       turns.push(current);
       continue;
@@ -154,7 +140,6 @@ function cloneMessage(message: Message): Message {
   return { ...message };
 }
 
-/** 截断"最新一轮"里的 assistant/tool 内容（§6.7 第 4 条）。 */
 function truncateTurn(
   turn: readonly Message[],
   options: CompressOptions,
@@ -189,7 +174,7 @@ export function compressMessages(
   const contextTokens = options.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
   const budget = computeBudgetTokens(contextTokens, options.budgetRatio);
   const beforeTokens = estimateMessagesTokens(messages);
-  const { system, turns } = groupIntoTurns(messages);
+  const { system, turns } = groupIntoTurns(messages, options.isSupplement);
   const systemTokens = estimateMessagesTokens(system);
 
   if (turns.length === 0) {
@@ -263,8 +248,9 @@ function dropResult(
   messages: readonly Message[],
   contextTokens: number,
   budgetRatio: number | undefined,
+  isSupplement?: CompressOptions["isSupplement"],
 ): CompressResult {
-  return compressMessages(messages, { contextTokens, budgetRatio });
+  return compressMessages(messages, { contextTokens, budgetRatio, isSupplement });
 }
 
 /** 构造注入请求的摘要 system 消息（不写回历史）。 */
@@ -282,20 +268,6 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
-/**
- * 创建可注入 loop 的异步压缩器（§5.2 / D1–D3）。
- *
- * 流程：
- * 1. 未超预算 → 原样返回（策略 drop），不产生额外开销；
- * 2. 超预算 → 保留最近 `keepRecentTurns` 轮原文，其余旧轮交给 `summarizeTurns`
- *    滚动并入上一版摘要（D1）；
- * 3. 摘要作为 system 消息注入请求副本，不写回历史，也不改 session 全量消息；
- * 4. 摘要超时/报错/空 → 回退 v0.1 整轮丢弃（D3），并记一条 debug 警告；
- * 5. 外部 signal 中断 → 抛 AbortError，不吞掉用户取消。
- *
- * 返回的函数是**有状态**的：滚动摘要只把"新掉出保留窗口的旧轮"并入上一版摘要，
- * 避免每次请求都全量重摘要（D1）。
- */
 export function createCompressor(
   client: LlmClient,
   options: CompressorOptions = {},
@@ -307,7 +279,6 @@ export function createCompressor(
   const budgetRatio = options.budgetRatio;
   const maxSummaryChars = options.maxSummaryChars ?? SUMMARY_MAX_CHARS;
   let previousSummary = options.previousSummary?.trim() ?? "";
-  // V2-1-4：从会话文件恢复"已汇总到第几轮"；缺了它重启后会把旧轮重新摘要一遍。
   let coveredTurns =
     previousSummary === ""
       ? 0
@@ -317,9 +288,16 @@ export function createCompressor(
     const budget = computeBudgetTokens(contextTokens, budgetRatio);
     const beforeTokens = estimateMessagesTokens(messages);
 
-    const { system, turns } = groupIntoTurns(messages);
+    const { system, turns } = groupIntoTurns(messages, options.isSupplement);
     const oldEnd = Math.max(0, turns.length - keepRecentTurns);
-    const start = Math.min(coveredTurns, oldEnd);
+    // v3 的 summarizedTurns 计 user 消息。以完整逻辑轮为单位恢复覆盖边界。
+    const counts = [0];
+    for (const turn of turns) counts.push(counts.at(-1)! + turn.filter(m => m.role === "user").length);
+    let start = 0;
+    if (options.isSupplement) {
+      const available = options.manual ? turns.length : Math.max(0, turns.length - 1);
+      while (start < available && counts[start + 1]! <= coveredTurns) start++;
+    } else start = Math.min(coveredTurns, oldEnd);
     // 按实际待发送的内容核算预算，避免会话全量历史反复触发摘要。
     if (!options.manual) {
       const inject = options.injectSummaryWhenUnderBudget && previousSummary !== "";
@@ -328,7 +306,7 @@ export function createCompressor(
         : messages;
       const activeTokens = estimateMessagesTokens(active);
       if (activeTokens <= budget) {
-        if (!inject) return dropResult(messages, contextTokens, budgetRatio);
+        if (!inject) return dropResult(messages, contextTokens, budgetRatio, options.isSupplement);
         return {
           messages: active.map(cloneMessage),
           droppedTurns: 0,
@@ -347,9 +325,17 @@ export function createCompressor(
 
     // 没有可摘要的旧轮，也没有上一版摘要：只能退回 v0.1 的整轮丢弃。
     if (newOldTurns.length === 0 && previousSummary.length === 0) {
-      return dropResult(messages, contextTokens, budgetRatio);
+      return dropResult(messages, contextTokens, budgetRatio, options.isSupplement);
     }
 
+    if (options.isSupplement && !newOldTurns.length && previousSummary) {
+      const recent = turns.slice(start);
+      const active = [...system, summaryMessage(previousSummary, start), ...recent.flat()].map(cloneMessage);
+      options.onSummaryChange?.({ summary: previousSummary, summarizedTurns: coveredTurns });
+      return { messages: active, strategy: "summary", droppedTurns: start, keptTurns: recent.length,
+        beforeTokens, afterTokens: estimateMessagesTokens(active), truncated: false, summarizedTurns: 0,
+        summary: previousSummary, summaryChars: Array.from(previousSummary).length };
+    }
     let summarized;
     try {
       summarized = await summarizeTurns(client, newOldTurns, {
@@ -365,24 +351,25 @@ export function createCompressor(
       options.debug?.(
         `摘要调用异常：${error instanceof Error ? error.message : String(error)}；已回退整轮丢弃。`,
       );
-      return dropResult(messages, contextTokens, budgetRatio);
+      return dropResult(messages, contextTokens, budgetRatio, options.isSupplement);
     }
 
     if (!summarized.ok) {
       options.debug?.(
         `摘要失败（${summarized.failure}）：${summarized.error}；已回退整轮丢弃。`,
       );
-      return dropResult(messages, contextTokens, budgetRatio);
+      return dropResult(messages, contextTokens, budgetRatio, options.isSupplement);
     }
 
     signal?.throwIfAborted();
     previousSummary = summarized.summary;
-    coveredTurns = start + newOldTurns.length;
+    const boundary = start + newOldTurns.length;
+    coveredTurns = options.isSupplement ? counts[boundary]! : boundary;
     options.onSummaryChange?.({ summary: previousSummary, summarizedTurns: coveredTurns });
-    const recentTurns = turns.slice(oldEnd);
+    const recentTurns = turns.slice(boundary);
 
     const resultMessages: Message[] = system.map(cloneMessage);
-    resultMessages.push(summaryMessage(previousSummary, coveredTurns));
+    resultMessages.push(summaryMessage(previousSummary, boundary));
     for (const turn of recentTurns) {
       for (const message of turn) {
         resultMessages.push(cloneMessage(message));

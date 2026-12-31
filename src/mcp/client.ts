@@ -1,8 +1,5 @@
-// MCP 客户端管理（V2-4-2 / V3-3-1）：每个 server 独立连接、独立超时；失败的 server 标记 failed 且不影响其它 server。
-//
-// V3-3-1 起 server 可以是本地子进程（stdio）或远程地址（SSE / Streamable HTTP）：
-// 传输方式由 config.selectServerTransport 决定，远程连接超时默认 8s 并重试一次。
-import { ListToolsResultSchema, type Request, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import { addAbortListener } from "node:events";
+import { ErrorCode, McpError, ListToolsResultSchema, type Request, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AnySchema, SchemaOutput } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,11 +8,11 @@ import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotoc
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { selectServerTransport } from "./config.js";
+import { projectStdio } from "./project-stdio.js";
 import type { McpConfigFile, McpServerConfig } from "./config.js";
 
 /** stdio 连接（含 `tools/list`）超时，plan D9：5s。 */
 export const MCP_CONNECT_TIMEOUT_MS = 5_000;
-/** 远程（HTTP/SSE）连接超时，V3-3-1：8s；server 的 `timeoutMs` 只作用于工具调用。 */
 export const MCP_REMOTE_CONNECT_TIMEOUT_MS = 8_000;
 /** 单次工具调用超时，plan D9：60s。 */
 export const MCP_CALL_TIMEOUT_MS = 60_000;
@@ -49,11 +46,11 @@ export interface McpServerState {
 }
 
 export interface McpClientOptions {
+  readonly project?: { readonly signal?: AbortSignal; readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly isCurrent: () => boolean };
   readonly connectTimeoutMs?: number;
   readonly callTimeoutMs?: number;
   readonly clientName?: string;
   readonly clientVersion?: string;
-  /** 测试注入点：自定义 transport 工厂（缺省按 server 配置创建 SDK transport）。 */
   readonly transportFactory?: (config: McpServerConfig) => Transport;
 }
 
@@ -63,37 +60,39 @@ export interface McpClientManager {
     serverName: string,
     toolName: string,
     args?: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
   ): Promise<McpToolCallResult>;
   close(): Promise<void>;
 }
 
 interface ConnectedServer {
   readonly state: McpServerState;
-  readonly client?: Client;
-  readonly transport?: Transport;
+  readonly client?: PagedClient;
+  readonly cleanupFailed?: boolean;
   /** 该 server 的单次工具调用超时（远程可由 `timeoutMs` 覆盖）。 */
   readonly callTimeoutMs: number;
 }
 
 class TimeoutError extends Error {}
 
-function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new TimeoutError(`${label}超时（${timeoutMs}ms）`));
-    }, timeoutMs);
-    timer.unref?.();
-    task.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
-  });
+async function withTimeout<T>(task: Promise<T>, timeoutMs: number, label: string, signal?: AbortSignal): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  let listener: ReturnType<typeof addAbortListener> | undefined;
+  const timeout = () => new TimeoutError(`${label}超时（${timeoutMs}ms）`);
+  try {
+    return await Promise.race([task, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(timeout()), timeoutMs);
+      timer.unref();
+      if (signal) listener = addAbortListener(signal, () => reject(signal.reason));
+    })]);
+  } catch (error) {
+    // SDK 的每页时限和外层总时限可能在同一轮到期，保留一致的错误分类。
+    if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) throw timeout();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    listener?.[Symbol.dispose]();
+  }
 }
 
 function describeError(error: unknown): string {
@@ -157,13 +156,6 @@ function normalizeCallResult(raw: unknown, serverName: string, toolName: string)
   };
 }
 
-/**
- * 按 server 配置创建传输层（V3-3-1）：
- * - stdio：本地子进程（v0.2 行为不变）；
- * - sse：`SSEClientTransport`（旧式 /sse 端点）；
- * - http：`StreamableHTTPClientTransport`（其余 http/https 端点）。
- * headers 通过 `requestInit` 透传；`${ENV}` 展开在 V3-3-3 处理。
- */
 export function createServerTransport(
   config: McpServerConfig,
   options: McpClientOptions = {},
@@ -172,6 +164,7 @@ export function createServerTransport(
     return options.transportFactory(config);
   }
   if (config.kind === "stdio") {
+    if (options.project) return projectStdio(config, options.project);
     return new StdioClientTransport({
       command: config.command,
       args: [...config.args],
@@ -198,7 +191,6 @@ function connectTimeoutFor(
   return config.kind === "remote" ? MCP_REMOTE_CONNECT_TIMEOUT_MS : MCP_CONNECT_TIMEOUT_MS;
 }
 
-/** 工具调用超时：测试注入 > 远程 server 的 `timeoutMs` > 全局 60s。 */
 export function resolveCallTimeoutMs(
   config: McpServerConfig,
   options: McpClientOptions = {},
@@ -217,6 +209,19 @@ export function resolveCallTimeoutMs(
  * 在其公开 request 接口内逐页校验并汇总，让 SDK 一次缓存完整清单。
  */
 class PagedClient extends Client {
+  #closing?: Promise<void>;
+  #failed = false;
+
+  // SDK 初始化失败也会自行异步 close。与显式清理共用一次调用，由持有者检查结果。
+  override close(): Promise<void> {
+    return this.#closing ??= super.close().catch(() => { this.#failed = true; });
+  }
+
+  async release(): Promise<boolean> {
+    await this.close();
+    return !this.#failed;
+  }
+
   override request<T extends AnySchema>(request: Request, schema: T, options?: RequestOptions): Promise<SchemaOutput<T>>;
   override async request(request: Request, schema: AnySchema, options?: RequestOptions): Promise<unknown> {
     if (request.method !== "tools/list" || schema !== ListToolsResultSchema) {
@@ -230,7 +235,7 @@ class PagedClient extends Client {
     for (;;) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new TimeoutError("列出 MCP 工具超时。");
-      const page = await super.request({ ...request, params }, ListToolsResultSchema, options);
+      const page = await super.request({ ...request, params }, ListToolsResultSchema, { ...options, timeout: remaining });
       for (const tool of page.tools) {
         const name = tool.name.trim();
         if (names.has(name)) throw new Error("MCP 工具名重复，请检查服务端工具列表。");
@@ -258,15 +263,24 @@ async function connectServer(
 
   // 每次尝试都用新的 transport + client：SDK 的 transport 不能复用，重连必须重建。
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const transport = createServerTransport(config, options);
+    let transport: Transport;
+    try {
+      options.project?.signal?.throwIfAborted();
+      if (options.project && !options.project.isCurrent()) throw new Error("项目根已变更。");
+      transport = createServerTransport(config, options);
+    } catch (error) {
+      lastError = error;
+      break;
+    }
     const client = new PagedClient(
       { name: options.clientName ?? "mewagent", version: options.clientVersion ?? "0.3.0" },
       { capabilities: {} },
     );
     try {
-      await withTimeout(client.connect(transport), connectTimeoutMs, `连接 MCP server "${name}" `);
+      await withTimeout(client.connect(transport), connectTimeoutMs, `连接 MCP server "${name}" `, options.project?.signal);
+      options.project?.signal?.throwIfAborted();
       const listed = await withTimeout(
-        client.listTools(undefined, { timeout: callTimeoutMs }), callTimeoutMs, `列出 MCP server "${name}" 工具 `,
+        client.listTools(undefined, { timeout: callTimeoutMs }), callTimeoutMs, `列出 MCP server "${name}" 工具 `, options.project?.signal,
       );
       const tools = listed.tools.map(toToolInfo);
       return {
@@ -276,13 +290,15 @@ async function connectServer(
           tools,
         },
         client,
-        transport,
         callTimeoutMs,
       };
     } catch (error) {
       lastError = error;
       // 连接/列表失败时确保资源被关闭，避免孤儿进程或悬挂的 HTTP 会话。
-      await transport.close().catch(() => undefined);
+      if (!await client.release()) {
+        return { state: { name, status: "failed", tools: [], error: "启动失败且无法确认连接已释放。" },
+          callTimeoutMs, cleanupFailed: true };
+      }
     }
   }
 
@@ -303,9 +319,20 @@ export async function connectMcpServers(
   );
   const byName = new Map(connected.map((server) => [server.state.name, server]));
 
+  let closing: Promise<void> | undefined;
+  async function release(): Promise<void> {
+    const failed: string[] = [];
+    for (const server of [...connected].reverse()) {
+      if (server.cleanupFailed || (server.client && !await server.client.release())) failed.push(server.state.name);
+    }
+    if (failed.length) throw new Error("无法确认 MCP 连接已释放：" + failed.join("、") + "。请核对服务状态。");
+  }
+
   return {
     servers: connected.map((server) => server.state),
-    async callTool(serverName, toolName, args = {}) {
+    async callTool(serverName, toolName, args = {}, signal) {
+      if (closing) throw new Error("MCP 连接正在关闭。");
+      signal?.throwIfAborted();
       const server = byName.get(serverName);
       if (server === undefined) {
         throw new Error(`MCP server "${serverName}" 不在配置中。`);
@@ -314,19 +341,28 @@ export async function connectMcpServers(
         const reason = server.state.error === undefined ? "" : `：${server.state.error}`;
         throw new Error(`MCP server "${serverName}" 不可用${reason}`);
       }
-      const raw = await withTimeout(
-        server.client.callTool({ name: toolName, arguments: { ...args } }),
-        server.callTimeoutMs,
-        `调用 MCP 工具 "${serverName}.${toolName}" `,
-      );
-      return normalizeCallResult(raw, serverName, toolName);
+      // SDK 的取消监听随请求信号存活。用独立信号，已完成的调用不会收到后续取消。
+      const request = new AbortController();
+      const listener = signal && addAbortListener(signal, () => request.abort());
+      try {
+        const raw = await withTimeout(
+          server.client.callTool({ name: toolName, arguments: { ...args } }, undefined, {
+            signal: request.signal, timeout: server.callTimeoutMs,
+          }),
+          server.callTimeoutMs,
+          `调用 MCP 工具 "${serverName}.${toolName}" `,
+        );
+        return normalizeCallResult(raw, serverName, toolName);
+      } catch (error) {
+        if (error instanceof TimeoutError) {
+          request.abort();
+          throw new TimeoutError(`调用 MCP 工具 "${serverName}.${toolName}" 超时（${server.callTimeoutMs}ms），结果未知。`);
+        }
+        throw error;
+      } finally {
+        listener?.[Symbol.dispose]();
+      }
     },
-    async close() {
-      await Promise.all(
-        connected.map(async (server) => {
-          await server.transport?.close().catch(() => undefined);
-        }),
-      );
-    },
+    close: () => closing ??= release(),
   };
 }

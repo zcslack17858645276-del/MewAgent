@@ -1,13 +1,3 @@
-// 已提交历史的单项渲染：只做展示，不持有状态、不发请求。
-//
-// 用 <Static> 承载这些条目：它们渲染一次后不再重绘，从而让动态区（流式文本、
-// 输入框）的刷新不会带着历史一起闪（方案 §6.9）。
-//
-// S4-1：新增 `diff` 条目（edit_file 的改动按红绿渲染，见 `diff-view.ts`）。
-// V3-2-7：新增 `tool` 条目（输出 >8 行折叠，Ctrl+O 展开，见 `tool-display.ts`）；
-// `assistant` / `stream` 走 `markdown.ts` 的行级渲染；所有颜色取自 `Theme`，
-// plain 主题下不产生任何 ANSI 序列。
-
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 
@@ -61,26 +51,21 @@ export function createHistoryEntry(
   }
 }
 
-/** V3-2-7：流式行 + 代码块上下文。 */
 export function createStreamEntry(id: number, text: string, fence?: StreamFence): HistoryEntry {
   return fence === undefined ? { id, kind: "stream", text } : { id, kind: "stream", text, fence };
 }
 
-/** S4-1：构造 diff 历史条目（标题 + 解析后的红绿行）。 */
 export function createDiffEntry(id: number, text: string, diff: ParsedDiff): HistoryEntry {
   return { id, kind: "diff", text, diff };
 }
 
-/** V3-2-7：构造工具结果条目（一行摘要 + 可折叠输出体）。 */
 export function createToolEntry(id: number, text: string, output: string): HistoryEntry {
   return { id, kind: "tool", text, output };
 }
 
 export interface HistoryItemProps {
   readonly entry: HistoryEntry;
-  /** V3-2-7：Ctrl+O 展开状态（只对 tool 条目有意义）。 */
   readonly expanded?: boolean;
-  /** V3-2-7：颜色 token；缺省用默认主题（测试里可直接传 plain）。 */
   readonly theme?: Theme;
 }
 

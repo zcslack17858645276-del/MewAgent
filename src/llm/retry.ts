@@ -1,12 +1,5 @@
-// V3-1-1：网络错误重试（计划见 docs/v0.3/plan.md §3.1 与 D1–D3）。
-//
-// 为什么把"是否重试"交给调用方：chat() 一旦向 UI 吐过 delta 或收到 tool_calls，
-// 再重试就会重复文本/重复工具调用。幂等边界在调用方用 isRetryable 注入，
-// 本模块只负责"值不值得再试、等多久、预算怎么花"。
-//
-// 约束来自 plan：最多 2 次重试（共 3 次尝试）、429 优先 Retry-After、
-// 否则 min(2^n × 500ms, 8s) ± 20% jitter；单次等待上限 30s、总预算 45s；
-// 等待必须能被 AbortSignal 打断；不新增依赖、不改 AgentEvent。
+import { setTimeout as delay } from "node:timers/promises";
+import { waitForResponse } from "./abort.js";
 
 /** `MEWCODE_RETRY_MAX` 的上限：再多就不是"网络抖动"而是供应商故障了。 */
 export const MAX_RETRIES_LIMIT = 5;
@@ -47,12 +40,12 @@ export interface RetryAttemptInfo {
 export interface RetryOptions {
   readonly policy?: Partial<RetryPolicy> | undefined;
   readonly signal?: AbortSignal | undefined;
-  /** 注入时替代 setTimeout，测试用假时钟推进时间，避免真实等待。 */
   readonly sleep?: ((delayMs: number) => Promise<void>) | undefined;
   readonly random?: (() => number) | undefined;
   readonly now?: (() => number) | undefined;
   /** 每次决定重试时回调（UI 状态行/headless stderr 都挂这里）。 */
   readonly onRetry?: ((info: RetryAttemptInfo) => void) | undefined;
+  readonly onRetryEnd?: (info: RetryAttemptInfo) => void;
   /** 调用方按幂等边界覆盖可重试判定；默认只看错误本身。 */
   readonly isRetryable?: ((error: unknown) => boolean) | undefined;
   /** 放弃前给错误补一句"已重试 N 次"，返回新错误或原错误。 */
@@ -196,7 +189,6 @@ export async function withRetry<T>(
   const policy = resolveRetryPolicy(options.policy);
   const now = options.now ?? Date.now;
   const random = options.random ?? Math.random;
-  const sleep = options.sleep ?? realSleep;
   const isRetryable = options.isRetryable ?? isRetryableError;
   const annotate = options.annotate ?? ((error: unknown): unknown => error);
   const describe = options.describeError ?? describeRetryReason;
@@ -208,8 +200,9 @@ export async function withRetry<T>(
     throwIfAborted(options.signal);
 
     try {
-      return await run(retries + 1);
+      return await waitForResponse(run(retries + 1), options.signal);
     } catch (error: unknown) {
+      throwIfAborted(options.signal);
       if (isAbortError(error)) {
         throw error;
       }
@@ -239,7 +232,15 @@ export async function withRetry<T>(
         ...(status === null ? {} : { status }),
       };
       options.onRetry?.(info);
-      await waitFor(delayMs, options.signal, sleep);
+      try {
+        throwIfAborted(options.signal);
+        if (delayMs > 0) {
+          if (options.sleep) await waitForResponse(options.sleep(delayMs), options.signal);
+          else await delay(delayMs, undefined, { signal: options.signal });
+        }
+      } finally {
+        options.onRetryEnd?.(info);
+      }
     }
   }
 }
@@ -248,49 +249,6 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) {
     throw createRetryAbortError();
   }
-}
-
-async function waitFor(
-  delayMs: number,
-  signal: AbortSignal | undefined,
-  sleep: (delayMs: number) => Promise<void>,
-): Promise<void> {
-  if (delayMs <= 0) {
-    throwIfAborted(signal);
-    return;
-  }
-
-  if (signal === undefined) {
-    await sleep(delayMs);
-    return;
-  }
-
-  if (signal.aborted) {
-    throw createRetryAbortError();
-  }
-
-  let detach: (() => void) | undefined;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    const onAbort = (): void => {
-      reject(createRetryAbortError());
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    detach = () => {
-      signal.removeEventListener("abort", onAbort);
-    };
-  });
-
-  try {
-    await Promise.race([sleep(delayMs), aborted]);
-  } finally {
-    detach?.();
-  }
-}
-
-function realSleep(delayMs: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    setTimeout(resolve, delayMs);
-  });
 }
 
 function statusOf(error: unknown): number | null {

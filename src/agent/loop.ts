@@ -1,96 +1,58 @@
-// S2-6 Agent Loop：模型 ⇄ 工具 的循环（§3.2 / §6.3）。
-//
-// 边界（§3.1）：
-// - 不 import Ink、不 console.log、不读 stdin；所有对外信息走 `emit(AgentEvent)`；
-// - 只依赖契约（LlmClient / ToolRegistry / Gate），不关心 UI 与真实网络；
-// - 终止条件是协议层信号：某轮 chat 不返回 tool_call 就结束，不靠关键词（§6.3）。
-//
-// 事件顺序约定（S2-7 UI 依赖）：
-//   每轮：assistant_text*（流式 delta）→ [tool_start → tool_end]* → 下一轮 …
-//   结束：turn_end（reason = LLM finishReason / "max_steps" / "aborted"）。
-//
-// 与 §6.3 伪代码的两处有意偏差（已记录到 HANDOFF §4）：
-// 1. 达到 maxSteps 时**不抛异常**，而是发 `turn_end("max_steps")` 后正常返回：
-//    UI/headless 需要拿到已产生的消息与事件，抛异常会让调用方丢掉上下文；
-// 2. 中断（AbortSignal）同样收敛为 `turn_end("aborted")` 并返回，而不是抛错；
-//    只有非中断的 LLM 错误才向上抛，由调用方（UI/headless）负责提示。
-
 import type {
   AgentEvent,
+  Gate,
   GateResult,
   LlmChatResult,
   LlmClient,
   Message,
   ToolCall,
+  ToolControl,
   ToolResult,
   ToolRunContext,
 } from "../types.js";
+import { isToolCurrent, notExecuted, waitForApproval } from "../safety/execution.js";
 import type { ToolRegistry } from "../tools/registry.js";
+import { boundedResult } from "../tools/output.js";
 import { compressMessages } from "../context/compress.js";
 import type { CompressFn, CompressResult } from "../context/compress.js";
 import { estimateMessagesTokens, estimateTextTokens } from "../context/tokens.js";
+import { waitForResponse } from "../llm/abort.js";
 import { withSystemPrompt } from "./prompt.js";
 
-/** 默认最大步数（§4：单 Agent startLoop maxSteps=30）。 */
 export const DEFAULT_MAX_STEPS = 30;
 
 /** loop 结束原因：模型正常结束 / 达到步数上限 / 用户中断。 */
 export type AgentStopReason = "stop" | "max_steps" | "aborted";
 
-/** `runAgent` 的入参与依赖注入（测试可塞假 LLM / 假 Gate）。 */
-export interface AgentLoopOptions {
+export interface AgentLoopOptions extends ToolControl {
   readonly llm: LlmClient;
   readonly tools: ToolRegistry;
   /** 工具与 system prompt 使用的工作区绝对路径。 */
   readonly workspace: string;
   /** 事件回调；缺省为丢弃（纯逻辑测试）。 */
   readonly emit?: (event: AgentEvent) => void;
+  /** 运行时在循环外关联请求序号，并逐次观察实际成功的请求。 */
+  readonly onHistory?: (messages: readonly Message[]) => void;
+  readonly takeSupplements?: () => { texts: string[]; signal: AbortSignal; tools?: ToolRegistry; systemPrompt?: string };
+  readonly onStep?: (step: number) => void;
+  readonly onUsage?: (delta: UsageSummary) => void;
+  /** 由持有配置的一侧过滤已知凭据，工具不接触应用密钥。 */
+  readonly redactToolOutput?: (output: string) => string;
   /** 后续请求失败时交还已完成的步骤，保留原始异常供上层诊断。 */
   readonly onFailure?: (messages: readonly Message[], usage: UsageSummary) => void;
-  /** 传入则归一化到消息首位（旧 system 会被替换，§S1-3）。 */
   readonly systemPrompt?: string;
   /** 历史消息（可含 system；不含本轮新 user 时由调用方自行追加）。 */
   readonly messages?: readonly Message[];
-  /** 权限闸；S3 接线。缺省全部放行。 */
-  readonly gate?: (call: ToolCall) => Promise<GateResult>;
+  readonly gate?: Gate;
   /** 步数上限，默认 {@link DEFAULT_MAX_STEPS}。 */
   readonly maxSteps?: number;
-  /** Esc 中断：透传给 LLM，并在工具执行前后检查。 */
-  readonly signal?: AbortSignal;
-  /**
-   * 上下文预算（token）；设置后每次请求 LLM 前按轮压缩（S3-4）。
-   * 压缩只作用于发给模型的副本，返回值 `messages` 仍是完整历史（供会话持久化）。
-   */
   readonly contextTokens?: number;
   /** 每次压缩后的统计回调（调试/提示用）；未设置则不回调。 */
   readonly onCompress?: (info: CompressResult) => void;
-  /**
-   * V3-2-4：压缩开始/结束通知，供 UI 状态行显示「正在压缩上下文」。
-   *
-   * 与 `onCompress` 分开是因为它只在压缩**失败/中断**时也需要配对收尾；`end`
-   * 的 `info` 在中断路径上为 undefined（没有结果可显示）。不进 `AgentEvent`：
-   * 压缩是 loop 内部行为，UI 只需要一行提示（D7）。
-   */
   readonly onCompressPhase?: (phase: "start" | "end", info?: CompressResult) => void;
-  /**
-   * 可注入的异步压缩函数（V2-1-3）；仅当 `contextTokens` 设置时调用，优先于内置同步规则压缩。
-   *
-   * 语义（与 v0.1 规则压缩的差异只在这里）：
-   * - 压缩函数会被 `await`，期间 `signal` 透传；压缩发出/返回后 signal 已中断则以
-   *   `turn_end(aborted)` 收敛，不再请求 LLM；
-   * - 压缩抛非中断错误时**不阻断对话**：回退 `compressMessages` 规则压缩并继续本轮；
-   * - 未注入时行为与 v0.1 完全一致（同步规则压缩）。
-   */
   readonly compress?: CompressFn;
 }
 
-/**
- * 一次 Loop 的用量汇总（V3-2-2，D4/D5 的数据基础）。
- *
- * 不进 `types.ts`：它只描述 Agent Loop 的统计结果，不是 LLM 协议的一部分。
- * 供应商返回 usage 的步计入真值；缺失的步用 `context/tokens.ts` 的字符估算顶上，
- * 并让 `estimatedTurns` 记录有几轮是估算——UI/`/cost` 据此决定是否加「≈」。
- */
 export interface UsageSummary {
   readonly promptTokens: number;
   readonly completionTokens: number;
@@ -128,26 +90,52 @@ export interface AgentLoopResult {
   readonly finishReason: string;
   /** 实际执行的 LLM 轮数。 */
   readonly steps: number;
-  /** 实际执行的工具调用次数。 */
+  /** 收到的完整工具请求数，含拒绝及停止后未执行的项。 */
   readonly toolCallCount: number;
   readonly durationMs: number;
-  /**
-   * V3-2-2：本轮的 token 用量汇总。
-   *
-   * 至少有一轮 LLM 真正返回时才存在；纯中断（第一轮请求前/请求中被打断）不附带，
-   * 保持 v0.2 时代的返回形状（可选的「只增」字段，不改契约）。
-   */
   readonly usage?: UsageSummary;
 }
 
-/** 工具阶段被中断时的回填内容：既保证 assistant/tool 配对，又让模型知道发生了什么。 */
-function abortedToolResult(): ToolResult {
-  return {
-    ok: false,
-    output:
-      "Error: 用户已中断本次执行（AbortSignal）。\n" +
-      "下一步：如需继续，请重新发送请求；中断前已完成的工具调用结果仍然有效。",
+/** 只取消审批等待。已派发的工具必须等实际结果，不能把停止请求伪装成未执行。 */
+async function runTool(call: ToolCall, original: ToolCall, options: AgentLoopOptions): Promise<ToolResult> {
+  const control: ToolControl = {
+    signal: options.signal,
+    isCurrent: () => !options.instructionSignal?.aborted && isToolCurrent(options) && call.id === original.id &&
+      call.name === original.name && call.arguments === original.arguments,
   };
+  if (!isToolCurrent(control)) return notExecuted(control);
+  const approvalSignal = options.instructionSignal
+    ? AbortSignal.any([options.instructionSignal, ...(control.signal ? [control.signal] : [])])
+    : control.signal;
+  let decision: GateResult | undefined = { allow: true };
+  if (options.gate) {
+    try {
+      decision = await waitForApproval(options.gate(call, { ...control, signal: approvalSignal }), approvalSignal);
+    } catch (error) {
+      decision = { allow: false, reason: `权限检查失败：${describeError(error)}` };
+    }
+  }
+  if (!isToolCurrent(control) || !decision) return notExecuted(control);
+  if (!decision.allow) {
+    return {
+      ok: false,
+      output: `Error: 权限被拒绝：${decision.reason}\n下一步：换一种用户允许的方式，或先向用户说明需要什么权限。`,
+    };
+  }
+  const { isCurrent, grant } = decision;
+  const ctx: ToolRunContext = {
+    workspace: options.workspace, signal: control.signal, instructionSignal: options.instructionSignal,
+    isCurrent: () => isToolCurrent(control) && (!isCurrent || isCurrent()),
+  };
+  if (!isToolCurrent(ctx)) return notExecuted(ctx);
+  try {
+    return await options.tools.run(call, ctx, grant);
+  } catch (error) {
+    return {
+      ok: false,
+      output: `Error: 工具执行异常：${describeError(error)}\n下一步：这是内部错误，请勿重复相同调用。`,
+    };
+  }
 }
 
 /** 识别 AbortError（SSE/OpenAI 客户端与 mock 都用 name === "AbortError"）。 */
@@ -186,14 +174,6 @@ function parseCallArguments(call: ToolCall): Record<string, unknown> | null {
   }
 }
 
-/** 回填给模型的 tool 消息内容：失败时保证只有一个 `Error:` 前缀（工具实现可能已带）。 */
-function toolContentForModel(result: ToolResult): string {
-  if (result.ok) {
-    return result.output;
-  }
-  return /^\s*Error:/i.test(result.output) ? result.output : `Error: ${result.output}`;
-}
-
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -222,7 +202,6 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       ? withSystemPrompt(history, options.systemPrompt)
       : [...history];
 
-  const toolCtx: ToolRunContext = { workspace: options.workspace };
   let toolCallCount = 0;
 
   // 首次请求就失败时没有已完成的用量。
@@ -232,7 +211,6 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
   const withUsage = (result: Omit<AgentLoopResult, "usage">): AgentLoopResult =>
     usageTotals === undefined ? result : { ...result, usage: usageTotals };
 
-  /** 中断收敛：不抛错，以 turn_end(aborted) 返回已产生的历史（V2-1-3 压缩中断也走这里）。 */
   const finishAborted = (steps: number): AgentLoopResult => {
     emit({ type: "turn_end", reason: "aborted" });
     return withUsage({
@@ -246,33 +224,25 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
   };
 
   for (let step = 1; step <= maxSteps; step += 1) {
-    if (isAborted(options.signal)) {
-      emit({ type: "turn_end", reason: "aborted" });
-      return withUsage({
-        messages,
-        stopReason: "aborted",
-        finishReason: "aborted",
-        steps: step - 1,
-        toolCallCount,
-        durationMs: Date.now() - startedAt,
-      });
-    }
+    if (isAborted(options.signal)) return finishAborted(step - 1);
+    options.onStep?.(step);
 
-    // S3-4：请求前按轮压缩（§3 架构流 L238）。只把压缩副本发给模型，
-    // `messages` 保持完整历史——返回给调用方后用于会话持久化/UI 展示。
-    // V2-1-3：可注入异步压缩（摘要策略）；失败回退规则压缩，中断收敛为 aborted。
     let requestMessages: Message[] = messages;
     if (options.contextTokens !== undefined) {
       const contextTokens = options.contextTokens;
       let compressed: CompressResult;
-      // V3-2-4：状态行只在"压缩真的会发生"时才有意义，但同步/异步两条路径都得成对收尾，
-      // 所以 start 在此刻发出，end 在每条退出路径上显式补发（中断时没有 info）。
       options.onCompressPhase?.("start");
+      if (isAborted(options.signal)) {
+        options.onCompressPhase?.("end");
+        return finishAborted(step - 1);
+      }
       if (options.compress === undefined) {
         compressed = compressMessages(messages, { contextTokens });
       } else {
         try {
-          compressed = await options.compress(messages, contextTokens, options.signal);
+          compressed = await waitForResponse(
+            options.compress(messages, contextTokens, options.signal), options.signal,
+          );
         } catch (error) {
           if (isAbortError(error) || isAborted(options.signal)) {
             options.onCompressPhase?.("end");
@@ -292,36 +262,49 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       options.onCompressPhase?.("end", compressed);
     }
 
+    if (isAborted(options.signal)) return finishAborted(step - 1);
+    // 压缩与网络层重试不消费新指令。只在主调用边界更新本批次的派发凭证。
+    const additions = options.takeSupplements?.();
+    // 补充已接收后才刷新只读范围。上一批工具沿用原来的执行凭证。
+    if (additions?.tools && additions.systemPrompt && messages[0]?.role === "system") {
+      options = { ...options, tools: additions.tools };
+      messages[0] = { role: "system", content: additions.systemPrompt };
+      if (requestMessages !== messages) requestMessages = withSystemPrompt(requestMessages, additions.systemPrompt);
+    }
+    const batchOptions = additions ? { ...options, instructionSignal: additions.signal } : options;
+    if (additions?.texts.length) {
+      const extra = additions.texts.map(content => ({ role: "user" as const, content }));
+      if (requestMessages !== messages) requestMessages = [...requestMessages, ...extra];
+      messages.push(...extra);
+      if (isAborted(options.signal)) return finishAborted(step - 1);
+    }
+    options.onHistory?.(messages);
     let streamed = "";
+    let receiving = true;
     let response: LlmChatResult;
     try {
-      response = await options.llm.chat(requestMessages, options.tools.specs(), {
+      response = await waitForResponse(options.llm.chat(requestMessages, options.tools.specs(), {
         signal: options.signal,
         onText: (delta) => {
+          if (!receiving || isAborted(options.signal)) return;
           streamed += delta;
           if (delta.length > 0) {
             emit({ type: "assistant_text", delta });
           }
         },
-      });
+      }), options.signal);
     } catch (error) {
-      if (isAbortError(error)) {
-        emit({ type: "turn_end", reason: "aborted" });
-        return withUsage({
-          messages,
-          stopReason: "aborted",
-          finishReason: "aborted",
-          steps: step,
-          toolCallCount,
-          durationMs: Date.now() - startedAt,
-        });
-      }
+      if (isAborted(options.signal) || isAbortError(error)) return finishAborted(step);
       if (usageTotals) options.onFailure?.(messages, usageTotals);
       throw error;
+    } finally {
+      receiving = false;
     }
+    if (isAborted(options.signal)) return finishAborted(step);
 
     const usage = usageForChat(requestMessages, response);
     usageTotals = usageTotals ? addUsage(usageTotals, usage) : usage;
+    options.onUsage?.(usage);
 
     // 非流式 provider 可能不调 onText：补发差额，保证 UI 不丢文本；流式时此处为空。
     if (response.content.length > 0 && response.content !== streamed) {
@@ -333,13 +316,16 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       }
     }
 
+    // 模型与审批方可能还持有可变对象。入历史和通知的 ID、原始参数固定在等待之前。
+    const batch = response.toolCalls.map(call => ({ call, original: { ...call } }));
     messages.push({
       role: "assistant",
       content: response.content,
-      toolCalls: response.toolCalls,
+      toolCalls: batch.map(item => item.original),
     });
 
     if (response.toolCalls.length === 0) {
+      if (isAborted(options.signal)) return finishAborted(step);
       const finishReason = response.finishReason === "" ? "stop" : response.finishReason;
       emit({ type: "turn_end", reason: finishReason });
       return withUsage({
@@ -352,65 +338,30 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       });
     }
 
-    for (const call of response.toolCalls) {
+    for (const { call, original } of batch) {
       toolCallCount += 1;
-      emit({ type: "tool_start", call, args: parseCallArguments(call) });
+      emit({ type: "tool_start", call: { ...original }, args: parseCallArguments(original) });
 
       const toolStartedAt = Date.now();
-      let result: ToolResult;
-      if (isAborted(options.signal)) {
-        result = abortedToolResult();
-      } else {
-        let decision: GateResult = { allow: true };
-        if (options.gate !== undefined) {
-          try {
-            decision = await options.gate(call);
-          } catch (error) {
-            decision = { allow: false, reason: `权限检查失败：${describeError(error)}` };
-          }
-        }
-        if (decision.allow) {
-          try {
-            result = await options.tools.run(call, toolCtx);
-          } catch (error) {
-            // registry 承诺不抛；这里兜底只防未来改动破坏契约。
-            result = {
-              ok: false,
-              output: `Error: 工具执行异常：${describeError(error)}\n下一步：这是内部错误，请勿重复相同调用。`,
-            };
-          }
-        } else {
-          result = {
-            ok: false,
-            output: `Error: 权限被拒绝：${decision.reason}\n下一步：换一种用户允许的方式，或先向用户说明需要什么权限。`,
-          };
-        }
-      }
+      // 拒绝和包装器产生的提示未必经过底层注册表。
+      const raw = await runTool(call, original, batchOptions);
+      const result = boundedResult(options.redactToolOutput
+        ? { ok: raw.ok, output: options.redactToolOutput(raw.output) } : raw);
 
       messages.push({
         role: "tool",
-        toolCallId: call.id,
-        content: toolContentForModel(result),
+        toolCallId: original.id,
+        content: result.output,
       });
       emit({
         type: "tool_end",
-        call,
+        call: { ...original },
         result,
         durationMs: Date.now() - toolStartedAt,
       });
     }
 
-    if (isAborted(options.signal)) {
-      emit({ type: "turn_end", reason: "aborted" });
-      return withUsage({
-        messages,
-        stopReason: "aborted",
-        finishReason: "aborted",
-        steps: step,
-        toolCallCount,
-        durationMs: Date.now() - startedAt,
-      });
-    }
+    if (isAborted(options.signal)) return finishAborted(step);
   }
 
   emit({ type: "turn_end", reason: "max_steps" });

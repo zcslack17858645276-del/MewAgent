@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
+import { observeExit } from "../tools/process.js";
 
 import type { HookDefinition, HookEvent } from "./config.js";
 
-// Hook 执行器只负责"跑脚本 + 收集结果"，不认识工具与 UI；接线放 V4-3-2 的 HookedToolRegistry。
-// 语义按 ADR-0003 §2.5：只有 before_tool 的退出码 2 会拦截，其余失败一律降级成告警。
 
 export const HOOK_OUTPUT_LIMIT_BYTES = 2 * 1024;
 export const HOOK_REASON_MAX_CHARS = 500;
@@ -26,6 +25,8 @@ export interface HookOutcome {
   readonly stdoutTruncated: boolean;
   readonly stderrTruncated: boolean;
   readonly timedOut: boolean;
+  readonly cancelled?: boolean;
+  readonly unconfirmed?: boolean;
   readonly durationMs: number;
   readonly error?: string;
 }
@@ -37,6 +38,9 @@ export interface HookRunResult {
 }
 
 export interface RunHookOptions {
+  readonly cwd?: string;
+  readonly signal?: AbortSignal;
+  readonly isCurrent?: () => boolean;
   readonly timeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly maxOutputBytes?: number;
@@ -77,7 +81,7 @@ const truncateReason = (text: string): string => {
 const formatDefaultReason = (hook: HookDefinition): string =>
   `Hook 拒绝执行（${hook.command}）：脚本以退出码 2 结束但未输出原因`;
 
-export const runHook = (
+export const runHook = async (
   hook: HookDefinition,
   payload: HookPayload,
   options: RunHookOptions = {},
@@ -87,89 +91,72 @@ export const runHook = (
   const startedAt = Date.now();
   const stdinText = `${JSON.stringify(payload)}\n`;
 
-  return new Promise<HookOutcome>((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let stdoutTruncated = false;
-    let stderrTruncated = false;
-    let timedOut = false;
-    let settled = false;
-    let spawnError: string | undefined;
+  let stdout = "";
+  let stderr = "";
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let stdoutTruncated = false;
+  let stderrTruncated = false;
 
-    const child = spawn(hook.command, {
-      shell: true,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: options.env ?? process.env,
-    });
-
-    const collect = (chunk: Buffer, stream: "stdout" | "stderr"): void => {
-      const currentBytes = stream === "stdout" ? stdoutBytes : stderrBytes;
-      if (currentBytes >= maxOutputBytes) {
-        if (stream === "stdout") stdoutTruncated = true;
-        else stderrTruncated = true;
-        return;
-      }
-      const remaining = maxOutputBytes - currentBytes;
-      const slice = chunk.length <= remaining ? chunk : chunk.subarray(0, remaining);
-      const text = slice.toString("utf8");
-      if (stream === "stdout") {
-        stdout += text;
-        stdoutBytes += slice.length;
-        if (chunk.length > remaining) stdoutTruncated = true;
-      } else {
-        stderr += text;
-        stderrBytes += slice.length;
-        if (chunk.length > remaining) stderrTruncated = true;
-      }
-    };
-
-    child.stdout?.on("data", (chunk: Buffer) => collect(chunk, "stdout"));
-    child.stderr?.on("data", (chunk: Buffer) => collect(chunk, "stderr"));
-    child.stdin?.on("error", () => {
-      // 脚本不读 stdin 时会 EPIPE，属于正常情况。
-    });
-    child.stdin?.end(stdinText);
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeoutMs);
-
-    const finish = (code: number | null, signal: string | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const blocked = !timedOut && code === 2 && hook.event === "before_tool";
-      const ok = !timedOut && code === 0 && spawnError === undefined;
-      const base: HookOutcome = {
-        hook,
-        ok,
-        blocked,
-        code,
-        signal,
-        stdout: truncateUtf8(stdout, maxOutputBytes).text,
-        stderr: truncateUtf8(stderr, maxOutputBytes).text,
-        stdoutTruncated: stdoutTruncated || Buffer.byteLength(stdout, "utf8") > maxOutputBytes,
-        stderrTruncated: stderrTruncated || Buffer.byteLength(stderr, "utf8") > maxOutputBytes,
-        timedOut,
-        durationMs: Date.now() - startedAt,
-        ...(spawnError === undefined ? {} : { error: spawnError }),
-      };
-      resolve(base);
-    };
-
-    child.on("error", (error) => {
-      spawnError = error.message;
-      finish(null, null);
-    });
-    child.on("close", (code, signal) => finish(code, signal));
+  const child = spawn(hook.command, {
+    shell: true,
+    cwd: options.cwd,
+    windowsHide: true,
+    detached: process.platform !== "win32",
+    stdio: ["pipe", "pipe", "pipe"],
+    env: options.env ?? process.env,
   });
+
+  const collect = (chunk: Buffer, stream: "stdout" | "stderr"): void => {
+    const currentBytes = stream === "stdout" ? stdoutBytes : stderrBytes;
+    if (currentBytes >= maxOutputBytes) {
+      if (stream === "stdout") stdoutTruncated = true;
+      else stderrTruncated = true;
+      return;
+    }
+    const remaining = maxOutputBytes - currentBytes;
+    const slice = chunk.length <= remaining ? chunk : chunk.subarray(0, remaining);
+    const text = slice.toString("utf8");
+    if (stream === "stdout") {
+      stdout += text;
+      stdoutBytes += slice.length;
+      if (chunk.length > remaining) stdoutTruncated = true;
+    } else {
+      stderr += text;
+      stderrBytes += slice.length;
+      if (chunk.length > remaining) stderrTruncated = true;
+    }
+  };
+
+  child.stdout?.on("data", (chunk: Buffer) => collect(chunk, "stdout"));
+  child.stderr?.on("data", (chunk: Buffer) => collect(chunk, "stderr"));
+  child.stdin?.on("error", () => {
+    // 脚本不读 stdin 时会 EPIPE，属于正常情况。
+  });
+  child.stdin?.end(stdinText);
+
+  const exit = await observeExit(child, timeoutMs, options.signal);
+  const code = exit.exitCode;
+  const blocked = !exit.stopped && code === 2 && hook.event === "before_tool";
+  return {
+    hook, blocked, code, signal: exit.signal,
+    ok: !exit.stopped && code === 0 && !exit.spawnError,
+    stdout: truncateUtf8(stdout, maxOutputBytes).text,
+    stderr: truncateUtf8(stderr, maxOutputBytes).text,
+    stdoutTruncated: stdoutTruncated || Buffer.byteLength(stdout, "utf8") > maxOutputBytes,
+    stderrTruncated: stderrTruncated || Buffer.byteLength(stderr, "utf8") > maxOutputBytes,
+    timedOut: exit.stopped === "timeout",
+    cancelled: exit.stopped === "cancel",
+    unconfirmed: !!exit.stopped && !exit.verified,
+    durationMs: Date.now() - startedAt,
+    ...(exit.spawnError ? { error: exit.spawnError.message } : {}),
+  };
 };
 
 export const describeHookOutcome = (outcome: HookOutcome): string => {
   const target = `${outcome.hook.event}${outcome.hook.match === undefined ? "" : `（match: ${outcome.hook.match}）`}`;
+  if (outcome.unconfirmed) return `${target} 无法确认进程退出，结果未知，请核对脚本状态`;
+  if (outcome.cancelled) return `${target} 已中断，已核实进程退出`;
   if (outcome.timedOut) return `${target} 超时，已终止`;
   if (outcome.error !== undefined) return `${target} 启动失败：${outcome.error}`;
   if (outcome.code === 0) return `${target} 完成（${outcome.durationMs}ms）`;
@@ -185,6 +172,7 @@ export const runHooks = async (
   const selected = selectHooks(hooks, payload.event, payload.tool?.name);
   const outcomes: HookOutcome[] = [];
   for (const hook of selected) {
+    if (options.signal?.aborted || (options.isCurrent && !options.isCurrent())) break;
     const outcome = await runHook(hook, payload, options);
     outcomes.push(outcome);
     // 已被拒绝就不必再跑后续 hook：结果已定，再执行只是额外开销。

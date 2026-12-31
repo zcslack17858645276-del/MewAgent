@@ -1,13 +1,3 @@
-// 离线 mock LLM 客户端（S0-4）：没有 API key / 网络时也能验证 Agent 两轮链路。
-//
-// 剧本固定，便于测试断言：
-// - 历史里还没有 `role: "tool"` 消息 → 第 1 轮：返回 `read_file` 工具调用（finishReason "tool_calls"）。
-// - 历史里已有 `role: "tool"` 消息 → 第 2 轮：返回最终总结文本（finishReason "stop"）。
-//
-// 不依赖网络、随机数、时间；同一输入永远得到同一输出。
-// `onText` 默认在最终文本时调用一次；设置 `chunkDelayMs` 后改为按块慢速流式发出
-// （给多行输入 / 生成中中断等手工验收用；默认 0 保持测试确定性）。
-
 import type { LlmChatOptions, LlmChatResult, LlmClient, Message, ToolCall } from "../types.js";
 
 export const MOCK_TOOL_CALL_ID = "call_mock_read_file_1";
@@ -18,7 +8,7 @@ export const MOCK_TOOL_ARGUMENTS = '{"path":"README.md"}';
 export const MOCK_FIRST_ROUND_TEXT = "";
 /** 第 2 轮剧本的最终文本。 */
 export const MOCK_FINAL_TEXT =
-  "你好！我是 MewAgent 的离线 mock。两轮链路已跑通：第一轮我请求调用 read_file，第二轮收到工具结果后给出这段总结。真实工具执行在 S2 接入。";
+  "你好！我是 MewAgent 的离线 mock。两轮链路已跑通：第一轮我请求调用 read_file，第二轮收到工具结果后给出这段总结。";
 
 /** 第 1 轮固定返回的工具调用。 */
 export const MOCK_TOOL_CALL: ToolCall = {

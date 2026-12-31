@@ -1,13 +1,3 @@
-// V4-2-1：Skill 加载器。
-//
-// 目录约定（ADR-0003）：
-//   - 用户级 `<用户配置目录>/skills/<name>/SKILL.md`，默认启用；
-//   - 项目级 `<workspace>/.mewcode/skills/<name>/SKILL.md`，需 `MEWCODE_PROJECT_SKILLS=1`；
-//   - 总开关 `MEWCODE_SKILLS=0` 全部关闭。
-//
-// 与自定义命令的区别：Skill 的正文会整段注入 system prompt，所以超限是"截断 + 提示"而不是
-// 拒收（拒收会让用户看不到技能存在），并且正文不做模板替换（ADR 明确：不让用户以为能执行逻辑）。
-
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveUserConfigDir } from "../config.js";
@@ -33,7 +23,6 @@ export interface SkillDefinition {
   readonly body: string;
   readonly source: SkillSource;
   readonly path: string;
-  /** 正文是否被截断（V4-2-2 状态行/`/skill` 列表可提示）。 */
   readonly truncated: boolean;
 }
 
@@ -48,11 +37,9 @@ export interface SkillCatalog {
 export interface LoadSkillsOptions {
   readonly workspace: string;
   readonly env: NodeJS.ProcessEnv;
-  /** 测试注入用；缺省 `resolveUserConfigDir(env)`。 */
-  readonly userConfigDir?: string;
-  /** 测试注入读文件失败用；缺省同步读文件。 */
+  /** 缺省取官方用户目录。独立应用传 null，不查询官方用户目录。 */
+  readonly userConfigDir?: string | null;
   readonly readFile?: (filePath: string) => string;
-  /** 测试注入目录列举失败用；缺省 `readdirSync`。 */
   readonly listDir?: (dirPath: string) => readonly string[];
 }
 
@@ -72,11 +59,10 @@ export function loadSkills(options: LoadSkillsOptions): SkillCatalog {
 
   const readFile = options.readFile ?? ((filePath: string) => readFileSync(filePath, "utf8"));
   const listDir = options.listDir ?? ((dirPath: string) => readdirSync(dirPath));
-  const userDir = options.userConfigDir ?? resolveUserConfigDir(env);
 
   const problems: string[] = [];
-  const userSkills = readSkillDir({
-    dir: path.join(userDir, SKILL_DIR_NAME),
+  const userSkills = options.userConfigDir === null ? new Map<string, SkillDefinition>() : readSkillDir({
+    dir: path.join(options.userConfigDir ?? resolveUserConfigDir(env), SKILL_DIR_NAME),
     source: "user",
     readFile,
     listDir,

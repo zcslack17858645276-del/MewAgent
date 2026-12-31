@@ -1,30 +1,14 @@
-// S3-4 Token 估算与预算（§6.7 / §4 S3）
-//
-// 目的：给"上下文压缩"一把**便宜的尺子**。这里不做真实分词（供应商 tokenizer 不公开、
-// 引入 tiktoken 会新增依赖且不准），只做"足够接近、宁可高估"的字符级估算：
-// - CJK 字符（汉字/假名/谚文/全角标点）≈ 1.1 token/字；
-// - 其他字符 ≈ 1/4 token/字符；
-// - 每条消息固定 +8（role、分隔符等协议开销）；
-// - assistant 的 tool_calls 按 id/name/arguments 字符串计入（arguments 是原始 JSON）。
-//
-// 边界：这是**保险丝**不是计费器（§6.7）。预算按 contextTokens × 0.7 留余量，
-// 真实 400 时调用方可以调小 ratio 或提前压缩。
-
 import type { Message } from "../types.js";
 
 /** 默认上下文窗口（DeepSeek V3.x 128K；可用 MEWCODE_CONTEXT_TOKENS 覆盖）。 */
 export const DEFAULT_CONTEXT_TOKENS = 128_000;
 
-/** 默认预算比例：只用上下文的 70%，给回复与工具声明留余量（§6.7）。 */
 export const DEFAULT_BUDGET_RATIO = 0.7;
 
-/** CJK 字符的 token 当量（§6.7：≈ 1.1 token/字）。 */
 export const TOKENS_PER_CJK_CHAR = 1.1;
 
-/** 其他字符的 token 当量倒数（§6.7：≈ 4 字符/token）。 */
 export const CHARS_PER_TOKEN_OTHER = 4;
 
-/** 每条消息的协议开销（§6.7：+8）。 */
 export const MESSAGE_OVERHEAD_TOKENS = 8;
 
 /**

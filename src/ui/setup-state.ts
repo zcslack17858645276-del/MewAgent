@@ -1,10 +1,3 @@
-// 首次配置向导的纯逻辑层：校验、归一化、摘要。不 import Ink，便于单测。
-//
-// 设计（用户 2026-11-24 选定方案 A）：
-// - 首次交互式启动且缺模型/API key 时弹 3 步向导（base-url / 模型 / API key）；
-// - 用户可先测试连接再保存到用户级 `~/.mewcode/config.json`（`MEWCODE_HOME` 可改目录）；
-// - 已有 key 时允许留空回车，表示"保留旧值"。
-
 import type { UserConfig } from "../config.js";
 
 /** 向导收集的草稿；`apiKey` 为空表示"保留已有值"（仅当已有配置时合法）。 */

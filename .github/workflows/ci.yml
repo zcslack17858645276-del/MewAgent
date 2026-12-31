@@ -1,8 +1,5 @@
 name: CI
 
-# 每次 push 与 PR 都跑：安装依赖 → 类型检查 → 单元测试。
-# 本地等价命令：npm ci && npm run typecheck && npm test
-
 on:
   push:
     branches:
@@ -45,5 +42,8 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
+      - name: Build
+        run: npm run build
+
+      - name: Check CLI and core entry points
         run: npm test

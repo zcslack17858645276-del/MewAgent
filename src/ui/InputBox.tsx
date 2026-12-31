@@ -1,12 +1,3 @@
-// 受控多行输入框：替代单行的 ink-text-input。
-//
-// 为什么自己写（S1-4 补丁）：
-// - ink-text-input 是单行组件，粘贴多行文本时会把换行吞掉（它只 append 到 value）；
-// - 它不暴露光标偏移，没法在多行时把终端光标放到正确位置（Windows Terminal 的中文候选框跟着光标走）；
-// - 需要 Shift+Enter 换行（Kitty 协议下为 ESC[13;2u；不支持时用 Ctrl+J 兜底）。
-//
-// 本组件只做"输入编辑 + 渲染"，光标位置由 App 用 measureElement 计算后交给 useCursor。
-
 import { Box, Text, useInput, usePaste } from "ink";
 import { useCallback, useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
@@ -40,11 +31,10 @@ export interface InputBoxProps {
   readonly onSubmit: (value: string) => void;
   readonly placeholder?: string | undefined;
   /** 为 false 时不接收按键（例如审批弹窗聚焦时）；默认真。 */
+  readonly reserveTab?: boolean;
   readonly active?: boolean | undefined;
   readonly promptColor?: string | undefined;
-  /** V3-2-7：纯文本模式（`MEWCODE_THEME=plain`）下不输出任何 ANSI 样式。 */
   readonly plain?: boolean | undefined;
-  /** V4-1-2：自定义命令（补全候选用）；缺省时只有内置命令。 */
   readonly customCommands?: readonly CustomCommandInfo[] | undefined;
 }
 
@@ -94,6 +84,7 @@ export function InputBox({
   onChange,
   onSubmit,
   placeholder,
+  reserveTab = false,
   active = true,
   promptColor = "cyan",
   plain = false,
@@ -125,9 +116,6 @@ export function InputBox({
     [cursorOffset, onChange, value],
   );
 
-  // 计划外任务 V2-3-3b：slash 候选补全。
-  // 输入以 "/" 开头且还没开始输参数时，在输入框上方列出候选；↑↓ 选择，
-  // Tab/Enter 补全（已输全命令名时 Enter 直接执行），Esc 只关闭候选、不交给 App 清空输入。
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
 
@@ -153,6 +141,7 @@ export function InputBox({
 
   useInput(
     (typed, key) => {
+      if (key.tab && reserveTab) return;
       if (key.ctrl && typed === "c") {
         return; // 交给 App：生成中中断 / 空闲退出
       }
