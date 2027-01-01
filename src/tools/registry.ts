@@ -23,7 +23,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** 把模型给的 arguments 字符串解析成对象；空串按 `{}` 处理（模型对无参工具常见）。 */
-function parseArguments(raw: unknown): ParsedArguments {
+export function parseArguments(raw: unknown): ParsedArguments {
   if (typeof raw !== "string") {
     return { ok: false, error: `arguments 不是字符串（收到 ${typeof raw}）` };
   }

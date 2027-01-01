@@ -7,10 +7,11 @@ import { DEFAULT_MOCK_MODEL } from "../config.js";
 import { DEFAULT_CONTEXT_TOKENS } from "../context/tokens.js";
 import { createCompressor } from "../context/compress.js";
 import type { SkillDefinition } from "../context/skills.js";
-import { createOpenAiLlmClient, LlmHttpError } from "../llm/openai.js";
+import { createOpenAiLlmClient } from "../llm/openai.js";
 import { createSessionId, EMPTY_SESSION_USAGE, freezeHistory } from "../session/store.js";
 import { acquireSessionWriter } from "../session/writer.js";
 import type { Gate, LlmClient, Message, SaveState, SessionOptions } from "../types.js";
+import { checkedClient, requestError } from "./client.js";
 import { Credentials } from "./credentials.js";
 import type { ProjectExtensions } from "./extensions.js";
 import { Materials } from "./materials.js";
@@ -46,72 +47,6 @@ function clientFor(service: Service, model: string, notifications: Notifications
     throw new Error("模型客户端创建失败。请核对模型选择与服务配置。");
   }
   throw new Error("模型客户端无效。请让 createClient 返回带 chat 方法的客户端。");
-}
-
-function requestError(error: unknown): Error {
-  const status = error instanceof LlmHttpError ? error.status : undefined;
-  if (status === 401 || status === 403) {
-    return new Error(`模型服务认证或授权失败（HTTP ${status}）。请检查凭据和访问权限。`);
-  }
-  // 只识别服务明确给出的模型错误。地址错误也可能返回 404，不能据此更换模型。
-  const unavailable = /model[_ -]not[_ -]found|unknown model|model.*(?:not exist|not available|unsupported)|模型.*(?:不存在|不可用)/i;
-  if (error instanceof Error && unavailable.test(error.message)) {
-    return new Error("所选模型不可用。请重新选择可用模型后再继续。");
-  }
-  if (status !== undefined) {
-    return new Error(`模型服务请求失败（HTTP ${status}）。请核对服务地址、模型和请求配置。`);
-  }
-  return new Error("模型请求失败。请检查网络连接、模型和服务状态。");
-}
-
-// 注入的客户端只收到请求副本。即使它改写数组，也不能污染待提交的历史。
-function checkedClient(client: LlmClient, writer: Writer, unavailable: string, credentials: Credentials): LlmClient {
-  return {
-    async chat(messages, tools, options) {
-      writer.assertOwned();
-      const stream = credentials.stream(options?.onText);
-      let response;
-      try {
-        response = await client.chat(structuredClone(messages), structuredClone(tools), { ...options, onText: stream.write });
-        stream.end();
-      } catch (error) {
-        if (options?.signal?.aborted) throw new DOMException("会话关闭，模型请求已中断。", "AbortError");
-        throw requestError(error);
-      }
-      if (typeof response?.content !== "string" || !Array.isArray(response.toolCalls)
-          || typeof response.finishReason !== "string") {
-        throw new Error("模型响应格式无效。请检查客户端是否按对话协议返回文本。");
-      }
-      if (!tools.length && (response.toolCalls.length || response.finishReason === "tool_calls")) {
-        throw new Error(unavailable);
-      }
-      const { content, finishReason, usage } = response;
-      if (finishReason === "error" || finishReason === "aborted"
-          || (finishReason === "tool_calls" && !response.toolCalls.length)) {
-        throw new Error("模型响应未完成。请检查服务状态后再试。");
-      }
-      const ids = new Set<string>();
-      const toolCalls = response.toolCalls.map(call => {
-        if (!call || typeof call.id !== "string" || !call.id.trim() || ids.has(call.id)
-            || typeof call.name !== "string" || !call.name.trim() || typeof call.arguments !== "string") {
-          throw new Error("模型工具请求格式无效。请检查调用标识、名称和参数。");
-        }
-        ids.add(call.id);
-        // 不让已知凭据进入审批、脚本或历史，也不能把改写过的命令拿去执行。
-        if (credentials.containsSensitiveJson(call.arguments)
-            || [call.id, call.name].some(s => s !== credentials.redact(s))) {
-          throw new Error("模型工具请求包含敏感配置，已拒绝。请移除凭据后重试。");
-        }
-        return { id: call.id, name: call.name, arguments: call.arguments };
-      });
-      // 外部客户端可能附带额外字段，快照和存档只接收协议中的用量数字。
-      const totals = usage && [usage.promptTokens, usage.completionTokens, usage.totalTokens]
-        .every(n => Number.isSafeInteger(n) && n >= 0) ? {
-          promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens,
-        } : undefined;
-      return { content: credentials.redact(content), finishReason: credentials.redact(finishReason), usage: totals, toolCalls };
-    },
-  };
 }
 
 type Commit = Parameters<Writer["commit"]>[0];
@@ -220,7 +155,7 @@ export class Conversation {
 
   private client(writer: Writer, model: string) {
     const raw = this.#client ??= clientFor(this.service, model, this.notifications);
-    return checkedClient(raw, writer,
+    return checkedClient(raw, () => writer.assertOwned(),
       "本会话未启用工具，未执行模型请求的操作。默认工作区仅支持对话和指定资料的只读调查。需要开发时请打开项目。",
       this.#credentials);
   }

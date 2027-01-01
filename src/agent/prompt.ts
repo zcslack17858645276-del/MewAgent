@@ -1,5 +1,6 @@
+
 import { MEMORY_CONFLICT_NOTE, MEMORY_SECTION_TITLE } from "../context/memory.js";
-import type { Message } from "../types.js";
+export { withSystemPrompt } from "./system.js";
 import { PLAN_MODE_SECTION_TITLE } from "./plan-mode.js";
 
 export const SYSTEM_PROMPT_VERSION = 5;
@@ -104,9 +105,4 @@ function buildPlanModeSection(planMode: boolean | undefined): string[] {
     return [];
   }
   return ["", PLAN_MODE_SECTION_TITLE, ...PLAN_MODE_RULES];
-}
-
-export function withSystemPrompt(messages: readonly Message[], prompt: string): Message[] {
-  const rest = messages.filter((message) => message.role !== "system");
-  return [{ role: "system", content: prompt }, ...rest];
 }

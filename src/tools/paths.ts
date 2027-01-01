@@ -252,6 +252,24 @@ export function resolveProjectTarget(ctx: ToolRunContext, input: string): string
   return resolveInside(workspace, input);
 }
 
+/** 固定审批时目录链及已有目标。等待中新增、删除或替换任一分量都需重新申请。 */
+export function pinToolPath(ctx: ToolRunContext, input: string): () => boolean {
+  const target = resolveProjectTarget(ctx, input);
+  const entries: { file: string; before: BigIntStats | undefined }[] = [];
+  let current = path.resolve(target);
+  while (path.relative(ctx.workspace, current)) {
+    entries.push({ file: current, before: materialEntry(ctx, current) });
+    current = path.dirname(current);
+  }
+  return () => {
+    if (resolveProjectTarget(ctx, input) !== target) return false;
+    return entries.every(({ file, before }) => {
+      const now = materialEntry(ctx, file);
+      return before ? !!now && sameMaterial(before, now) : !now;
+    });
+  };
+}
+
 export function resolveReadTarget(ctx: ToolRunContext, input: string) {
   const info = ctx.material ? materialEntry(ctx, path.resolve(ctx.workspace, input)) : undefined;
   if (ctx.material && !info) throw new Error(invalidMaterial);

@@ -4,6 +4,7 @@ import { copyOptions, copySessionOptions, copyWorkspace, requireConversation } f
 import { Scope } from "./scope.js";
 import { SessionRuntime } from "./session.js";
 import { reserveDataRoot } from "./storage.js";
+import { bindTaskOwner } from "./task-storage.js";
 import type { ProjectExtensions } from "./extensions.js";
 
 export type {
@@ -18,7 +19,7 @@ export function createAgent(options: AgentOptions): Agent {
   const storage = reserveDataRoot(config.dataRoot);
   const agent = new Scope("agent", undefined, storage.release);
 
-  return Object.freeze({
+  const handle = Object.freeze({
     async openWorkspace(input: WorkspaceOptions): Promise<Workspace> {
       agent.assertOpen();
       const selection = copyWorkspace(input);
@@ -69,4 +70,6 @@ export function createAgent(options: AgentOptions): Agent {
     },
     close: () => agent.close(),
   });
+  bindTaskOwner(handle, agent, storage.locateTasks);
+  return handle;
 }

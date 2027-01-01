@@ -4,7 +4,7 @@ import path from "node:path";
 
 import type { ToolDefinition, ToolResult, ToolRunContext } from "../types.js";
 import { createUnifiedDiff } from "./diff.js";
-import { boundedResult, MAX_TOOL_OUTPUT_BYTES } from "./output.js";
+import { boundedResult, markOutput, MAX_TOOL_OUTPUT_BYTES } from "./output.js";
 import {
   UnsafePathError, materialEntry, readSource, resolveInside, resolveProjectTarget, resolveReadTarget,
   toWorkspaceRelative, withMaterialFile, withProjectWriter,
@@ -153,7 +153,8 @@ function fromColumn(text: string, column: number): string {
 function readPage(
   lines: readonly string[], count: number, start: number, column: number, limit: number,
   rel: string, crlf: boolean,
-): string {
+): ToolResult {
+  const page = (output: string, truncated: boolean) => markOutput({ ok: true, output }, { truncated });
   const header = (last: number) =>
     `${rel}（第 ${start}–${last} 行，共 ${count} 行${crlf ? "，CRLF 换行" : ""}）`;
   const cut = `\n…（输出已截断：单次最多 ${MAX_TOOL_OUTPUT_BYTES} 字节）`;
@@ -174,7 +175,7 @@ function readPage(
       continue;
     }
     // 已有完整行时让下一页从本行开头开始，仅首行放不下时才分列。
-    if (row > start) return header(row - 1) + parts.join("") + cut + more(row - 1);
+    if (row > start) return page(header(row - 1) + parts.join("") + cut + more(row - 1), true);
     const head = header(row) + prefix;
     // 列提示可能比整行提示更短，仍须给下一页留下至少一个码点。
     let room = Math.min(
@@ -189,9 +190,9 @@ function readPage(
       index += char.length;
       next++;
     }
-    return head + value.slice(0, index) + cut + resume(next);
+    return page(head + value.slice(0, index) + cut + resume(next), true);
   }
-  return header(end) + parts.join("") + more(end);
+  return page(header(end) + parts.join("") + more(end), end < count);
 }
 
 /** 统计文本行数：末尾换行不产生额外的空行（空内容记 0 行）。 */
@@ -245,7 +246,7 @@ export const readFileTool: ToolDefinition = {
         ? withMaterialFile(ctx, absolute, info, fd => readFileSync(fd, "utf8"))
         : readFileSync(absolute, "utf8");
       if (raw === "") {
-        return { ok: true, output: `${rel}（空文件）` };
+        return markOutput({ ok: true, output: `${rel}（空文件）` }, { truncated: rel !== display });
       }
 
       const isCrlf = raw.includes("\r\n");
@@ -261,7 +262,8 @@ export const readFileTool: ToolDefinition = {
         );
       }
 
-      return { ok: true, output: readPage(allLines, lineCount, offset, column, limit, rel, isCrlf) };
+      const page = readPage(allLines, lineCount, offset, column, limit, rel, isCrlf);
+      return markOutput(page, { truncated: rel !== display });
     }),
 };
 
@@ -401,12 +403,13 @@ export const editFileTool: ToolDefinition = {
       const header =
         `已替换 ${found.count} 处（${rel}${isCrlf ? "；保留 CRLF 换行" : ""}）：`;
       const diff = createUnifiedDiff(rel, raw, finalContent);
+      const body = `${header}\n${diff.text}`;
       const output = clampBytes(
-        `${header}\n${diff.text}`,
+        body,
         MAX_TOOL_OUTPUT_BYTES,
         `…（diff 输出已截断：单次最多 ${MAX_TOOL_OUTPUT_BYTES} 字节）`,
       );
-      return { ok: true, output };
+      return markOutput({ ok: true, output }, { truncated: diff.truncated || output !== body });
     }),
 };
 

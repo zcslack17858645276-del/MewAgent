@@ -4,7 +4,7 @@ import path from "node:path";
 
 import type { ToolDefinition, ToolResult, ToolRunContext } from "../types.js";
 import { observeExit, type ProcessExit } from "./process.js";
-import { boundedOutput, boundedResult } from "./output.js";
+import { boundedOutput, boundedResult, markOutput } from "./output.js";
 
 
 /** 默认超时（毫秒）。 */
@@ -105,6 +105,7 @@ export { truncateUtf8 } from "./output.js";
 interface ProcessOutcome extends ProcessExit {
   readonly stdout: Buffer;
   readonly stderr: Buffer;
+  readonly clipped: boolean;
 }
 
 async function runProcess(
@@ -114,11 +115,15 @@ async function runProcess(
     cwd, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"],
     windowsVerbatimArguments: plan.verbatim, detached: process.platform !== "win32",
   });
+  let clipped = false;
   function capture(stream: NodeJS.ReadableStream) {
     const chunks: Buffer[] = [];
     let bytes = 0;
     stream.on("data", (chunk: Buffer) => {
-      if (bytes >= MAX_CAPTURE_BYTES) return;
+      if (bytes >= MAX_CAPTURE_BYTES) {
+        clipped = true;
+        return;
+      }
       chunks.push(chunk);
       bytes += chunk.length;
     });
@@ -126,7 +131,7 @@ async function runProcess(
   }
   const stdout = capture(child.stdout), stderr = capture(child.stderr);
   const outcome = await observeExit(child, timeoutMs, signal, signal === undefined);
-  return { ...outcome, stdout: stdout(), stderr: stderr() };
+  return { ...outcome, stdout: stdout(), stderr: stderr(), clipped };
 }
 
 /** 拼接命令输出：头部（命令/cwd/退出码）+ stdout + stderr，超 30KB 截断。 */
@@ -144,8 +149,15 @@ function formatOutcome(command: string, cwd: string, outcome: ProcessOutcome) {
     "stderr:",
     stderr === "" ? "(无输出)" : stderr,
   ];
-  return (prefix = "", next = "") => boundedOutput(prefix + lines.join("\n"), next,
-    "\n（输出已截断：单次最多 30720 字节；完整输出请把命令重定向到文件，再用 read_file 读取）");
+  return (ok: boolean, prefix = "", next = ""): ToolResult => {
+    const body = prefix + lines.join("\n");
+    const output = boundedOutput(body, next,
+      "\n（输出已截断：单次最多 30720 字节；完整输出请把命令重定向到文件，再用 read_file 读取）");
+    return markOutput({ ok, output }, {
+      truncated: outcome.clipped || output !== body + next,
+      unknown: outcome.stopped !== undefined && outcome.verified === undefined,
+    });
+  };
 }
 
 /** 单次执行 + 失败信息组装。 */
@@ -191,20 +203,14 @@ async function runBash(args: Record<string, unknown>, ctx: ToolRunContext): Prom
       : outcome.shellExited
         ? "直接启动的 shell 已被终止并收到退出通知，子进程状态及操作结果未知。"
         : "无法确认所有进程退出，结果未知。";
-    return {
-      ok: false,
-      output: formatted(`Error: ${reason}，${status}\n\n`,
-        "\n下一步：请核对文件和进程状态，避免重复执行。"),
-    };
+    return formatted(false, `Error: ${reason}，${status}\n\n`,
+      "\n下一步：请核对文件和进程状态，避免重复执行。");
   }
   if (outcome.exitCode !== 0) {
-    return {
-      ok: false,
-      output: formatted(`Error: 命令退出码 ${outcome.exitCode ?? "未知"}。\n\n`,
-        "\n下一步：看上面的 stdout/stderr 定位失败原因；修好后重试，不要重复执行同一条失败命令。"),
-    };
+    return formatted(false, `Error: 命令退出码 ${outcome.exitCode ?? "未知"}。\n\n`,
+      "\n下一步：看上面的 stdout/stderr 定位失败原因；修好后重试，不要重复执行同一条失败命令。");
   }
-  return { ok: true, output: formatted() };
+  return formatted(true);
 }
 
 /** `bash` 工具定义。 */

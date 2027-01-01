@@ -1,3 +1,4 @@
+
 import type {
   AgentEvent,
   Gate,
@@ -17,7 +18,7 @@ import { compressMessages } from "../context/compress.js";
 import type { CompressFn, CompressResult } from "../context/compress.js";
 import { estimateMessagesTokens, estimateTextTokens } from "../context/tokens.js";
 import { waitForResponse } from "../llm/abort.js";
-import { withSystemPrompt } from "./prompt.js";
+import { withSystemPrompt } from "./system.js";
 
 export const DEFAULT_MAX_STEPS = 30;
 
@@ -37,6 +38,8 @@ export interface AgentLoopOptions extends ToolControl {
   readonly onStep?: (step: number) => void;
   readonly onUsage?: (delta: UsageSummary) => void;
   /** 由持有配置的一侧过滤已知凭据，工具不接触应用密钥。 */
+  /** 任务回传策略在写入历史和通知之前执行。终止时只补齐余下的配对。 */
+  readonly filterToolResult?: (call: ToolCall, raw: ToolResult) => Promise<{ result: ToolResult; halt: boolean }>;
   readonly redactToolOutput?: (output: string) => string;
   /** 后续请求失败时交还已完成的步骤，保留原始异常供上层诊断。 */
   readonly onFailure?: (messages: readonly Message[], usage: UsageSummary) => void;
@@ -73,7 +76,10 @@ export function addUsage(total: UsageSummary, delta: UsageSummary): UsageSummary
 
 /** 主循环、子代理和摘要按相同规则结算一次成功响应。 */
 export function usageForChat(messages: readonly Message[], response: LlmChatResult): UsageSummary {
-  if (response.usage) return { ...response.usage, estimatedTurns: 0 };
+  if (response.usage) {
+    const { promptTokens, completionTokens, totalTokens, estimated } = response.usage;
+    return { promptTokens, completionTokens, totalTokens, estimatedTurns: estimated === true ? 1 : 0 };
+  }
   const promptTokens = estimateMessagesTokens(messages);
   let completionTokens = estimateTextTokens(response.content);
   for (const call of response.toolCalls) {
@@ -338,14 +344,17 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       });
     }
 
+    let halted = false;
     for (const { call, original } of batch) {
       toolCallCount += 1;
       emit({ type: "tool_start", call: { ...original }, args: parseCallArguments(original) });
 
       const toolStartedAt = Date.now();
       // 拒绝和包装器产生的提示未必经过底层注册表。
-      const raw = await runTool(call, original, batchOptions);
-      const result = boundedResult(options.redactToolOutput
+      const raw = halted ? notExecuted(batchOptions) : await runTool(call, original, batchOptions);
+      const filtered = options.filterToolResult ? await options.filterToolResult(original, raw) : undefined;
+      if (filtered?.halt) halted = true;
+      const result = filtered?.result ?? boundedResult(options.redactToolOutput
         ? { ok: raw.ok, output: options.redactToolOutput(raw.output) } : raw);
 
       messages.push({
@@ -361,7 +370,7 @@ export async function runAgent(options: AgentLoopOptions): Promise<AgentLoopResu
       });
     }
 
-    if (isAborted(options.signal)) return finishAborted(step);
+    if (halted || isAborted(options.signal)) return finishAborted(step);
   }
 
   emit({ type: "turn_end", reason: "max_steps" });

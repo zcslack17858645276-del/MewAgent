@@ -33,3 +33,16 @@ export async function waitForApproval<T>(pending: Promise<T>, signal?: AbortSign
     listener[Symbol.dispose]();
   }
 }
+
+/** 宿主负责收回自己启动的资源。已结算或能同步响应取消的工具优先交还真实结果，
+ * 其他调用只解除等待，不能声称撤回成功。迟到的拒绝仍由 race 消费。 */
+export async function waitForHostTool(pending: Promise<ToolResult>, signal: AbortSignal): Promise<ToolResult | undefined> {
+  let stop!: () => void;
+  const unknown = new Promise<undefined>(resolve => { stop = () => queueMicrotask(() => resolve(undefined)); });
+  const listener = addAbortListener(signal, stop);
+  try {
+    return await Promise.race([pending, unknown]);
+  } finally {
+    listener[Symbol.dispose]();
+  }
+}

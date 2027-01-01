@@ -14,22 +14,8 @@ import { materialEntry, sameMaterial, withMaterialFile } from "../tools/paths.js
 import type { ToolRunContext, WorkspaceOptions } from "../types.js";
 import { CleanupFailure } from "./scope.js";
 import { Credentials } from "./credentials.js";
+import { commandEnvironment } from "./command-environment.js";
 import { isPrivateMaterial, isPrivateStorage } from "./storage.js";
-
-function commandEnvironment() {
-  const env: Record<string, string> = {};
-  for (const key of ["PATH", "PATHEXT", "SystemRoot", "windir", "ComSpec", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL"]) {
-    const value = process.env[key];
-    if (value) env[key] = value;
-  }
-  // Windows 的子进程会自动补回这些缺省项，必须显式置空才能隔离宿主账户信息。
-  if (process.platform === "win32") {
-    for (const key of ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "SYSTEMDRIVE", "USERDOMAIN", "USERNAME", "USERPROFILE"]) {
-      env[key] = "";
-    }
-  }
-  return Object.freeze(env);
-}
 
 type Boundary = NonNullable<ToolRunContext["material"]>;
 const sources = { commands: "commands", skills: "skills", hooks: "hooks.json", mcp: "mcp.json" } as const;

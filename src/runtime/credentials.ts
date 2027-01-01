@@ -37,6 +37,9 @@ export class Credentials {
   containsSensitiveJson(raw: string): boolean {
     if (this.redact(raw) !== raw) return true;
     if (!this.#values.size || !raw.includes("\\")) return false;
+    // 先还原转义片段，覆盖重复键被 JSON.parse 覆盖、以及仅有部分 JSON 的情形。
+    const decoded = raw.replace(/\\(?:u[\da-fA-F]{4}|["\\/bfnrt])/g, part => JSON.parse('"' + part + '"') as string);
+    if (this.redact(decoded) !== decoded) return true;
     // 工具事件、审批和 Hook 看到解析后的字符串。转义过的键和值须在进入循环前检查。
     let found = false;
     try {

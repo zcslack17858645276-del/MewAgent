@@ -49,6 +49,11 @@ export function copySessionOptions(options?: SessionOptions): SessionOptions {
   return Object.freeze({ model: model?.trim(), onEvent, onApproval, contextTokens });
 }
 
+export function validServiceUrl(baseUrl: string): boolean {
+  const url = /^https?:\/\//i.test(baseUrl) && URL.parse(baseUrl);
+  return !!url && !url.username && !url.password && !url.search && !url.hash;
+}
+
 /** 直到调用方请求可写对话，才要求完整的真实服务配置。 */
 export function requireConversation(options: AgentOptions):
   | { createClient: NonNullable<AgentOptions["createClient"]>; defaultModel?: string; apiKey?: string }
@@ -58,8 +63,7 @@ export function requireConversation(options: AgentOptions):
   };
   const model = options.model;
   if (!model) throw new Error("缺少 model。请提供模型名称、服务地址和密钥，或显式传入 createClient。");
-  const url = model.baseUrl && /^https?:\/\//i.test(model.baseUrl) && URL.parse(model.baseUrl);
-  if (!url || url.username || url.password || url.search || url.hash) {
+  if (!model.baseUrl || !validServiceUrl(model.baseUrl)) {
     throw new Error("model.baseUrl 缺失或无效。请提供不含凭据、查询或片段的 HTTP(S) 服务地址。");
   }
   if (!model.apiKey || /[\r\n]/.test(model.apiKey)) {

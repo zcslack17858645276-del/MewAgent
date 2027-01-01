@@ -1,3 +1,4 @@
+import { enqueue, observe } from "./observer.js";
 import { addUsage } from "../agent/loop.js";
 import type { UsageSummary } from "../agent/loop.js";
 import type { CompressResult } from "../context/compress.js";
@@ -95,22 +96,12 @@ export class Notifications {
     });
     this.#progress.push(item);
     // 观察者可同步停止、关闭或退订。先完成当前通知，再发送重入期间产生的项。
-    this.#outbox.push({ item, listeners: [...this.#listeners.keys()] });
-    if (this.#outbox.length > 1) return;
-    while (this.#outbox.length) {
-      const next = this.#outbox[0]!;
+    enqueue(this.#outbox, { item, listeners: [...this.#listeners.keys()] }, next => {
       for (const id of next.listeners) {
         const listener = this.#listeners.get(id);
-        if (!listener) continue;
-        try {
-          const result: unknown = listener(next.item);
-          if (result !== undefined) void Promise.resolve(result).catch(() => this.failed(id, next.item));
-        } catch {
-          this.failed(id, next.item);
-        }
+        if (listener) observe(listener, next.item, () => this.failed(id, next.item));
       }
-      this.#outbox.shift();
-    }
+    });
   }
 
   begin(origin: Origin, text?: string) {

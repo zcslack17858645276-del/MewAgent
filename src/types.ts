@@ -1,3 +1,4 @@
+
 /** 一次会话中的消息；持久化、发给模型、回填工具结果都用同一份结构。 */
 export type Message =
   | { role: "system"; content: string }
@@ -70,6 +71,8 @@ export interface ToolSpec {
 
 /** `LlmClient.chat` 的可选项。 */
 export interface LlmChatOptions {
+  /** 独立任务的流式偏好，旧客户端可忽略。 */
+  stream?: boolean;
   /** 用于 Esc 中断；实现必须把 signal 透传给 fetch。 */
   signal?: AbortSignal;
   /** 流式文本回调：每收到一段 delta 调一次，UI 负责节流渲染。 */
@@ -373,3 +376,146 @@ export interface Session {
   repairIndex(): Promise<Extract<SaveState, { kind: "saved" | "index_pending" }>>;
   close(): Promise<CloseResult>;
 }
+
+export type Awaitable<T> = T | Promise<T>;
+export type TaskMessage = Exclude<Message, { role: "system" }>;
+
+export interface TaskOptions {
+  readonly input: string;
+  readonly model: TaskModel;
+  readonly systemPrompt?: string;
+  readonly history?: readonly TaskMessage[];
+  readonly stream?: boolean;
+  readonly maxSteps?: number;
+  readonly contextTokens?: number;
+  readonly compression?: "rules" | "summary" | "off";
+  /** 非空时须同时提供 authorize 和 resultPolicy。 */
+  readonly tools?: readonly (BuiltinTool | TaskTool)[];
+  readonly authorize?: (request: TaskRequest) => Awaitable<"allow" | "deny" | "ask">;
+  readonly approve?: (request: TaskRequest) => Awaitable<"once" | "deny">;
+  readonly resultPolicy?: "standard" | TaskFilter;
+  readonly storage?:
+    | { kind: "memory" }
+    | { kind: "session"; owner: Agent; sessionId?: string };
+  readonly signal?: AbortSignal;
+  readonly onEvent?: (event: TaskEvent) => void;
+}
+
+export interface TaskHandle {
+  readonly taskId: string;
+  readonly done: Promise<TaskResult>;
+  cancel(): "accepted" | "already_requested" | "ended";
+}
+
+export type TaskModel =
+  | { kind: "openai"; name: string; baseUrl: string; apiKey: string; transport?: TaskTransport }
+  | { kind: "custom"; name: string; createClient: (model: string) => LlmClient };
+
+export type TaskTransport =
+  | { kind: "fetch"; fetch: typeof globalThis.fetch }
+  | {
+    kind: "proxy";
+    url: string;
+    fetch: (endpoint: string, init: RequestInit, proxyUrl: string) => Promise<Response>;
+  };
+
+export type BuiltinTool =
+  | { builtin: "read_file" | "glob" | "grep"; root: string }
+  | { builtin: "write_file" | "edit_file"; root: string }
+  | { builtin: "bash"; cwd: string };
+
+export type TaskArgs = Readonly<Record<string, unknown>>;
+
+export interface TaskTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Readonly<Record<string, unknown>>;
+  validate(args: TaskArgs): boolean;
+  execute(args: TaskArgs, ctx: TaskContext): Awaitable<{ ok: boolean; output: string }>;
+}
+
+/** 执行者只取得本次调用的标识与信号。审批信息另交给宿主策略。 */
+export interface TaskContext {
+  readonly taskId: string;
+  readonly step: number;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly signal: AbortSignal;
+}
+
+export interface TaskRequest extends TaskContext {
+  readonly requestId: string;
+  readonly input: string;
+  readonly modelName: string;
+  readonly rawArguments: string;
+  readonly args: TaskArgs;
+  readonly phase: "check" | "approval" | "dispatch";
+  readonly approved: boolean;
+}
+
+/** 返回 null 隐藏内容。过滤结论与工具的实际执行状态独立。 */
+export type TaskFilter = (result: {
+  readonly ok: boolean;
+  readonly output: string;
+  readonly truncated: boolean;
+  readonly execution: TaskCallOutcome["execution"];
+}, ctx: TaskContext) => Awaitable<string | null>;
+
+export type TaskStatus = "completed" | "cancelled" | "max_steps" | "failed";
+export type TaskUsage = Pick<Usage, "promptTokens" | "completionTokens" | "totalTokens">
+  & { readonly estimatedTurns: number };
+export type TaskSave =
+  | { kind: "memory" | "not_written" }
+  | { kind: "saved" | "index_pending"; sessionId: string }
+  | { kind: "unsaved" | "conflict"; sessionId: string; reason: string };
+
+export interface TaskResult {
+  readonly taskId: string;
+  readonly status: TaskStatus;
+  readonly finishReason?: string;
+  readonly content: string;
+  readonly partialText?: string;
+  readonly messages: readonly TaskMessage[];
+  readonly steps: number;
+  readonly usage: TaskUsage;
+  readonly calls: readonly TaskCallOutcome[];
+  readonly save: TaskSave;
+  readonly error?: { code: string; message: string };
+  readonly warnings: readonly string[];
+}
+
+export interface TaskCallOutcome {
+  readonly step: number;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly execution: "not_started" | "succeeded" | "failed" | "unknown";
+  readonly reason?: string;
+}
+
+/** 单任务有序的观察通知。审批答复只通过 approve 提交。 */
+export type TaskEvent = Readonly<{
+  taskId: string;
+  sequence: number;
+  step: number;
+} & (
+  | { type: "task.started" | "task.cancelling" }
+  | { type: "task.completed" | "task.cancelled" | "task.max_steps" }
+  | { type: "task.failed"; code: string }
+  | { type: "save"; save: TaskSave }
+  | { type: "compression.started" }
+  | { type: "compression.ended"; strategy: "none" | "rules" | "summary" | "cancelled"; truncated: boolean }
+  | ({ requestId: string; source: "main" | "summary" } & (
+    | { type: "model.requested" | "model.response_started" }
+    | { type: "model.completed"; finishReason: string }
+    | { type: "model.failed"; code: string }
+    | { type: "text.delta"; delta: string; source: "main" }
+    | { type: "usage"; delta: TaskUsage }
+    | { type: "retry"; attempt: number; delayMs: number }
+  ))
+  | ({ callId: string; toolName: string } & (
+    | { type: "tool.requested" | "tool.started" }
+    | { type: "approval.pending"; requestId: string }
+    | { type: "approval.resolved"; requestId: string; decision: "once" | "deny" | "failed" | "expired" }
+    | { type: "tool.completed" | "tool.failed" | "tool.skipped" | "tool.unknown"; outcome: TaskCallOutcome }
+  ))
+)>;

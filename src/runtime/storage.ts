@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { WorkspaceOptions } from "../types.js";
@@ -9,6 +9,22 @@ const officialUsers = new Map<string, number>();
 const reserved = new Set<string>();
 // 另一实例关闭不能让已有资料授权突然读到它的存档。最后一个实例退出后释放路径记录。
 const privateRoots = new Set<string>();
+let taskReaders = 0;
+
+function releasePrivateRoots() {
+  if (!taskReaders && !reserved.size && !officialUsers.size) privateRoots.clear();
+}
+
+/** 仅有显式目录的任务保留拒绝列表，不授予存储权。包括等待期间新登记又关闭的根。 */
+export function retainTaskPaths() {
+  const home = officialHome();
+  privateRoots.add(home);
+  taskReaders++;
+  return () => {
+    taskReaders--;
+    releasePrivateRoots();
+  };
+}
 const privateError = "该路径与应用私有保留区冲突。请为应用指定独立的 dataRoot，并选择普通项目目录。";
 
 function inside(parent: string, child: string): boolean {
@@ -24,13 +40,34 @@ export function isPrivateMaterial(absolute: string): boolean {
   return isOfficial(absolute) || isPrivateStorage(absolute);
 }
 
+const taskMarker = ".mewagent-tasks-v1";
+
+/** 跨进程只检查归属标记，不能按 tasks/sessions 同名目录推断私有区，也不穿过联接探测。 */
+function hasTaskMarker(absolute: string): boolean {
+  let current = path.parse(absolute).root;
+  try {
+    for (const part of absolute.slice(current.length).split(path.sep)) {
+      current = path.join(current, part);
+      if (!lstatSync(current, { throwIfNoEntry: false })?.isDirectory()) return false;
+      if (part.toLowerCase() === "tasks" && lstatSync(path.join(current, taskMarker), { throwIfNoEntry: false })) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return true; // 无法确认标记时不放行。
+  }
+}
+
 /** 项目扩展有独立的文件名白名单，仍不能穿过应用数据根或官方用户目录。 */
 export function isPrivateStorage(absolute: string): boolean {
   for (const root of privateRoots) if (inside(root, absolute)) return true;
   // 也识别不在当前进程登记的标准存储布局。
-  const parts = absolute.toLowerCase().split(path.sep);
+  const normalized = path.resolve(absolute);
+  const parts = normalized.toLowerCase().split(path.sep);
   return parts.some((part, i) => part === ".env" || part.startsWith(".env.")
-    || (part === "workspaces" && /^(default|project-[a-f0-9]{64})$/.test(parts[i + 1] ?? "")));
+    || (part === "workspaces" && /^(default|project-[a-f0-9]{64})$/.test(parts[i + 1] ?? "")))
+    || (parts.includes("tasks") && hasTaskMarker(normalized));
 }
 
 /** 允许首次使用时目录尚不存在。先找已有祖先，坏链接或文件不能当作缺失的目录。 */
@@ -50,9 +87,14 @@ function directory(input: string, expected?: string): string {
     if (expected && path.relative(expected, resolved)) throw new Error();
     if (!statSync(real).isDirectory()) throw new Error();
     // 部分 Windows 文件系统把坏联接报告为 ENOENT，父目录里却仍有同名条目。
-    const first = suffix[0]?.toLowerCase();
-    if (first && process.platform === "win32" && readdirSync(real).some((name) => name.toLowerCase() === first)) {
-      throw new Error();
+    if (process.platform === "win32") {
+      // 并发首次开档可能在两次检查之间建好目录。逐级确认新增项，仍拒绝坏联接或重定向。
+      let parent = real;
+      for (const part of suffix) {
+        if (!readdirSync(parent).some(name => name.toLowerCase() === part.toLowerCase())) break;
+        parent = path.join(parent, part);
+        if (!lstatSync(parent).isDirectory() || path.relative(parent, realpathSync.native(parent))) throw new Error();
+      }
     }
     return resolved;
   } catch {
@@ -77,6 +119,54 @@ function officialHome(): string {
   }
 }
 
+function taskLocation(input: string, root: string, create: boolean) {
+  const tasks = path.join(root, "tasks");
+  const sessionsDir = path.join(tasks, "sessions");
+  const marker = path.join(tasks, taskMarker);
+  const key = process.platform === "win32" ? root.toLowerCase() : root;
+  const owner = "task-" + createHash("sha256").update(key).digest("hex");
+  function checkPaths() {
+    directory(input, root);
+    assertStorageDirectory(tasks);
+    assertStorageDirectory(sessionsDir);
+  }
+  checkPaths();
+  if (create) {
+    mkdirSync(tasks, { recursive: true, mode: 0o700 });
+    checkPaths();
+    // 空文件排他发布。另一进程可以同时首次开档，已有标记只核对、不改写。
+    if (!lstatSync(marker, { throwIfNoEntry: false })) {
+      try {
+        writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      }
+    }
+  }
+  function identity(file: string) {
+    const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!stat) throw new Error("任务档目录或归属标记不存在。请检查应用数据根。");
+    if (file === marker ? !stat.isFile() || stat.nlink !== 1n || stat.size !== 0n : !stat.isDirectory()) {
+      throw new Error("任务档目录或归属标记无效。请检查应用数据根。");
+    }
+    return stat;
+  }
+  const pinned = new Map([root, tasks, marker].map(file => [file, identity(file)]));
+  if (create) mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
+  pinned.set(sessionsDir, identity(sessionsDir));
+  function checkRoot() {
+    checkPaths();
+    for (const [file, before] of pinned) {
+      const after = identity(file);
+      if (before.dev !== after.dev || before.ino !== after.ino || before.birthtimeNs !== after.birthtimeNs) {
+        throw new Error("任务档目录或归属标记已被替换。请核实存档位置。");
+      }
+    }
+  }
+  checkRoot();
+  return { owner, sessionsDir, checkRoot };
+}
+
 export function reserveDataRoot(input: string) {
   const root = directory(input);
   const home = officialHome();
@@ -92,8 +182,9 @@ export function reserveDataRoot(input: string) {
   privateRoots.add(home);
   return {
     release: () => {
-      if (reserved.delete(root) && reserved.size === 0 && !officialUsers.size) privateRoots.clear();
+      if (reserved.delete(root)) releasePrivateRoots();
     },
+    locateTasks: (create: boolean) => taskLocation(input, root, create),
     locate(workspace: WorkspaceOptions) {
       const project = workspace.root;
       if (project) {
@@ -132,7 +223,7 @@ export function officialStorage(input: string, project?: string) {
       const count = officialUsers.get(root)! - 1;
       if (count) officialUsers.set(root, count);
       else officialUsers.delete(root);
-      if (!reserved.size && !officialUsers.size) privateRoots.clear();
+      releasePrivateRoots();
     },
   };
 }

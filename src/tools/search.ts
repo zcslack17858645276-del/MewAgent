@@ -2,7 +2,7 @@ import { openSync, readdirSync, readFileSync, closeSync, readSync, statSync } fr
 import type { BigIntStats } from "node:fs";
 import path from "node:path";
 
-import { boundedResult, MAX_TOOL_OUTPUT_BYTES } from "./output.js";
+import { boundedResult, markOutput, MAX_TOOL_OUTPUT_BYTES } from "./output.js";
 import { materialEntry, readSource, resolveReadTarget, sameMaterial, toPosixPath, withMaterialFile } from "./paths.js";
 import type { ToolDefinition, ToolResult, ToolRunContext } from "../types.js";
 
@@ -41,9 +41,10 @@ function optionalStringArg(args: Record<string, unknown>, name: string, hint: st
   return value;
 }
 
-function safeRun(action: string, fn: () => string): ToolResult {
+function safeRun(action: string, fn: () => string | ToolResult): ToolResult {
   try {
-    return boundedResult({ ok: true, output: fn() });
+    const result = fn();
+    return boundedResult(typeof result === "string" ? { ok: true, output: result } : result);
   } catch (error) {
     if (error instanceof ToolInputError || (error instanceof Error && error.name === "UnsafePathError")) {
       return boundedResult({ ok: false, output: `Error: ${error.message}` });
@@ -73,16 +74,18 @@ class OutputBuilder {
     this.#bytes += bytes;
   }
 
-  build(notes: string[]): string {
+  build(notes: string[], clipped: boolean): ToolResult {
     const size = () => notes.reduce((n, note) => n + Buffer.byteLength(note) + 1, this.#bytes);
     if (this.#truncated || size() > MAX_TOOL_OUTPUT_BYTES) {
+      this.#truncated = true;
       notes.push(`…（输出已截断：单次最多 ${MAX_TOOL_OUTPUT_BYTES} 字节；请收窄 pattern 或 path）`);
       // 只回退完整的结果行，避免把路径截成另一个文件名。
       while (this.#lines.length && size() > MAX_TOOL_OUTPUT_BYTES) {
         this.#bytes -= Buffer.byteLength(this.#lines.pop()!) + 1;
       }
     }
-    return [...this.#lines, ...notes].join("\n");
+    const output = [...this.#lines, ...notes].join("\n");
+    return markOutput({ ok: true, output }, { truncated: this.#truncated || clipped });
   }
 }
 
@@ -371,7 +374,7 @@ export const globTool: ToolDefinition = {
       if (truncatedByLimit) {
         notes.push(`…（结果超过 ${GLOB_LIMIT} 条，已截断；请收窄 pattern 或 path 后重试）`);
       }
-      return builder.build(notes);
+      return builder.build(notes, truncatedByLimit);
     }),
 };
 
@@ -416,6 +419,7 @@ export const grepTool: ToolDefinition = {
       let skippedBinary = 0;
       let skippedLarge = 0;
       let truncatedByLimit = false;
+      let clippedLine = false;
 
       for (const { absolute, info } of files) {
         if (matches.length >= GREP_LIMIT) {
@@ -441,7 +445,9 @@ export const grepTool: ToolDefinition = {
           if (!regex.test(line)) {
             continue;
           }
-          matches.push(`${relative}:${index + 1}:${truncateGrepLine(line)}`);
+          const excerpt = truncateGrepLine(line);
+          clippedLine ||= line.length > GREP_LINE_MAX_COLUMNS;
+          matches.push(`${relative}:${index + 1}:${excerpt}`);
           if (matches.length >= GREP_LIMIT) {
             truncatedByLimit = true;
             break;
@@ -471,7 +477,7 @@ export const grepTool: ToolDefinition = {
       if (skippedBinary > 0) {
         notes.push(`…（跳过 ${skippedBinary} 个二进制文件）`);
       }
-      return builder.build(notes);
+      return builder.build(notes, truncatedByLimit || clippedLine);
     }),
 };
 

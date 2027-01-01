@@ -3,6 +3,24 @@ import type { ToolResult } from "../types.js";
 export const MAX_TOOL_OUTPUT_BYTES = 30 * 1024;
 const cut = "\n…（输出已截断：单次最多 30720 字节）";
 
+// 裁剪和进程核验是执行事实。按返回对象标记，避免从工具正文或错误文案推断。
+const truncatedResults = new WeakSet<ToolResult>();
+const uncertainResults = new WeakSet<ToolResult>();
+
+export function markOutput(result: ToolResult, flags: { truncated?: boolean; unknown?: boolean }): ToolResult {
+  if (flags.truncated) truncatedResults.add(result);
+  if (flags.unknown) uncertainResults.add(result);
+  return result;
+}
+
+export function wasTruncated(result: ToolResult): boolean {
+  return truncatedResults.has(result);
+}
+
+export function unknownExecution(result: ToolResult): boolean {
+  return uncertainResults.has(result);
+}
+
 /** 保留原 bash 工具的调用约定。Buffer.write 不会写入半个 UTF-8 字符。 */
 export function truncateUtf8(text: string, maxBytes: number): { readonly text: string; readonly truncated: boolean } {
   if (Buffer.byteLength(text) <= maxBytes) return { text, truncated: false };
@@ -19,7 +37,12 @@ export function boundedOutput(body: string, suffix = "", marker = cut): string {
 }
 
 /** 统一处理执行异常、权限拒绝和不规范的工具返回，事件和历史使用同一结果。 */
-export function boundedResult({ ok, output }: ToolResult): ToolResult {
+export function boundedResult(result: ToolResult): ToolResult {
+  let { ok, output } = result;
   if (!ok && !output.startsWith("Error:")) output = "Error: " + output.replace(/^\s*error:\s*/i, "");
-  return { ok, output: boundedOutput(output) };
+  const bounded = boundedOutput(output);
+  return markOutput({ ok, output: bounded }, {
+    truncated: bounded !== output || wasTruncated(result),
+    unknown: unknownExecution(result),
+  });
 }

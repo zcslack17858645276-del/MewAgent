@@ -1,7 +1,9 @@
+
 import type { LlmClient, Message } from "../types.js";
 import {
   computeBudgetTokens,
   DEFAULT_CONTEXT_TOKENS,
+  estimateMessageTokens,
   estimateMessagesTokens,
 } from "./tokens.js";
 import { SUMMARY_MAX_CHARS, summarizeTurns } from "./summarize.js";
@@ -46,7 +48,7 @@ export interface CompressResult {
   readonly beforeTokens: number;
   /** 压缩后估算 token。 */
   readonly afterTokens: number;
-  /** 是否对最新一轮做了内容截断。 */
+  /** 最新一轮或独立任务的摘要是否发生内容截断。 */
   readonly truncated: boolean;
   /** 本次压缩采用的策略（v0.1 的整轮丢弃 / v0.2 的旧轮摘要）。 */
   readonly strategy: CompressStrategy;
@@ -66,6 +68,8 @@ export type CompressFn = (
 
 /** `createCompressor` 的可选项。 */
 export interface CompressorOptions {
+  /** 独立任务按剩余预算注入通用对话摘要。既有会话继续使用五节摘要。 */
+  readonly generalSummary?: boolean;
   readonly isSupplement?: CompressOptions["isSupplement"];
   /** 预算比例；缺省 0.7。 */
   readonly budgetRatio?: number;
@@ -263,6 +267,21 @@ function summaryMessage(summary: string, summarizedTurns: number): Message {
   };
 }
 
+/** 摘要标记与正文合计占用剩余预算。按码点找最长前缀，不拆分代理对。 */
+function fitSummary(summary: string, turns: number, room: number): string {
+  const fits = (text: string) => estimateMessageTokens(summaryMessage(text, turns)) <= room;
+  if (fits(summary)) return summary;
+  const points = Array.from(summary);
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(points.slice(0, mid).join("") + "…")) low = mid;
+    else high = mid - 1;
+  }
+  return points.slice(0, low).join("") + "…";
+}
+
 /** 识别 AbortError：用户取消要穿透，不能当摘要失败回退。 */
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -289,7 +308,22 @@ export function createCompressor(
     const beforeTokens = estimateMessagesTokens(messages);
 
     const { system, turns } = groupIntoTurns(messages, options.isSupplement);
-    const oldEnd = Math.max(0, turns.length - keepRecentTurns);
+    let oldEnd = Math.max(0, turns.length - keepRecentTurns);
+    let summaryRoom = budget;
+    if (options.generalSummary && beforeTokens > budget && !options.manual) {
+      // 优先保留最近两轮。连摘要标记与一个码点也放不下时，把更早的一整轮并入摘要。
+      summaryRoom -= estimateMessagesTokens(system);
+      for (let i = turns.length - 1; i >= oldEnd; i--) {
+        const remaining = summaryRoom - estimateMessagesTokens(turns[i]!);
+        if (remaining < estimateMessageTokens(summaryMessage("摘…", i))) {
+          // 系统提示和最新一轮不能换成摘要。没有可用空间就避免产生无效的模型请求。
+          if (i === turns.length - 1) return dropResult(messages, contextTokens, budgetRatio, options.isSupplement);
+          oldEnd = i + 1;
+          break;
+        }
+        summaryRoom = remaining;
+      }
+    }
     // v3 的 summarizedTurns 计 user 消息。以完整逻辑轮为单位恢复覆盖边界。
     const counts = [0];
     for (const turn of turns) counts.push(counts.at(-1)! + turn.filter(m => m.role === "user").length);
@@ -339,6 +373,7 @@ export function createCompressor(
     let summarized;
     try {
       summarized = await summarizeTurns(client, newOldTurns, {
+        generalSummary: options.generalSummary,
         previousSummary: previousSummary.length > 0 ? previousSummary : undefined,
         maxChars: maxSummaryChars,
         timeoutMs: options.summarizeTimeoutMs,
@@ -368,8 +403,11 @@ export function createCompressor(
     options.onSummaryChange?.({ summary: previousSummary, summarizedTurns: coveredTurns });
     const recentTurns = turns.slice(boundary);
 
+    const summary = options.generalSummary && !options.manual
+      ? fitSummary(previousSummary, boundary, summaryRoom)
+      : previousSummary;
     const resultMessages: Message[] = system.map(cloneMessage);
-    resultMessages.push(summaryMessage(previousSummary, boundary));
+    resultMessages.push(summaryMessage(summary, boundary));
     for (const turn of recentTurns) {
       for (const message of turn) {
         resultMessages.push(cloneMessage(message));
@@ -377,7 +415,7 @@ export function createCompressor(
     }
 
     // 摘要 + 最近轮仍超预算（例如最近轮本身极长）：沿用 v0.1 的截断兜底。
-    let truncated = false;
+    let truncated = options.generalSummary === true && (summarized.truncated || summary !== previousSummary);
     if (!options.manual && estimateMessagesTokens(resultMessages) > budget && recentTurns.length > 0) {
       const latestTurn = recentTurns[recentTurns.length - 1]!;
       const truncatedTurn = truncateTurn(latestTurn, {});
@@ -397,8 +435,8 @@ export function createCompressor(
       truncated,
       strategy: "summary",
       summarizedTurns: newOldTurns.length,
-      summary: previousSummary,
-      summaryChars: Array.from(previousSummary).length,
+      summary,
+      summaryChars: Array.from(summary).length,
     };
   };
 }

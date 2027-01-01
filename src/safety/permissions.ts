@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { UnsafePathError, resolveInside, resolveProjectTarget } from "../tools/paths.js";
+import { UnsafePathError, pinToolPath, resolveInside, resolveProjectTarget } from "../tools/paths.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type {
-  ApprovalDecision, ApprovalHandler, ApprovalRequest, ApprovalResponder, BoundApprovalRequest, Gate, GateResult, ToolRunContext,
+  ApprovalDecision, ApprovalHandler, ApprovalRequest, ApprovalResponder, BoundApprovalRequest, Gate, GateResult, TaskOptions, TaskRequest, ToolRunContext,
 } from "../types.js";
 import { checkDangerousCommand } from "./danger.js";
 import { isToolCurrent, waitForApproval } from "./execution.js";
@@ -125,7 +125,7 @@ function checkPathBounds(
 const deny = (reason: string): GateResult => ({ allow: false, reason });
 
 /** 操作本身必须明确。不能让空请求先取得同名工具的会话授权。 */
-function validOperation(name: string, args: Record<string, unknown>): boolean {
+export function validOperation(name: string, args: Record<string, unknown>): boolean {
   const nonempty = (v: unknown) => typeof v === "string" && v.trim() !== "";
   switch (name) {
     case "write_file": return nonempty(args.path) && typeof args.content === "string";
@@ -134,6 +134,71 @@ function validOperation(name: string, args: Record<string, unknown>): boolean {
     case "bash": return nonempty(args.command) && (args.timeout_ms === undefined ||
       (typeof args.timeout_ms === "number" && Number.isInteger(args.timeout_ms) && args.timeout_ms >= 1000 && args.timeout_ms <= 600_000));
     default: return true;
+  }
+}
+
+// 宿主可能误把同一个待答 Promise 交给多次审批。只按对象身份绑定首次请求，
+// 不持有请求内容，也不因取消而允许下一任务消费迟到的批准。
+const claimedApprovals = new WeakSet<object>();
+
+/** 任务不经过会话自动放行分支。策略和一次性审批只持有同一个固定请求的只读副本。 */
+export async function taskPermission(
+  request: TaskRequest, policy: Pick<TaskOptions, "authorize" | "approve">,
+  boundary: ToolRunContext | undefined, current: () => boolean, grant: () => void,
+  approval: (decision?: "once" | "deny" | "failed" | "expired") => void,
+): Promise<GateResult> {
+  const { authorize, approve } = policy;
+  const { signal, toolName, args } = request;
+  const denied = deny("本次工具请求未获授权。");
+  if (!authorize || !current()) return denied;
+  if (toolName === "bash" && (typeof args.command !== "string" || checkDangerousCommand(args.command).dangerous)) {
+    return deny("命令已被安全规则拦截。");
+  }
+  let intact: () => boolean;
+  try {
+    intact = boundary ? pinToolPath(boundary, typeof args.path === "string" ? args.path : ".") : () => true;
+  } catch {
+    return deny("目录不可用，或目标路径不在许可范围内。");
+  }
+  const live = () => isToolCurrent({ signal, isCurrent: () => current() && intact() });
+  try {
+    const first = await waitForApproval(Promise.resolve(authorize(request)), signal);
+    if (!live() || (first !== "ask" && first !== "allow")) return denied;
+    const approved = first === "ask";
+    if (approved) {
+      approval();
+      let answer: unknown;
+      try {
+        if (approve && live()) {
+          const reply = approve(Object.freeze({ ...request, phase: "approval" }));
+          if (typeof reply === "object" && reply !== null) {
+            if (!claimedApprovals.has(reply)) {
+              claimedApprovals.add(reply);
+              answer = await waitForApproval(Promise.resolve(reply), signal);
+            }
+          } else if (typeof reply === "string") {
+            answer = reply;
+          }
+        }
+      } catch {
+        answer = undefined;
+      }
+      const decision = !live() ? "expired" : answer === "once" || answer === "deny" ? answer : "failed";
+      approval(decision);
+      if (decision !== "once" || !live()) return denied;
+    }
+    const dispatch = Object.freeze({ ...request, phase: "dispatch" as const, approved });
+    const final = await waitForApproval(Promise.resolve(authorize(dispatch)), signal);
+    if (final !== "allow" && !(approved && final === "ask")) return denied;
+    let spent = false;
+    return { allow: true, grant() {
+      if (spent || !live()) return false;
+      spent = true;
+      grant();
+      return true;
+    } };
+  } catch {
+    return denied;
   }
 }
 

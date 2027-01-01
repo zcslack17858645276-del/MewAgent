@@ -1,3 +1,4 @@
+
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -591,6 +592,12 @@ function decodeSession(raw: string, id: string, mode: ReadMode, owner: string, a
   if (parsed.workspace !== owner && (alias === undefined || parsed.workspace !== alias)) {
     if (alias !== undefined && mode === "inspect") return "会话归属与项目不符。";
     throw new Error("会话归属与工作区不符。请核对应用数据根和项目映射。");
+  }
+  // 独立任务没有历史版本、系统角色、持久摘要或旧会话展示信息。拒绝在恢复时迁移或继承它们。
+  if (owner.startsWith("task-") && (version !== SESSION_VERSION || parsed.id !== id
+      || parsed.displayTurns !== undefined || parsed.summary !== undefined || parsed.summarizedTurns !== undefined
+      || !Array.isArray(parsed.messages) || parsed.messages.some(m => isRecord(m) && m.role === "system"))) {
+    return "任务档的版本、标识或历史无效。请核对原档。";
   }
   const payload = parseSessionPayload(parsed, mode);
   if (typeof payload === "string") return payload;
